@@ -34,6 +34,7 @@ type Executor struct {
 	DryRun bool
 	Log    func(string)
 	http   *http.Client
+	added  []string // apt sources and keys created by this run, removed again if an install fails
 }
 
 func NewExecutor(osInfo OSInfo, dryRun bool, log func(string)) *Executor {
@@ -65,7 +66,7 @@ func (e *Executor) Run(ctx context.Context, job protocol.Job) error {
 		return err
 	}
 	if job.Action == catalog.ActionInstall {
-		if err := preflight(app.ID); err != nil {
+		if err := preflight(ctx, app); err != nil {
 			return err
 		}
 	}
@@ -76,6 +77,9 @@ func (e *Executor) Run(ctx context.Context, job protocol.Job) error {
 	for i, st := range steps {
 		e.Log(fmt.Sprintf("==> [%d/%d] %s", i+1, len(steps), describe(st)))
 		if err := e.step(ctx, app, env, st, &needUpdate); err != nil {
+			if job.Action == catalog.ActionInstall {
+				e.removeAdded()
+			}
 			return fmt.Errorf("step %d (%s): %w", i+1, st.Op, err)
 		}
 	}
@@ -108,13 +112,13 @@ func (e *Executor) step(ctx context.Context, app *catalog.App, env catalog.Env, 
 			return err
 		}
 		*needUpdate = true
-		return e.writeFile("/etc/apt/keyrings/"+s.Keyring, data, 0o644)
+		return e.writeAptFile("/etc/apt/keyrings/"+s.Keyring, data)
 	case "apt_source":
 		if !sourceRe.MatchString(s.File) || strings.ContainsAny(s.Line, "\n\r") {
 			return errors.New("invalid apt source")
 		}
 		*needUpdate = true
-		return e.writeFile("/etc/apt/sources.list.d/kitepanel-"+s.File+".list", []byte(s.Line+"\n"), 0o644)
+		return e.writeAptFile("/etc/apt/sources.list.d/kitepanel-"+s.File+".list", []byte(s.Line+"\n"))
 	case "apt_install", "apt_upgrade", "apt_remove":
 		pkgs, err := e.packages(ctx, s.Packages, s.Op != "apt_install")
 		if err != nil {
@@ -310,6 +314,31 @@ func (e *Executor) cmdEnv(ctx context.Context, env []string, name string, args .
 		return errStopped
 	}
 	return err
+}
+
+// writeAptFile writes an apt source or key and remembers it when it is new.
+func (e *Executor) writeAptFile(path string, data []byte) error {
+	_, err := os.Stat(path)
+	isNew := errors.Is(err, os.ErrNotExist)
+	if err := e.writeFile(path, data, 0o644); err != nil {
+		return err
+	}
+	if isNew {
+		e.added = append(e.added, path)
+	}
+	return nil
+}
+
+// removeAdded takes back the sources and keys of a failed install: a broken repository
+// would otherwise make every later apt-get update, and so every install, fail.
+func (e *Executor) removeAdded() {
+	for _, p := range slices.Backward(e.added) {
+		e.Log("remove " + p + " (added by this failed install)")
+		if !e.DryRun {
+			_ = os.Remove(p)
+		}
+	}
+	e.added = nil
 }
 
 func (e *Executor) writeFile(path string, data []byte, mode os.FileMode) error {

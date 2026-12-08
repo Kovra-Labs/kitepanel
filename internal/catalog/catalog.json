@@ -883,7 +883,7 @@
       "install": [
         {
           "op": "apt_key",
-          "url": "https://repo.mysql.com/RPM-GPG-KEY-mysql-2023",
+          "url": "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0xBCA43417C3B485DD128EC6D4B7B3B788A8D3785C",
           "keyring": "mysql.asc"
         },
         {

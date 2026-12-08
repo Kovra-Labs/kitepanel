@@ -9,6 +9,13 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.6.6] - 2026-12-08
+
+### Fixed
+- MySQL installs failed with "EXPKEYSIG B7B3B788A8D3785C": the MySQL repository key is now fetched by fingerprint, which includes its extended expiry (2027).
+- A failed install no longer leaves its repository behind. A broken repository (for example one with an expired key) made `apt-get update`, and so every later App Store install, fail; the sources and keys the failed install added are now removed again.
+- The agent now refuses to install software that conflicts with what is installed on the server (for example MySQL while MariaDB is installed), even when the panel's list of installed apps is out of date. Before, apt could silently remove the other database server.
+
 ## [0.6.5] - 2026-12-08
 
 ### Fixed

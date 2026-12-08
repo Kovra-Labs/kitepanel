@@ -7,33 +7,39 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kitepanel/kitepanel/internal/catalog"
 	"github.com/kitepanel/kitepanel/internal/protocol"
 )
 
-func TestPreflightForeignMyCnf(t *testing.T) {
-	old := foreignMyCnf
-	defer func() { foreignMyCnf = old }()
-	foreignMyCnf = filepath.Join(t.TempDir(), "my.cnf")
+func noApps(context.Context) []protocol.InstalledApp { return nil }
 
-	if err := preflight("mariadb"); err != nil {
+func TestPreflightForeignMyCnf(t *testing.T) {
+	oldCnf, oldApps := foreignMyCnf, installedApps
+	defer func() { foreignMyCnf, installedApps = oldCnf, oldApps }()
+	foreignMyCnf = filepath.Join(t.TempDir(), "my.cnf")
+	installedApps = noApps
+	ctx := context.Background()
+	app := catalog.Default.App
+
+	if err := preflight(ctx, app("mariadb")); err != nil {
 		t.Fatalf("no file: %v", err)
 	}
 	os.WriteFile(foreignMyCnf, []byte("[mysqld]\nport = 3306\ndatadir = /www/server/data\n"), 0o600)
-	err := preflight("mariadb")
+	err := preflight(ctx, app("mariadb"))
 	if err == nil || !strings.Contains(err.Error(), "/www/server/data") {
 		t.Fatalf("mariadb: %v", err)
 	}
-	if preflight("mysql") == nil {
+	if preflight(ctx, app("mysql")) == nil {
 		t.Fatal("mysql must be checked too")
 	}
-	if err := preflight("nginx"); err != nil {
+	if err := preflight(ctx, app("nginx")); err != nil {
 		t.Fatalf("nginx: %v", err)
 	}
 
 	// The check runs before any step, so nothing is downloaded or installed.
 	var log []string
 	e := &Executor{OS: OSInfo{ID: "ubuntu", Codename: "noble"}, DryRun: true, Log: func(s string) { log = append(log, s) }}
-	if err := e.Run(context.Background(), protocol.Job{Action: "app.install", App: "mariadb", Version: "11.8"}); err == nil {
+	if err := e.Run(ctx, protocol.Job{Action: "app.install", App: "mariadb", Version: "11.8"}); err == nil {
 		t.Fatal("install ran despite a foreign my.cnf")
 	}
 	for _, l := range log {
@@ -41,7 +47,48 @@ func TestPreflightForeignMyCnf(t *testing.T) {
 			t.Fatalf("a step ran: %q", l)
 		}
 	}
-	if err := e.Run(context.Background(), protocol.Job{Action: "app.remove", App: "mariadb", Version: "11.8"}); err != nil {
+	if err := e.Run(ctx, protocol.Job{Action: "app.remove", App: "mariadb", Version: "11.8"}); err != nil {
 		t.Fatalf("remove must not be blocked: %v", err)
+	}
+}
+
+// The agent refuses a conflicting install even when the panel's app list is stale.
+func TestPreflightConflictOnHost(t *testing.T) {
+	oldCnf, oldApps := foreignMyCnf, installedApps
+	defer func() { foreignMyCnf, installedApps = oldCnf, oldApps }()
+	foreignMyCnf = filepath.Join(t.TempDir(), "absent")
+	installedApps = func(context.Context) []protocol.InstalledApp {
+		return []protocol.InstalledApp{{ID: "mariadb", Version: "11.8"}}
+	}
+	err := preflight(context.Background(), catalog.Default.App("mysql"))
+	if err == nil || !strings.Contains(err.Error(), "MariaDB") {
+		t.Fatalf("mysql over mariadb: %v", err)
+	}
+	if err := preflight(context.Background(), catalog.Default.App("nginx")); err != nil {
+		t.Fatalf("nginx: %v", err)
+	}
+}
+
+// A failed install takes back the repositories it added, and only those.
+func TestFailedInstallRemovesAddedSources(t *testing.T) {
+	dir := t.TempDir()
+	existing, added := filepath.Join(dir, "old.list"), filepath.Join(dir, "new.list")
+	os.WriteFile(existing, []byte("deb old\n"), 0o644)
+	var log []string
+	e := &Executor{Log: func(s string) { log = append(log, s) }}
+	for _, p := range []string{existing, added} {
+		if err := e.writeAptFile(p, []byte("deb x\n")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.removeAdded()
+	if _, err := os.Stat(added); !os.IsNotExist(err) {
+		t.Fatal("new source was kept")
+	}
+	if _, err := os.Stat(existing); err != nil {
+		t.Fatal("a source that existed before was removed")
+	}
+	if !strings.Contains(strings.Join(log, "\n"), "remove "+added) {
+		t.Fatalf("removal not logged: %q", log)
 	}
 }
