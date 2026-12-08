@@ -75,7 +75,7 @@ func (e *Executor) repairSystem(ctx context.Context, r *repairReport) {
 		out, _ := output(ctx, "dpkg", "--audit")
 		if strings.TrimSpace(out) == "" {
 			r.add(spec.RepairItem{Area: "system", Name: "Package manager", Status: spec.RepairOK, Detail: "no half-installed packages"})
-		} else if err := e.cmd(ctx, "dpkg", "--configure", "-a"); err != nil {
+		} else if err := e.cmd(ctx, "dpkg", "--force-confdef", "--force-confold", "--configure", "-a"); err != nil {
 			r.add(spec.RepairItem{Area: "system", Name: "Package manager", Status: spec.RepairFail, Detail: "an interrupted install could not be finished", Log: tail(out, 15)})
 		} else {
 			r.add(spec.RepairItem{Area: "system", Name: "Package manager", Status: spec.RepairFixed, Detail: "finished an interrupted install (dpkg --configure -a)", Log: tail(out, 15)})

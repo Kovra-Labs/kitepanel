@@ -9,6 +9,11 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.6.2] - 2026-12-08
+
+### Fixed
+- App Store installs (for example Nginx) failed with "end of file on stdin at conffile prompt" when a config file of the package already existed on the server. Package installs, updates and Repair now keep the existing config file instead of waiting for an answer.
+
 ## [0.6.1] - 2026-12-08
 
 ### Fixed

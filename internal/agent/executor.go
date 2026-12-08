@@ -216,7 +216,14 @@ func dpkgInstalled(ctx context.Context, pkg string) bool {
 	return err == nil && strings.HasPrefix(string(out), "ii")
 }
 
+// dpkgKeepConfig answers dpkg's conffile prompts (keep the existing file); without it a changed
+// or leftover config makes apt fail with "end of file on stdin at conffile prompt".
+var dpkgKeepConfig = []string{"-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"}
+
 func (e *Executor) cmd(ctx context.Context, name string, args ...string) error {
+	if name == "apt-get" {
+		args = append(slices.Clone(dpkgKeepConfig), args...)
+	}
 	e.Log("$ " + name + " " + strings.Join(args, " "))
 	if e.DryRun {
 		return nil
