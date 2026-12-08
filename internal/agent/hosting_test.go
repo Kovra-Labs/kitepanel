@@ -255,3 +255,18 @@ func TestParseAccess(t *testing.T) {
 
 // tid makes a fixed test id.
 func tid(n int) string { return fmt.Sprintf("00000000-0000-7000-8000-%012d", n) }
+
+// PHP-FPM 8.5 rejects "#" comments in pool files ("value is NULL for a ZEND_INI_PARSER_ENTRY").
+func TestFPMPoolsHaveNoHashComments(t *testing.T) {
+	s := spec.Site{Domain: "a.com", User: "kp1", Type: "php", PHPVersion: "8.5", UploadMB: 64}
+	for name, conf := range map[string]string{
+		"site":  RenderFPMPool(s, DefaultSitePaths(s.Domain), "www-data"),
+		"tools": RenderToolsPool("www-data"),
+	} {
+		for _, l := range strings.Split(conf, "\n") {
+			if strings.HasPrefix(strings.TrimSpace(l), "#") {
+				t.Errorf("%s pool has a # comment: %q", name, l)
+			}
+		}
+	}
+}

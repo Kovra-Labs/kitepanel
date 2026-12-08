@@ -28,6 +28,9 @@ func DefaultSitePaths(domain string) SitePaths {
 
 const managedHeader = "# Managed by KitePanel. Manual changes are overwritten.\n"
 
+// iniHeader is managedHeader for INI files (PHP-FPM pools), where ";" is the comment marker.
+const iniHeader = "; Managed by KitePanel. Manual changes are overwritten.\n"
+
 // NginxMaps is shared http-level config needed by proxy sites (WebSocket upgrade).
 const NginxMaps = managedHeader + `map $http_upgrade $kp_connection_upgrade {
     default upgrade;
@@ -125,7 +128,7 @@ func siteBody(b *strings.Builder, s spec.Site, p SitePaths, acme string) {
 // RenderFPMPool builds an isolated PHP-FPM pool running as the site's own Linux user.
 func RenderFPMPool(s spec.Site, p SitePaths, nginxUser string) string {
 	user := s.User
-	return managedHeader + fmt.Sprintf(`[kp-%[1]s]
+	return iniHeader + fmt.Sprintf(`[kp-%[1]s]
 user = %[2]s
 group = %[2]s
 listen = %[3]s

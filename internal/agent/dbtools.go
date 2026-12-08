@@ -104,7 +104,7 @@ func RenderToolsVhost(t spec.DBTools) string {
 
 // RenderToolsPool runs phpMyAdmin in its own PHP-FPM pool as an unprivileged user.
 func RenderToolsPool(nginxUser string) string {
-	return managedHeader + fmt.Sprintf(`[kp-tools]
+	return iniHeader + fmt.Sprintf(`[kp-tools]
 user = %[1]s
 group = %[1]s
 listen = %[2]s

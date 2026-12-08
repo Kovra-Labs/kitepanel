@@ -210,6 +210,7 @@ func (e *Executor) withRollback(ctx context.Context, path string, data []byte, m
 	}
 	if len(test) > 0 {
 		if err := e.cmd(ctx, test[0], test[1:]...); err != nil {
+			e.logFPMReason(ctx, test[0])
 			restore()
 			return fmt.Errorf("configuration test failed, previous config restored (%s)", strings.Join(test, " "))
 		}
@@ -222,6 +223,25 @@ func (e *Executor) withRollback(ctx context.Context, path string, data []byte, m
 		}
 	}
 	return nil
+}
+
+// logFPMReason re-runs the PHP-FPM test with errors sent to stderr, so the job log shows the
+// cause: "php-fpm -t" alone prints only "FPM initialization failed".
+func (e *Executor) logFPMReason(ctx context.Context, bin string) {
+	v, ok := strings.CutPrefix(bin, "php-fpm")
+	if !ok || v == "" || e.DryRun {
+		return
+	}
+	dir, err := os.MkdirTemp("", "kp-fpmtest-")
+	if err != nil {
+		return
+	}
+	defer os.RemoveAll(dir)
+	conf := "[global]\nerror_log = /proc/self/fd/2\ninclude = /etc/php/" + v + "/fpm/pool.d/*.conf\n"
+	if os.WriteFile(dir+"/fpm.conf", []byte(conf), 0o600) != nil {
+		return
+	}
+	_ = e.cmd(ctx, bin, "-t", "-y", dir+"/fpm.conf")
 }
 
 // dnsCredDir holds certbot DNS plugin credentials (root only); renewals read them again.
