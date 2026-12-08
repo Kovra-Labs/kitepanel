@@ -59,7 +59,7 @@ Ubuntu 22.04 / 24.04 / 26.04 or Debian 12 / 13, amd64 or arm64, systemd.
 ## Install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/kitepanel/kitepanel/main/scripts/install.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/Kovra-Labs/kitepanel/main/scripts/install.sh | sudo bash
 ```
 
 The installer only sets up the panel and its agent; it does not install a web server or database.

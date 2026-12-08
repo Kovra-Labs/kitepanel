@@ -237,7 +237,7 @@ function UserMenu() {
   )
 }
 
-const REPO = 'https://github.com/kitepanel/kitepanel'
+const REPO = 'https://github.com/Kovra-Labs/kitepanel'
 
 function Footer() {
   const v = useApi<{ current: string }>('/changelog')

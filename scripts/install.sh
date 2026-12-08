@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # KitePanel installer for Ubuntu 22.04/24.04/26.04 and Debian 12/13 (amd64, arm64).
-#   curl -fsSL https://raw.githubusercontent.com/kitepanel/kitepanel/main/scripts/install.sh | sudo bash
-# Options (env): KITEPANEL_PORT=<port> (default: a random free port)  KITEPANEL_VERSION=latest  KITEPANEL_REPO=kitepanel/kitepanel
+#   curl -fsSL https://raw.githubusercontent.com/Kovra-Labs/kitepanel/main/scripts/install.sh | sudo bash
+# Options (env): KITEPANEL_PORT=<port> (default: a random free port)  KITEPANEL_VERSION=latest  KITEPANEL_REPO=Kovra-Labs/kitepanel
 #                KITEPANEL_TARBALL=/path/to/kitepanel_linux_<arch>.tar.gz (offline / local build)
 set -euo pipefail
 
-REPO="${KITEPANEL_REPO:-kitepanel/kitepanel}"
+REPO="${KITEPANEL_REPO:-Kovra-Labs/kitepanel}"
 VERSION="${KITEPANEL_VERSION:-latest}"
 PORT="${KITEPANEL_PORT:-}"
 

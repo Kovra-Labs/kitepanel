@@ -43,7 +43,7 @@ func Load(args []string) (*Config, error) {
 	fs.BoolVar(&c.TLS, "tls", envBool("KITEPANEL_TLS", true), "serve HTTPS")
 	fs.StringVar(&c.CertFile, "cert", env("KITEPANEL_CERT", ""), "TLS certificate file")
 	fs.StringVar(&c.KeyFile, "key", env("KITEPANEL_KEY", ""), "TLS key file")
-	fs.StringVar(&c.UpdateRepo, "update-repo", env("KITEPANEL_UPDATE_REPO", "kitepanel/kitepanel"), "GitHub repo for updates")
+	fs.StringVar(&c.UpdateRepo, "update-repo", env("KITEPANEL_UPDATE_REPO", "Kovra-Labs/kitepanel"), "GitHub repo for updates")
 	fs.StringVar(&c.PublicURL, "public-url", env("KITEPANEL_PUBLIC_URL", ""), "public controller URL for agents")
 	fs.StringVar(&c.DevCORS, "dev-origin", env("KITEPANEL_DEV_ORIGIN", ""), "allowed dev origin (development only)")
 	fs.BoolVar(&c.TrustProxy, "trust-proxy", envBool("KITEPANEL_TRUST_PROXY", false), "trust X-Forwarded-For")
