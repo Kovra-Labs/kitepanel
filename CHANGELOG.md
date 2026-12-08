@@ -9,6 +9,13 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.6.1] - 2026-12-08
+
+### Fixed
+- Release builds reported their version as `x.y.z-dev`, so the panel kept offering the same update after installing it.
+- The installer failed on Ubuntu with "URL rejected: Malformed input": `/etc/os-release` overwrote its version setting.
+- The installer, self-updater and footer link now point to the `Kovra-Labs/kitepanel` repository.
+
 ## [0.6.0] - 2026-12-08
 
 ### Added

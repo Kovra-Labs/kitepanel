@@ -17,7 +17,14 @@ import (
 
 // Version is set at build time with -ldflags "-X main.Version=x.y.z";
 // without it the VERSION file is used, marked as a dev build.
-var Version = kitepanel.Version() + "-dev"
+// -X only works on a variable without a non-constant initializer, so the default is set in init.
+var Version string
+
+func init() {
+	if Version == "" {
+		Version = kitepanel.Version() + "-dev"
+	}
+}
 
 func main() {
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
