@@ -9,6 +9,11 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.6.3] - 2026-12-08
+
+### Fixed
+- PHP and Apache installs from the Ondřej Surý PPA (Ubuntu) failed on Ubuntu 26.04 with "untrusted public key algorithm: rsa1024": the PPA's current RSA-4096 signing key is now used. A broken PPA key also made every other App Store install fail, because `apt-get update` stopped on it.
+
 ## [0.6.2] - 2026-12-08
 
 ### Fixed
