@@ -6,17 +6,19 @@
 set -euo pipefail
 
 REPO="${KITEPANEL_REPO:-Kovra-Labs/kitepanel}"
-VERSION="${KITEPANEL_VERSION:-latest}"
+KP_VERSION="${KITEPANEL_VERSION:-latest}"
 PORT="${KITEPANEL_PORT:-}"
 
 say() { printf '\033[1;35m==>\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
 [ "$(id -u)" -eq 0 ] || die "run as root (sudo)"
-. /etc/os-release
-case "${ID:-}:${VERSION_ID:-}" in
+# Read os-release in a subshell: it defines VERSION, NAME, ... that would clobber ours.
+OS_ID="$(. /etc/os-release && echo "${ID:-}:${VERSION_ID:-}")"
+OS_NAME="$(. /etc/os-release && echo "${PRETTY_NAME:-unknown}")"
+case "$OS_ID" in
   ubuntu:22.04|ubuntu:24.04|ubuntu:26.04|debian:12|debian:13) ;;
-  *) die "unsupported OS ${PRETTY_NAME:-unknown}. Supported: Ubuntu 22.04/24.04/26.04, Debian 12/13" ;;
+  *) die "unsupported OS $OS_NAME. Supported: Ubuntu 22.04/24.04/26.04, Debian 12/13" ;;
 esac
 case "$(uname -m)" in
   x86_64) ARCH=amd64 ;; aarch64|arm64) ARCH=arm64 ;; *) die "unsupported architecture $(uname -m)" ;;
@@ -31,10 +33,10 @@ TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 if [ -n "${KITEPANEL_TARBALL:-}" ]; then
   cp "$KITEPANEL_TARBALL" "$TMP/kp.tar.gz"
 else
-  if [ "$VERSION" = latest ]; then
+  if [ "$KP_VERSION" = latest ]; then
     URL="https://github.com/$REPO/releases/latest/download/kitepanel_linux_$ARCH.tar.gz"
   else
-    URL="https://github.com/$REPO/releases/download/v$VERSION/kitepanel_linux_$ARCH.tar.gz"
+    URL="https://github.com/$REPO/releases/download/v$KP_VERSION/kitepanel_linux_$ARCH.tar.gz"
   fi
   say "Downloading $URL"
   curl -fsSL --retry 3 -o "$TMP/kp.tar.gz" "$URL"
