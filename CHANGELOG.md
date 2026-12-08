@@ -9,6 +9,14 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.6.9] - 2026-12-08
+
+### Fixed
+- Adding a PHP website (for example Laravel) on PHP 8.5 failed with "FPM initialization failed": PHP-FPM 8.5 no longer accepts `#` comments, which KitePanel wrote at the top of its pool files. Pool files now use `;` comments. phpMyAdmin on PHP 8.5 had the same problem.
+- When a PHP-FPM configuration test fails, the job log now shows the actual reason instead of only "FPM initialization failed".
+- App Store: the selected version jumped back to the newest one every time the server status refreshed, so an older version (for example MySQL 8.4) could be installed as the newest one instead.
+- Installing MySQL stops with a clear message, and the commands to clean up, when packages of another MySQL version are still installed, instead of failing with an apt dependency error.
+
 ## [0.6.8] - 2026-12-08
 
 ### Added

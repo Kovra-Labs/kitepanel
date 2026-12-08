@@ -173,3 +173,28 @@ func TestSecureMySQLRoot(t *testing.T) {
 		}
 	}
 }
+
+func TestMySQLOtherBranch(t *testing.T) {
+	old := installedPackages
+	defer func() { installedPackages = old }()
+	set := func(m map[string]string) { installedPackages = func(context.Context) map[string]string { return m } }
+
+	set(map[string]string{"mysql-common": "1:11.8.10+maria~ubu2604", "nginx": "1.29.0"})
+	if err := mysqlOtherBranch(context.Background(), "8.4"); err != nil {
+		t.Fatalf("no MySQL packages must pass: %v", err)
+	}
+	set(map[string]string{"mysql-community-client": "8.4.13.1-1ubuntu26.04"})
+	if err := mysqlOtherBranch(context.Background(), "8.4"); err != nil {
+		t.Fatalf("same branch must pass: %v", err)
+	}
+	set(map[string]string{"mysql-community-client": "9.7.4.1-1ubuntu26.04", "mysql-community-server-core": "9.7.4.1-1ubuntu26.04"})
+	err := mysqlOtherBranch(context.Background(), "8.4")
+	if err == nil || !strings.Contains(err.Error(), "MySQL 9.7") ||
+		!strings.Contains(err.Error(), "apt-get purge mysql-community-client mysql-community-server-core") {
+		t.Fatalf("9.7 leftovers must block 8.4: %v", err)
+	}
+	set(map[string]string{"mysql-community-client": "8.4.13.1-1ubuntu26.04"})
+	if mysqlOtherBranch(context.Background(), "9.7") == nil {
+		t.Fatal("8.4 packages must block 9.7")
+	}
+}

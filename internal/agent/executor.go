@@ -69,6 +69,11 @@ func (e *Executor) Run(ctx context.Context, job protocol.Job) error {
 		if err := preflight(ctx, app); err != nil {
 			return err
 		}
+		if app.ID == "mysql" {
+			if err := mysqlOtherBranch(ctx, job.Version); err != nil {
+				return err
+			}
+		}
 	}
 	if e.DryRun {
 		e.Log("[dry-run] no changes will be made on this host")

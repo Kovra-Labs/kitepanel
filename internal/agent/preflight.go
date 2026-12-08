@@ -73,3 +73,36 @@ func foreignDataDir(appID string) error {
 		"Back it up and start empty: sudo mv %s %s.%s.bak && sudo install -d -o mysql -g mysql -m 750 %s",
 		mysqlDataDir, owner, mysqlDataDir, mysqlDataDir, strings.ToLower(owner), mysqlDataDir)
 }
+
+// installedPackages is dpkgInstalledSet; tests replace it.
+var installedPackages = dpkgInstalledSet
+
+// mysqlOtherBranch refuses to install a MySQL branch while packages of another branch are
+// still in: apt cannot replace them (exact-version dependencies) and MySQL cannot downgrade.
+func mysqlOtherBranch(ctx context.Context, version string) error {
+	var pkgs []string
+	branch := ""
+	for pkg, ver := range installedPackages(ctx) {
+		if !strings.HasPrefix(pkg, "mysql-community-") {
+			continue
+		}
+		if _, v, ok := strings.Cut(ver, ":"); ok {
+			ver = v
+		}
+		if ver == version || strings.HasPrefix(ver, version+".") {
+			continue
+		}
+		pkgs = append(pkgs, pkg)
+		if parts := strings.SplitN(ver, ".", 3); len(parts) >= 2 {
+			branch = parts[0] + "." + parts[1]
+		}
+	}
+	if len(pkgs) == 0 {
+		return nil
+	}
+	slices.Sort(pkgs)
+	return fmt.Errorf("packages of MySQL %s are still installed (%s), so MySQL %s cannot be installed. "+
+		"Remove them first: sudo apt-get purge %s. %s may hold MySQL %s data, which MySQL %s cannot open: "+
+		"if you do not need it, move it away: sudo mv %s %s.%s.bak",
+		branch, strings.Join(pkgs, ", "), version, strings.Join(pkgs, " "), mysqlDataDir, branch, version, mysqlDataDir, mysqlDataDir, branch)
+}

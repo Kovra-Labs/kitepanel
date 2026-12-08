@@ -32,7 +32,9 @@ function InstallModal({
   const [options, setOptions] = useState<string[]>([])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const installed = useMemo(() => new Set((server?.apps ?? []).filter((a) => a.id === app?.id).map((a) => a.version)), [server, app])
+  // A string key keeps the set stable across realtime refreshes, so the chosen version is not reset.
+  const installedKey = (server?.apps ?? []).filter((a) => a.id === app?.id).map((a) => a.version).sort().join('\n')
+  const installed = useMemo(() => new Set(installedKey ? installedKey.split('\n') : []), [installedKey])
 
   useEffect(() => {
     if (!app) return
