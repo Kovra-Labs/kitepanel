@@ -9,6 +9,11 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.6.7] - 2026-12-08
+
+### Fixed
+- When an install failed after its packages were installed (for example the service did not start), 0.6.6 also removed the software's repository, so it could no longer be updated. The repository is now only removed when the packages themselves were not installed.
+
 ## [0.6.6] - 2026-12-08
 
 ### Fixed

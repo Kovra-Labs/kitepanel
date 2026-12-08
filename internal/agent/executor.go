@@ -74,13 +74,24 @@ func (e *Executor) Run(ctx context.Context, job protocol.Job) error {
 		e.Log("[dry-run] no changes will be made on this host")
 	}
 	needUpdate := true
+	return e.runSteps(steps, job.Action == catalog.ActionInstall, func(st catalog.Step) error {
+		return e.step(ctx, app, env, st, &needUpdate)
+	})
+}
+
+// runSteps runs a recipe. A failed install takes back the repositories it added, unless its
+// packages were already installed: they need that repository for their updates.
+func (e *Executor) runSteps(steps []catalog.Step, install bool, do func(catalog.Step) error) error {
 	for i, st := range steps {
 		e.Log(fmt.Sprintf("==> [%d/%d] %s", i+1, len(steps), describe(st)))
-		if err := e.step(ctx, app, env, st, &needUpdate); err != nil {
-			if job.Action == catalog.ActionInstall {
+		if err := do(st); err != nil {
+			if install {
 				e.removeAdded()
 			}
 			return fmt.Errorf("step %d (%s): %w", i+1, st.Op, err)
+		}
+		if st.Op == "apt_install" {
+			e.added = nil
 		}
 	}
 	e.Log("==> done")

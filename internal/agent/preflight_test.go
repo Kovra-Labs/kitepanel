@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -90,5 +91,33 @@ func TestFailedInstallRemovesAddedSources(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(log, "\n"), "remove "+added) {
 		t.Fatalf("removal not logged: %q", log)
+	}
+}
+
+// Sources are kept once the packages are installed, even if a later step (the service) fails.
+func TestRunStepsKeepsSourcesAfterPackagesInstalled(t *testing.T) {
+	steps := []catalog.Step{{Op: "apt_key"}, {Op: "apt_source"}, {Op: "apt_install"}, {Op: "service"}}
+	for _, c := range []struct {
+		failAt string
+		kept   bool
+	}{{"apt_install", false}, {"service", true}} {
+		dir := t.TempDir()
+		src := filepath.Join(dir, "new.list")
+		e := &Executor{Log: func(string) {}}
+		err := e.runSteps(steps, true, func(st catalog.Step) error {
+			if st.Op == "apt_source" {
+				return e.writeAptFile(src, []byte("deb x\n"))
+			}
+			if st.Op == c.failAt {
+				return errors.New("boom")
+			}
+			return nil
+		})
+		if err == nil {
+			t.Fatal("want error")
+		}
+		if _, statErr := os.Stat(src); (statErr == nil) != c.kept {
+			t.Errorf("fail at %s: source kept = %v, want %v", c.failAt, statErr == nil, c.kept)
+		}
 	}
 }
