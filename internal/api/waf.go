@@ -1,0 +1,301 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/kitepanel/kitepanel/internal/protocol"
+	"github.com/kitepanel/kitepanel/internal/spec"
+)
+
+// WAF settings live in the settings table as one JSON document; every change re-renders
+// the whole nginx WAF on the agent (it is small) so the server always matches the panel.
+
+const wafSettingKey = "waf"
+
+type wafSiteSettings struct {
+	Enabled bool           `json:"enabled"`
+	Mode    string         `json:"mode"`
+	SQLi    bool           `json:"sqli"`
+	XSS     bool           `json:"xss"`
+	Trav    bool           `json:"traversal"`
+	Scanner bool           `json:"scanner"`
+	BadUA   bool           `json:"bad_ua"`
+	Region  bool           `json:"region"`
+	CC      spec.WAFCC     `json:"cc"`
+	Rules   []spec.WAFRule `json:"rules"`
+}
+
+type wafSettings struct {
+	Sites     map[string]wafSiteSettings `json:"sites"`
+	Blacklist []string                   `json:"blacklist"`
+	Whitelist []string                   `json:"whitelist"`
+	Countries []string                   `json:"countries"`
+	AutoBan   spec.WAFAutoBan            `json:"auto_ban"`
+}
+
+func defaultWAFSite() wafSiteSettings {
+	return wafSiteSettings{Mode: "block", SQLi: true, XSS: true, Trav: true, Scanner: true, BadUA: true,
+		CC: spec.WAFCC{Rate: 20, Burst: 40}, Rules: []spec.WAFRule{}}
+}
+
+var wafMu sync.Mutex // serialises read-modify-write of the settings document
+
+func (s *Server) loadWAF(ctx context.Context) (*wafSettings, error) {
+	kv, err := s.store.Settings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	w := &wafSettings{Sites: map[string]wafSiteSettings{}, AutoBan: spec.WAFAutoBan{Threshold: 30, Minutes: 60}}
+	if raw := kv[wafSettingKey]; raw != "" {
+		if err := json.Unmarshal([]byte(raw), w); err != nil {
+			return nil, err
+		}
+	}
+	for _, l := range []*[]string{&w.Blacklist, &w.Whitelist, &w.Countries} {
+		if *l == nil {
+			*l = []string{}
+		}
+	}
+	return w, nil
+}
+
+// wafConfig builds the agent payload from settings and the current websites.
+func (s *Server) wafConfig(ctx context.Context, w *wafSettings) (spec.WAFConfig, []string, error) {
+	sites, err := s.store.ListSites(ctx, nil)
+	if err != nil {
+		return spec.WAFConfig{}, nil, err
+	}
+	c := spec.WAFConfig{Blacklist: w.Blacklist, Whitelist: w.Whitelist, Countries: w.Countries, AutoBan: w.AutoBan, Sites: []spec.WAFSite{}}
+	var domains []string
+	for _, x := range sites {
+		ss, ok := w.Sites[x.ID]
+		if !ok || !ss.Enabled {
+			continue
+		}
+		c.Sites = append(c.Sites, spec.WAFSite{ID: x.ID, Domain: x.Domain, Enabled: true, Mode: ss.Mode, SQLi: ss.SQLi, XSS: ss.XSS, Trav: ss.Trav,
+			Scanner: ss.Scanner, BadUA: ss.BadUA, Region: ss.Region, CC: ss.CC, Rules: ss.Rules})
+		domains = append(domains, x.Domain)
+	}
+	return c, domains, nil
+}
+
+// saveWAF validates, stores and queues a sync job.
+func (s *Server) saveWAF(w http.ResponseWriter, r *http.Request, set *wafSettings, op, title, action, target string) {
+	ctx := r.Context()
+	c, _, err := s.wafConfig(ctx, set)
+	if err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	if err := c.Validate(); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	raw, _ := json.Marshal(set)
+	if err := s.store.SetSettings(ctx, map[string]string{wafSettingKey: string(raw)}); err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	u := userFrom(ctx)
+	job, err := s.queueJob(ctx, &u.ID, nil, spec.ActionWAF, title, "", spec.WAFJob{Op: op, Config: c})
+	if err != nil {
+		jobErr(w, r, err)
+		return
+	}
+	s.audit(r, action, truncate(target, 500))
+	writeJSON(w, 202, job)
+}
+
+func (s *Server) getWAF(w http.ResponseWriter, r *http.Request) {
+	set, err := s.loadWAF(r.Context())
+	if err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	sites, err := s.store.ListSites(r.Context(), nil)
+	if err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	type siteRow struct {
+		ID     string `json:"id"`
+		Domain string `json:"domain"`
+		wafSiteSettings
+	}
+	rows := []siteRow{}
+	for _, x := range sites {
+		ss, ok := set.Sites[x.ID]
+		if !ok {
+			ss = defaultWAFSite()
+		}
+		if ss.Rules == nil {
+			ss.Rules = []spec.WAFRule{}
+		}
+		rows = append(rows, siteRow{ID: x.ID, Domain: x.Domain, wafSiteSettings: ss})
+	}
+	var geo json.RawMessage
+	if data, code, _ := s.agentFS(r.Context(), protocol.ReqWAFGeo, map[string]any{}); code == 0 {
+		geo = data
+	}
+	writeJSON(w, 200, map[string]any{"sites": rows, "blacklist": set.Blacklist, "whitelist": set.Whitelist, "countries": set.Countries,
+		"auto_ban": set.AutoBan, "geo": geo})
+}
+
+func (s *Server) putWAFSite(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		writeErr(w, 404, "website not found")
+		return
+	}
+	var in wafSiteSettings
+	if !readJSONLimit(w, r, &in, 256<<10) {
+		return
+	}
+	site, err := s.store.SiteByID(r.Context(), id)
+	if err != nil {
+		writeErr(w, 404, "website not found")
+		return
+	}
+	if in.Rules == nil {
+		in.Rules = []spec.WAFRule{}
+	}
+	// Validate as the agent will, with this site's identity.
+	if err := (spec.WAFSite{ID: id, Domain: site.Domain, Mode: in.Mode, CC: in.CC, Rules: in.Rules}).Validate(); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	wafMu.Lock()
+	defer wafMu.Unlock()
+	set, err := s.loadWAF(r.Context())
+	if err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	set.Sites[id] = in
+	state := "off"
+	if in.Enabled {
+		state = "on, " + in.Mode
+	}
+	s.saveWAF(w, r, set, "sync", "WAF for "+site.Domain, "waf.site", site.Domain+": "+state)
+}
+
+func cleanList(in []string, upper bool) []string {
+	out := []string{}
+	for _, v := range in {
+		v = strings.TrimSpace(v)
+		if upper {
+			v = strings.ToUpper(v)
+		}
+		if v != "" && !slices.Contains(out, v) {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func (s *Server) putWAFGlobal(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Blacklist []string        `json:"blacklist"`
+		Whitelist []string        `json:"whitelist"`
+		Countries []string        `json:"countries"`
+		AutoBan   spec.WAFAutoBan `json:"auto_ban"`
+	}
+	if !readJSONLimit(w, r, &in, 2<<20) {
+		return
+	}
+	wafMu.Lock()
+	defer wafMu.Unlock()
+	set, err := s.loadWAF(r.Context())
+	if err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	set.Blacklist, set.Whitelist, set.Countries, set.AutoBan = cleanList(in.Blacklist, false), cleanList(in.Whitelist, false), cleanList(in.Countries, true), in.AutoBan
+	// Never let the admin's own address end up blocked.
+	if ip := s.clientIP(r); slices.Contains(set.Blacklist, ip) {
+		writeErr(w, 400, "your own IP address ("+ip+") is in the block list")
+		return
+	}
+	s.saveWAF(w, r, set, "sync", "WAF global settings", "waf.global",
+		"block "+strconv.Itoa(len(set.Blacklist))+", allow "+strconv.Itoa(len(set.Whitelist))+", countries "+strings.Join(set.Countries, ","))
+}
+
+// blockIP adds one address to the block list (from the report screens).
+func (s *Server) wafBlockIP(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		IP string `json:"ip"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	in.IP = strings.TrimSpace(in.IP)
+	if !spec.ValidIPOrCIDR(in.IP) {
+		writeErr(w, 400, "invalid IP address")
+		return
+	}
+	if in.IP == s.clientIP(r) {
+		writeErr(w, 400, "that is your own IP address")
+		return
+	}
+	wafMu.Lock()
+	defer wafMu.Unlock()
+	set, err := s.loadWAF(r.Context())
+	if err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	if !slices.Contains(set.Blacklist, in.IP) {
+		set.Blacklist = append(set.Blacklist, in.IP)
+	}
+	s.saveWAF(w, r, set, "sync", "WAF: block "+in.IP, "waf.block", in.IP)
+}
+
+func (s *Server) wafGeoUpdate(w http.ResponseWriter, r *http.Request) {
+	wafMu.Lock()
+	defer wafMu.Unlock()
+	set, err := s.loadWAF(r.Context())
+	if err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	s.saveWAF(w, r, set, "geoip", "Update country database", "waf.geoip", "DB-IP Lite")
+}
+
+func (s *Server) wafStats(w http.ResponseWriter, r *http.Request) {
+	set, err := s.loadWAF(r.Context())
+	if err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	_, domains, err := s.wafConfig(r.Context(), set)
+	if err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	hours, _ := strconv.Atoi(r.URL.Query().Get("hours"))
+	if domains == nil {
+		domains = []string{}
+	}
+	if data, ok := s.fileCall(w, r, protocol.ReqWAFStats, map[string]any{"hours": hours, "sites": domains}); ok {
+		writeRaw(w, data)
+	}
+}
+
+func (s *Server) wafUnban(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		IP string `json:"ip"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if data, ok := s.fileCall(w, r, protocol.ReqWAFUnban, map[string]any{"ip": in.IP}); ok {
+		s.audit(r, "waf.unban", in.IP)
+		writeRaw(w, data)
+	}
+}

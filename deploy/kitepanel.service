@@ -1,0 +1,29 @@
+[Unit]
+Description=KitePanel controller
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=kitepanel
+Group=kitepanel
+EnvironmentFile=-/etc/kitepanel/env
+ExecStart=/opt/kitepanel/panel/kitepanel serve
+Restart=always
+RestartSec=3
+# Hardening: the controller never needs root; privileged work is done by kite-agent.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/var/lib/kitepanel /opt/kitepanel/panel
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

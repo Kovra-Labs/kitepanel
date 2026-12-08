@@ -1,0 +1,468 @@
+package api
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"log/slog"
+	"math/big"
+	"net/http"
+	"path"
+	"strings"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/kitepanel/kitepanel/internal/protocol"
+	"github.com/kitepanel/kitepanel/internal/spec"
+	"github.com/kitepanel/kitepanel/internal/store"
+)
+
+// requireSiteAccess checks an optional website link; restricted roles must link to one of theirs.
+// It returns the website (nil when none is linked).
+func (s *Server) requireSiteAccess(r *http.Request, siteID *string) (*store.Site, error) {
+	if siteID == nil {
+		if !userCanCreateSites(r) {
+			return nil, errors.New("choose one of your websites")
+		}
+		return nil, nil
+	}
+	if !s.canAccessSite(r.Context(), userFrom(r.Context()), *siteID) {
+		return nil, errors.New("website not found")
+	}
+	x, err := s.store.SiteByID(r.Context(), *siteID)
+	if err != nil {
+		return nil, errors.New("website not found")
+	}
+	return x, nil
+}
+
+// Databases
+
+const pwAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+
+func randomPassword() string {
+	b := make([]byte, 24)
+	for i := range b {
+		n, _ := rand.Int(rand.Reader, big.NewInt(int64(len(pwAlphabet))))
+		b[i] = pwAlphabet[n.Int64()]
+	}
+	return string(b)
+}
+
+func (s *Server) listDatabases(w http.ResponseWriter, r *http.Request) {
+	ids, err := s.allowedSites(r.Context(), userFrom(r.Context()))
+	if err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	list, err := s.store.ListDatabases(r.Context(), ids)
+	if err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	engines := map[string]bool{}
+	if sv, ok := s.local(r.Context()); ok {
+		engines["mysql"] = hasApp(sv, "mariadb", "") || hasApp(sv, "mysql", "")
+		engines["postgresql"] = hasApp(sv, "postgresql", "")
+	}
+	writeJSON(w, 200, map[string]any{"databases": list, "engines": engines})
+}
+
+func (s *Server) loadDatabase(w http.ResponseWriter, r *http.Request) (*store.Database, bool) {
+	id, ok := pathID(r)
+	if !ok {
+		writeErr(w, 404, "database not found")
+		return nil, false
+	}
+	d, err := s.store.DatabaseByID(r.Context(), id)
+	if err != nil || (!userCanCreateSites(r) && (d.SiteID == nil || !s.canAccessSite(r.Context(), userFrom(r.Context()), *d.SiteID))) {
+		writeErr(w, 404, "database not found")
+		return nil, false
+	}
+	return d, true
+}
+
+func (s *Server) createDatabase(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Engine   string  `json:"engine"`
+		Name     string  `json:"name"`
+		Username string  `json:"username"`
+		Password string  `json:"password"`
+		SiteID   *string `json:"site_id"`
+		Note     string  `json:"note"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if in.Password == "" {
+		in.Password = randomPassword()
+	}
+	d := spec.Database{Engine: in.Engine, Name: strings.ToLower(strings.TrimSpace(in.Name)), User: strings.ToLower(strings.TrimSpace(in.Username)), Password: in.Password}
+	if err := d.Validate(true); err != nil {
+		writeErr(w, 422, err.Error())
+		return
+	}
+	if len(in.Note) > 255 {
+		writeErr(w, 422, "note is too long")
+		return
+	}
+	if _, err := s.requireSiteAccess(r, in.SiteID); err != nil {
+		writeErr(w, 422, err.Error())
+		return
+	}
+	sv, err := s.onlineHost(r.Context())
+	if err != nil {
+		jobErr(w, r, err)
+		return
+	}
+	if (d.Engine == "mysql" && !hasApp(sv, "mariadb", "") && !hasApp(sv, "mysql", "")) || (d.Engine == "postgresql" && !hasApp(sv, "postgresql", "")) {
+		writeErr(w, 409, "install the database server from the App Store first")
+		return
+	}
+	rec := &store.Database{Engine: d.Engine, Name: d.Name, Username: d.User, SiteID: in.SiteID, Note: strings.TrimSpace(in.Note)}
+	if err := s.store.CreateDatabase(r.Context(), rec); err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			writeErr(w, 409, "a database or user with this name already exists")
+			return
+		}
+		internalErr(w, r, err)
+		return
+	}
+	job, err := s.queueJob(r.Context(), actorID(r), rec.SiteID, spec.ActionDBCreate, "Create database "+rec.Name, rec.ID, d)
+	if err != nil {
+		_ = s.store.DeleteDatabase(r.Context(), rec.ID)
+		jobErr(w, r, err)
+		return
+	}
+	s.audit(r, "database.created", d.Engine+" "+d.Name)
+	// The password is returned once and never stored by the panel.
+	writeJSON(w, 201, map[string]any{"database": rec, "password": d.Password, "job": job})
+}
+
+func (s *Server) databasePassword(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Password string `json:"password"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	rec, ok := s.loadDatabase(w, r)
+	if !ok {
+		return
+	}
+	if in.Password == "" {
+		in.Password = randomPassword()
+	}
+	d := spec.Database{Engine: rec.Engine, Name: rec.Name, User: rec.Username, Password: in.Password}
+	if err := d.Validate(true); err != nil {
+		writeErr(w, 422, err.Error())
+		return
+	}
+	job, err := s.queueJob(r.Context(), actorID(r), rec.SiteID, spec.ActionDBPassword, "Reset password of "+rec.Username, rec.ID, d)
+	if err != nil {
+		jobErr(w, r, err)
+		return
+	}
+	s.audit(r, "database.password_reset", rec.Engine+" "+rec.Username)
+	writeJSON(w, 202, map[string]any{"password": d.Password, "job": job})
+}
+
+func (s *Server) deleteDatabase(w http.ResponseWriter, r *http.Request) {
+	rec, ok := s.loadDatabase(w, r)
+	if !ok {
+		return
+	}
+	d := spec.Database{Engine: rec.Engine, Name: rec.Name, User: rec.Username}
+	job, err := s.queueJob(r.Context(), actorID(r), rec.SiteID, spec.ActionDBDelete, "Delete database "+rec.Name, rec.ID, d)
+	if err != nil {
+		jobErr(w, r, err)
+		return
+	}
+	_ = s.store.SetDatabaseStatus(r.Context(), rec.ID, "deleting")
+	s.audit(r, "database.delete_requested", rec.Engine+" "+rec.Name)
+	writeJSON(w, 202, job)
+}
+
+// Cron
+
+func (s *Server) listCrons(w http.ResponseWriter, r *http.Request) {
+	ids, err := s.allowedSites(r.Context(), userFrom(r.Context()))
+	if err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	list, err := s.store.ListCrons(r.Context(), ids)
+	if err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	writeJSON(w, 200, list)
+}
+
+func (s *Server) loadCron(w http.ResponseWriter, r *http.Request) (*store.Cron, bool) {
+	id, ok := pathID(r)
+	if !ok {
+		writeErr(w, 404, "cron job not found")
+		return nil, false
+	}
+	c, err := s.store.CronByID(r.Context(), id)
+	if err != nil || (!userCanCreateSites(r) && (c.SiteID == nil || !s.canAccessSite(r.Context(), userFrom(r.Context()), *c.SiteID))) {
+		writeErr(w, 404, "cron job not found")
+		return nil, false
+	}
+	return c, true
+}
+
+func (s *Server) saveCron(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Name     string  `json:"name"`
+		SiteID   *string `json:"site_id"`
+		Schedule string  `json:"schedule"`
+		Command  string  `json:"command"`
+		Enabled  bool    `json:"enabled"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	c := &store.Cron{}
+	if r.PathValue("id") != "" {
+		var ok bool
+		if c, ok = s.loadCron(w, r); !ok {
+			return
+		}
+	}
+	in.Name, in.Schedule, in.Command = strings.TrimSpace(in.Name), strings.Join(strings.Fields(in.Schedule), " "), strings.TrimSpace(in.Command)
+	if !nameRe.MatchString(in.Name) {
+		writeErr(w, 422, "name must be 1-64 letters, digits, spaces or . _ ( ) -")
+		return
+	}
+	site, err := s.requireSiteAccess(r, in.SiteID)
+	if err != nil {
+		writeErr(w, 422, err.Error())
+		return
+	}
+	sc := spec.Cron{ID: c.ID, Schedule: in.Schedule, Command: in.Command}
+	if sc.ID == "" {
+		sc.ID = store.NewID() // not assigned yet; only for validation
+	}
+	if site != nil {
+		sc.SiteID, sc.SiteDomain, sc.SiteUser = site.ID, site.Domain, site.SysUser
+	}
+	if err := sc.Validate(); err != nil {
+		writeErr(w, 422, err.Error())
+		return
+	}
+	c.Name, c.SiteID, c.Schedule, c.Command, c.Enabled = in.Name, in.SiteID, in.Schedule, in.Command, in.Enabled
+	if err := s.store.SaveCron(r.Context(), c); err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	s.audit(r, "cron.saved", c.Name)
+	s.syncCron(r.Context(), actorID(r))
+	writeJSON(w, 200, c)
+}
+
+func (s *Server) deleteCron(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.loadCron(w, r)
+	if !ok {
+		return
+	}
+	if err := s.store.DeleteCron(r.Context(), c.ID); err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	s.audit(r, "cron.deleted", c.Name)
+	s.syncCron(r.Context(), actorID(r))
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func (s *Server) runCron(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.loadCron(w, r)
+	if !ok {
+		return
+	}
+	job, err := s.queueJob(r.Context(), actorID(r), c.SiteID, spec.ActionCronRun, "Run cron job "+c.Name, c.ID, cronSpec(c))
+	if err != nil {
+		jobErr(w, r, err)
+		return
+	}
+	s.audit(r, "cron.run", c.Name)
+	writeJSON(w, 202, job)
+}
+
+func cronSpec(c *store.Cron) spec.Cron {
+	sc := spec.Cron{ID: c.ID, Schedule: c.Schedule, Command: c.Command, Enabled: c.Enabled, SiteDomain: c.SiteDomain, SiteUser: c.SiteUser}
+	if c.SiteID != nil {
+		sc.SiteID = *c.SiteID
+	}
+	return sc
+}
+
+// syncCron pushes the full list to the agent, which rewrites /etc/cron.d/kitepanel.
+// When the agent is offline it is synced again on the next connection.
+func (s *Server) syncCron(ctx context.Context, userID *string) {
+	list, err := s.store.ListCrons(ctx, nil)
+	if err != nil {
+		slog.Error("list crons", "err", err)
+		return
+	}
+	entries := make([]spec.Cron, 0, len(list))
+	for _, c := range list {
+		entries = append(entries, cronSpec(c))
+	}
+	if _, err := s.queueJob(context.WithoutCancel(ctx), userID, nil, spec.ActionCronSync, "Update cron schedule", "", spec.CronSync{Entries: entries}); err != nil {
+		s.cronDirty.Store(true)
+		slog.Warn("cron sync deferred", "err", err)
+		return
+	}
+	s.cronDirty.Store(false)
+}
+
+// Terminal
+
+const terminalIdle = 30 * time.Minute
+
+// terminalWS bridges the browser (xterm.js) and a root shell on the agent.
+// Browser → server: binary frames are keystrokes, text frames "cols,rows" resize.
+// terminalTarget reads where the shell starts: ?site=<id>[&as=site] (the website folder,
+// optionally as the website's own user) or ?path=/abs/folder.
+func (s *Server) terminalTarget(r *http.Request) (protocol.TermOpen, string, error) {
+	q := r.URL.Query()
+	if id := q.Get("site"); id != "" {
+		x, err := s.store.SiteByID(r.Context(), id)
+		if err != nil {
+			return protocol.TermOpen{}, "", errors.New("website not found")
+		}
+		o := protocol.TermOpen{Dir: spec.SiteBase(x.Domain)}
+		if sub := strings.Trim(q.Get("sub"), "/"); sub != "" {
+			if path.Clean("/"+sub) != "/"+sub || strings.ContainsAny(sub, "\x00\n") || len(sub) > 4096 {
+				return protocol.TermOpen{}, "", errors.New("invalid folder")
+			}
+			o.Dir += "/" + sub
+		}
+		where := o.Dir + " as root"
+		if q.Get("as") == "site" {
+			o.RunAs = x.SysUser
+			where = o.Dir + " as " + o.RunAs
+		}
+		return o, where, nil
+	}
+	if p := q.Get("path"); p != "" {
+		if !strings.HasPrefix(p, "/") || path.Clean(p) != p || len(p) > 4096 || strings.ContainsAny(p, "\x00\n") {
+			return protocol.TermOpen{}, "", errors.New("invalid folder")
+		}
+		return protocol.TermOpen{Dir: p}, p, nil
+	}
+	return protocol.TermOpen{}, "", nil
+}
+
+func (s *Server) terminalWS(w http.ResponseWriter, r *http.Request) {
+	open, where, err := s.terminalTarget(r)
+	if err != nil {
+		writeErr(w, 422, err.Error())
+		return
+	}
+	sv, err := s.onlineHost(r.Context())
+	if err != nil {
+		jobErr(w, r, err)
+		return
+	}
+	opts := &websocket.AcceptOptions{}
+	if s.cfg.DevCORS != "" {
+		opts.OriginPatterns = []string{strings.TrimPrefix(strings.TrimPrefix(s.cfg.DevCORS, "http://"), "https://")}
+	}
+	conn, err := websocket.Accept(w, r, opts)
+	if err != nil {
+		return
+	}
+	defer conn.CloseNow()
+	conn.SetReadLimit(64 * 1024)
+	session := randomPassword() + randomPassword()
+	cols, rows := 80, 24
+	open.Session, open.Cols, open.Rows = session, cols, rows
+	sink, err := s.hub.OpenTerminal(sv.ID, open)
+	if err != nil {
+		conn.Close(websocket.StatusTryAgainLater, "agent offline")
+		return
+	}
+	defer s.hub.CloseTerminal(session)
+	s.audit(r, "terminal.opened", where)
+
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	activity := make(chan struct{}, 1)
+	go func() {
+		defer cancel()
+		for {
+			typ, data, err := conn.Read(ctx)
+			if err != nil {
+				return
+			}
+			select {
+			case activity <- struct{}{}:
+			default:
+			}
+			if typ == websocket.MessageBinary {
+				s.hub.TerminalInput(session, data)
+				continue
+			}
+			var c, rr int
+			if n, _ := sscanSize(string(data), &c, &rr); n == 2 {
+				s.hub.TerminalResize(session, c, rr)
+			}
+		}
+	}()
+	idle := time.NewTimer(terminalIdle)
+	defer idle.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-sink.Done:
+			conn.Close(websocket.StatusNormalClosure, "shell exited")
+			return
+		case <-activity:
+			idle.Reset(terminalIdle)
+		case <-idle.C:
+			conn.Close(websocket.StatusNormalClosure, "idle timeout")
+			return
+		case b := <-sink.Out:
+			wctx, c := context.WithTimeout(ctx, 10*time.Second)
+			err := conn.Write(wctx, websocket.MessageBinary, b)
+			c()
+			if err != nil {
+				return
+			}
+		}
+	}
+}
+
+// sscanSize parses "cols,rows".
+func sscanSize(s string, cols, rows *int) (int, error) {
+	a, b, ok := strings.Cut(s, ",")
+	if !ok {
+		return 0, errors.New("bad size")
+	}
+	x, err1 := atoiSmall(a)
+	y, err2 := atoiSmall(b)
+	if err1 != nil || err2 != nil {
+		return 0, errors.New("bad size")
+	}
+	*cols, *rows = x, y
+	return 2, nil
+}
+
+func atoiSmall(s string) (int, error) {
+	if len(s) == 0 || len(s) > 4 {
+		return 0, errors.New("bad number")
+	}
+	n := 0
+	for _, ch := range s {
+		if ch < '0' || ch > '9' {
+			return 0, errors.New("bad number")
+		}
+		n = n*10 + int(ch-'0')
+	}
+	return n, nil
+}

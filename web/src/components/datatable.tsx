@@ -1,0 +1,159 @@
+import type { ReactNode } from 'react'
+import { Button, cx, Spinner } from './ui'
+import { tn, tt, useT } from '../lib/i18n'
+
+export interface Column<T> {
+  key: string
+  header: ReactNode
+  cell: (row: T) => ReactNode
+  /** Extra classes for the desktop cell (e.g. max-w-80 truncate). */
+  className?: string
+  align?: 'right'
+  /** Card title on small screens. */
+  primary?: boolean
+  /** Hide on small screens. */
+  hideMobile?: boolean
+}
+
+/**
+ * Responsive data table: a real table from md up, a list of cards below it, so pages never
+ * scroll sideways on phones. Columns keyed "actions" render at the bottom of each card.
+ */
+export function DataTable<T>({
+  rows,
+  columns,
+  rowKey,
+  onRowClick,
+  empty,
+  loading,
+  dense,
+}: {
+  rows: T[]
+  columns: Column<T>[]
+  rowKey: (row: T, i: number) => string | number
+  onRowClick?: (row: T) => void
+  empty?: ReactNode
+  loading?: boolean
+  dense?: boolean
+}) {
+  const t = useT()
+  if (loading && rows.length === 0) {
+    return (
+      <div className="flex h-32 items-center justify-center">
+        <Spinner />
+      </div>
+    )
+  }
+  if (rows.length === 0) return <div className="px-5 py-10 text-center text-[13px] text-muted">{empty ?? t('Nothing to show.')}</div>
+  const primary = columns.find((c) => c.primary) ?? columns[0]
+  const actions = columns.find((c) => c.key === 'actions')
+  const rest = columns.filter((c) => c !== primary && c !== actions && !c.hideMobile)
+  const clickable = onRowClick ? 'cursor-pointer' : ''
+  // Wide tables switch to cards up to lg so actions never hide behind a scroll on tablets.
+  const wide = columns.length >= 6
+  return (
+    <>
+      {/* relative: keeps absolutely positioned children (sr-only) inside the scroll box */}
+      <div className={cx('relative hidden overflow-x-auto', wide ? 'lg:block' : 'md:block')}>
+        <table className="w-full text-left text-sm">
+          <thead>
+            <tr>
+              {columns.map((c) => (
+                <th key={c.key} scope="col" className={cx('h-10 px-5 text-xs font-medium tracking-wide whitespace-nowrap text-muted uppercase', c.align === 'right' && 'text-right')}>
+                  {tn(c.header)}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r, i) => (
+              <tr key={rowKey(r, i)} className={cx('border-t border-border hover:bg-surface-2/60', clickable)} onClick={onRowClick ? () => onRowClick(r) : undefined}>
+                {columns.map((c) => (
+                  <td key={c.key} className={cx('px-5 align-middle', dense ? 'py-2' : 'py-3', c.align === 'right' && 'text-right', c.className ?? 'whitespace-nowrap')}>
+                    {c.cell(r)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <ul className={cx('divide-y divide-border', wide ? 'lg:hidden' : 'md:hidden')}>
+        {rows.map((r, i) => (
+          <li key={rowKey(r, i)} className={cx('px-4 py-3', clickable)} onClick={onRowClick ? () => onRowClick(r) : undefined}>
+            <div className="min-w-0 text-sm font-medium break-words">{primary.cell(r)}</div>
+            {rest.length > 0 && (
+              <dl className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[13px]">
+                {rest.map((c) => (
+                  <div key={c.key} className="contents">
+                    <dt className="text-xs leading-5 text-subtle">{tn(c.header)}</dt>
+                    <dd className="min-w-0 break-words text-muted">{c.cell(r)}</dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+            {actions && (
+              <div className="mt-2 flex justify-end" onClick={(e) => e.stopPropagation()}>
+                {actions.cell(r)}
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </>
+  )
+}
+
+/** A row of filters that wraps on small screens. */
+export function FilterBar({ children, className }: { children: ReactNode; className?: string }) {
+  return <div className={cx('flex flex-wrap items-end gap-2 [&>*]:min-w-0', className)}>{children}</div>
+}
+
+export function LoadMore({ onClick, loading, hasMore, label = 'Load older' }: { onClick: () => void; loading?: boolean; hasMore: boolean; label?: string }) {
+  if (!hasMore) return null
+  return (
+    <div className="flex justify-center border-t border-border p-3">
+      <Button size="sm" variant="secondary" loading={loading} onClick={onClick}>
+        {tt(label)}
+      </Button>
+    </div>
+  )
+}
+
+export function Pager({ page, total, perPage, onPage }: { page: number; total: number; perPage: number; onPage: (p: number) => void }) {
+  const t = useT()
+  const pages = Math.max(1, Math.ceil(total / perPage))
+  if (pages <= 1) return null
+  return (
+    <div className="flex items-center justify-between gap-3 border-t border-border px-5 py-3 text-[13px] text-muted">
+      <span>
+        {t('Page {page} of {pages} · {v5} entries', { page, pages, v5: total.toLocaleString() })}
+      </span>
+      <div className="flex gap-2">
+        <Button size="sm" variant="secondary" disabled={page <= 1} onClick={() => onPage(page - 1)}>
+          {t('Previous')}
+        </Button>
+        <Button size="sm" variant="secondary" disabled={page >= pages} onClick={() => onPage(page + 1)}>
+          {t('Next')}
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+/** Downloads rows as CSV (client side). */
+export function downloadCSV(name: string, header: string[], rows: (string | number | null | undefined)[][]) {
+  const esc = (v: string | number | null | undefined) => {
+    const s = v == null ? '' : String(v)
+    // Neutralise spreadsheet formulas and quote every cell.
+    const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s
+    return `"${safe.replace(/"/g, '""')}"`
+  }
+  const body = [header, ...rows].map((r) => r.map(esc).join(',')).join('\r\n')
+  const url = URL.createObjectURL(new Blob([body], { type: 'text/csv;charset=utf-8' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}

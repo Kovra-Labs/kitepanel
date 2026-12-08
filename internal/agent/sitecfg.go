@@ -1,0 +1,158 @@
+package agent
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/kitepanel/kitepanel/internal/spec"
+)
+
+// SitePaths are the host locations used when rendering site configs (overridable in tests).
+type SitePaths struct {
+	Base    string // /www/wwwroot/<domain>
+	LogDir  string // /var/log/kitepanel/sites/<domain>  (root-owned: nginx opens logs as root)
+	ACME    string // shared webroot for HTTP-01 challenges
+	CertDir string // /etc/letsencrypt/live/<domain>
+	FPMSock string // /run/php/kp-<domain>.sock
+}
+
+func DefaultSitePaths(domain string) SitePaths {
+	return SitePaths{
+		Base:    spec.SiteBase(domain),
+		LogDir:  spec.SiteLogRoot + "/" + domain,
+		ACME:    spec.ACMERoot,
+		CertDir: "/etc/letsencrypt/live/" + domain,
+		FPMSock: "/run/php/kp-" + domain + ".sock",
+	}
+}
+
+const managedHeader = "# Managed by KitePanel. Manual changes are overwritten.\n"
+
+// NginxMaps is shared http-level config needed by proxy sites (WebSocket upgrade).
+const NginxMaps = managedHeader + `map $http_upgrade $kp_connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+`
+
+// RenderVhost builds the nginx server blocks for a site. Inputs are validated by spec.Site.
+// withSSL controls whether the HTTPS block is emitted (false while the first certificate is issued).
+func RenderVhost(s spec.Site, p SitePaths, withSSL bool) string {
+	var b strings.Builder
+	b.WriteString(managedHeader)
+	fmt.Fprintf(&b, "# Site %s: %s (%s)\n", s.ID, s.Domain, s.Type)
+	names := strings.Join(s.Names(), " ")
+
+	acme := fmt.Sprintf("    location ^~ /.well-known/acme-challenge/ {\n        root %s;\n        default_type text/plain;\n    }\n", p.ACME)
+
+	// HTTP
+	b.WriteString("server {\n    listen 80;\n    listen [::]:80;\n")
+	fmt.Fprintf(&b, "    server_name %s;\n", names)
+	if withSSL && s.ForceHTTPS {
+		fmt.Fprintf(&b, "    access_log %s/access.log;\n    error_log %s/error.log;\n", p.LogDir, p.LogDir)
+		b.WriteString(acme)
+		b.WriteString("    location / {\n        return 301 https://$host$request_uri;\n    }\n}\n")
+	} else {
+		siteBody(&b, s, p, acme)
+		b.WriteString("}\n")
+	}
+
+	// HTTPS
+	if withSSL {
+		b.WriteString("\nserver {\n    listen 443 ssl;\n    listen [::]:443 ssl;\n    http2 on;\n")
+		fmt.Fprintf(&b, "    server_name %s;\n", names)
+		fmt.Fprintf(&b, "    ssl_certificate %s/fullchain.pem;\n    ssl_certificate_key %s/privkey.pem;\n", p.CertDir, p.CertDir)
+		b.WriteString("    ssl_protocols TLSv1.2 TLSv1.3;\n    ssl_session_timeout 1d;\n    ssl_session_tickets off;\n")
+		if s.ForceHTTPS {
+			b.WriteString("    add_header Strict-Transport-Security \"max-age=31536000\" always;\n")
+		}
+		siteBody(&b, s, p, acme)
+		b.WriteString("}\n")
+	}
+	return b.String()
+}
+
+func siteBody(b *strings.Builder, s spec.Site, p SitePaths, acme string) {
+	fmt.Fprintf(b, "    access_log %s/access.log;\n    error_log %s/error.log;\n", p.LogDir, p.LogDir)
+	// WAF rules, if enabled for this site ([f] makes a missing file a no-op glob).
+	fmt.Fprintf(b, "    include %s/sites/%s.con[f];\n", wafDir, s.Domain)
+	fmt.Fprintf(b, "    client_max_body_size %dm;\n", s.UploadMB)
+	b.WriteString(acme)
+	if !s.Enabled {
+		b.WriteString("    location / {\n        return 503 \"This website is temporarily disabled.\\n\";\n        default_type text/plain;\n    }\n")
+		return
+	}
+	b.WriteString("    location ~ /\\.(?!well-known) {\n        deny all;\n    }\n")
+	switch s.Type {
+	case "proxy", "node", "python", "go":
+		fmt.Fprintf(b, `    location / {
+        proxy_pass %s;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $kp_connection_upgrade;
+        proxy_read_timeout 300s;
+    }
+`, s.ProxyURL)
+	case "static":
+		fmt.Fprintf(b, "    root %s/public;\n    index index.html index.htm;\n", p.Base)
+		b.WriteString("    location / {\n        try_files $uri $uri/ =404;\n    }\n")
+	case "php":
+		fmt.Fprintf(b, "    root %s/public;\n    index index.php index.html;\n", p.Base)
+		if s.Preset == "wordpress" {
+			b.WriteString("    location / {\n        try_files $uri $uri/ /index.php?$args;\n    }\n")
+			b.WriteString("    location = /xmlrpc.php {\n        deny all;\n    }\n")
+		} else {
+			b.WriteString("    location / {\n        try_files $uri $uri/ /index.php?$query_string;\n    }\n")
+		}
+		fmt.Fprintf(b, `    location ~ \.php$ {
+        try_files $uri =404;
+        fastcgi_split_path_info ^(.+\.php)(/.+)$;
+        fastcgi_pass unix:%s;
+        fastcgi_index index.php;
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name;
+        fastcgi_param DOCUMENT_ROOT $realpath_root;
+        fastcgi_read_timeout 300s;
+    }
+`, p.FPMSock)
+	}
+}
+
+// RenderFPMPool builds an isolated PHP-FPM pool running as the site's own Linux user.
+func RenderFPMPool(s spec.Site, p SitePaths, nginxUser string) string {
+	user := s.User
+	return managedHeader + fmt.Sprintf(`[kp-%[1]s]
+user = %[2]s
+group = %[2]s
+listen = %[3]s
+listen.owner = %[4]s
+listen.group = %[4]s
+listen.mode = 0660
+pm = ondemand
+pm.max_children = 10
+pm.process_idle_timeout = 30s
+pm.max_requests = 500
+chdir = /
+php_admin_value[open_basedir] = %[5]s/
+php_admin_value[upload_tmp_dir] = %[5]s/tmp
+php_admin_value[sys_temp_dir] = %[5]s/tmp
+php_admin_value[session.save_path] = %[5]s/tmp
+php_admin_value[upload_max_filesize] = %[6]dM
+php_admin_value[post_max_size] = %[6]dM
+php_admin_value[error_log] = %[5]s/logs/php-error.log
+php_admin_flag[log_errors] = on
+`, s.Domain, user, p.FPMSock, nginxUser, p.Base, s.UploadMB)
+}
+
+// PlaceholderPage is written to a new site's public directory.
+func PlaceholderPage(domain string) string {
+	return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>` + domain + `</title><style>body{font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;background:#f6f6fb;color:#1b1c33}
+main{text-align:center}h1{font-size:1.6rem;margin:0 0 .5rem}p{color:#585a73}</style></head>
+<body><main><h1>` + domain + ` is ready</h1><p>Upload your website to <code>public/</code>. Managed by KitePanel.</p></main></body></html>
+`
+}

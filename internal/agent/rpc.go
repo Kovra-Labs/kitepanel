@@ -1,0 +1,161 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/kitepanel/kitepanel/internal/protocol"
+	"github.com/kitepanel/kitepanel/internal/spec"
+)
+
+// errUser is an error whose message is safe to show to panel users.
+type errUser struct{ msg string }
+
+func (e errUser) Error() string { return e.msg }
+
+func userErr(msg string) error { return errUser{msg} }
+
+type rpcHandler func(ctx context.Context, req protocol.Request) (any, error)
+
+// RPC answers the controller's short requests (reads and quick file operations).
+type RPC struct {
+	DryRun   bool
+	handlers map[string]rpcHandler
+}
+
+func NewRPC(dryRun bool) *RPC {
+	r := &RPC{DryRun: dryRun, handlers: map[string]rpcHandler{}}
+	if dryRun && fsSandbox == "" {
+		// The dry-run agent never touches the real filesystem.
+		fsSandbox = filepath.Join(os.TempDir(), "kite-agent-fs")
+	}
+	r.handlers[protocol.ReqSiteLog] = r.siteLog
+	r.handlers[protocol.ReqSiteAppStatus] = r.appStatus
+	r.handlers[protocol.ReqLogSite] = r.siteLogQuery
+	r.handlers[protocol.ReqLogSSH] = r.sshLog
+	r.handlers[protocol.ReqLogSystemSources] = r.systemSources
+	r.handlers[protocol.ReqLogSystem] = r.systemLog
+	r.handlers[protocol.ReqLogSoftwareSources] = r.softwareSources
+	r.handlers[protocol.ReqLogSoftware] = r.softwareLog
+	for kind, fn := range map[string]func(context.Context, *os.Root, fsReq) (any, error){
+		protocol.ReqFSList: fsList, protocol.ReqFSRead: fsRead, protocol.ReqFSChunk: fsChunk, protocol.ReqFSWrite: fsWrite,
+		protocol.ReqFSUpload: fsUpload, protocol.ReqFSMkdir: fsMkdir, protocol.ReqFSRename: fsRename, protocol.ReqFSCopy: fsCopy,
+		protocol.ReqFSDelete: fsDelete, protocol.ReqFSChmod: fsChmod, protocol.ReqFSChown: fsChown,
+	} {
+		r.handlers[kind] = r.fsCall(fn)
+	}
+	for kind, fn := range map[string]func(context.Context, dockerReq) (any, error){
+		protocol.ReqDockerInfo: dockerInfo, protocol.ReqDockerContainers: dockerContainers, protocol.ReqDockerAction: dockerAction,
+		protocol.ReqDockerInspect: dockerInspect, protocol.ReqDockerLogs: dockerLogs, protocol.ReqDockerImages: dockerImages,
+		protocol.ReqDockerImageRemove: dockerImageRemove, protocol.ReqDockerVolumes: dockerVolumes, protocol.ReqDockerVolumeRemove: dockerVolumeRemove,
+		protocol.ReqDockerNetworks: dockerNetworks, protocol.ReqDockerNetworkRemove: dockerNetworkRemove, protocol.ReqDockerProjects: dockerProjects,
+		protocol.ReqDockerProjectGet: projectGet, protocol.ReqDockerProjectSave: projectSave,
+	} {
+		r.handlers[kind] = r.docker(fn)
+	}
+	r.handlers[protocol.ReqAppFile] = appFileRead(dryRun)
+	r.handlers[protocol.ReqSiteStats] = r.siteStats
+	r.handlers[protocol.ReqSiteTraffic] = r.siteTraffic
+	r.handlers[protocol.ReqBackupList] = r.backupList
+	r.handlers[protocol.ReqBackupDelete] = r.backupDelete
+	r.handlers[protocol.ReqWAFStats] = r.wafStats
+	r.handlers[protocol.ReqWAFUnban] = r.wafUnban
+	r.handlers[protocol.ReqWAFGeo] = r.wafGeoInfo
+	if !dryRun {
+		startWAFWatcher(context.Background())
+	}
+	r.handlers[protocol.ReqSecurityOverview] = r.security(securityOverview)
+	r.handlers[protocol.ReqSecurityBan] = r.security(f2bBan("banip"))
+	r.handlers[protocol.ReqSecurityUnban] = r.security(f2bBan("unbanip"))
+	return r
+}
+
+func (r *RPC) Answer(ctx context.Context, req protocol.Request) protocol.Response {
+	h := r.handlers[req.Kind]
+	if h == nil {
+		return protocol.Response{Error: "unknown request"}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 14*time.Second)
+	defer cancel()
+	out, err := h(ctx, req)
+	if err != nil {
+		var ue errUser
+		if errors.As(err, &ue) {
+			return protocol.Response{Error: ue.msg}
+		}
+		slog.Warn("rpc failed", "kind", req.Kind, "err", err)
+		return protocol.Response{Error: "the request failed on the server"}
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return protocol.Response{Error: "encoding failed"}
+	}
+	return protocol.Response{Data: b}
+}
+
+// params decodes req.Params into v.
+func params(req protocol.Request, v any) error {
+	if len(req.Params) == 0 {
+		return nil
+	}
+	if json.Unmarshal(req.Params, v) != nil {
+		return userErr("invalid parameters")
+	}
+	return nil
+}
+
+func (r *RPC) siteLog(_ context.Context, req protocol.Request) (any, error) {
+	d := spec.NormalizeDomain(req.Domain)
+	if !spec.ValidDomain(d) || (req.Log != "access" && req.Log != "error" && req.Log != "app") {
+		return nil, userErr("invalid request")
+	}
+	lines := min(max(req.Lines, 10), 1000)
+	text, err := tailFile(DefaultSitePaths(d).LogDir+"/"+req.Log+".log", lines, 512*1024)
+	if err != nil {
+		text = ""
+	}
+	return map[string]string{"text": text}, nil
+}
+
+// appStatus reports the systemd state of an app website.
+func (r *RPC) appStatus(ctx context.Context, req protocol.Request) (any, error) {
+	d := spec.NormalizeDomain(req.Domain)
+	if !spec.ValidDomain(d) {
+		return nil, userErr("invalid domain")
+	}
+	if r.DryRun {
+		return map[string]any{"state": "active", "sub": "running", "dry_run": true}, nil
+	}
+	out, _ := exec.CommandContext(ctx, "systemctl", "show", appUnitName(d),
+		"--property=ActiveState,SubState,MainPID,ActiveEnterTimestampMonotonic,MemoryCurrent,NRestarts").Output()
+	st := map[string]any{}
+	for _, l := range strings.Split(string(out), "\n") {
+		k, v, ok := strings.Cut(l, "=")
+		if !ok {
+			continue
+		}
+		switch k {
+		case "ActiveState":
+			st["state"] = v
+		case "SubState":
+			st["sub"] = v
+		case "MainPID":
+			st["pid"], _ = strconv.Atoi(v)
+		case "MemoryCurrent":
+			if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+				st["memory"] = n
+			}
+		case "NRestarts":
+			st["restarts"], _ = strconv.Atoi(v)
+		}
+	}
+	return st, nil
+}

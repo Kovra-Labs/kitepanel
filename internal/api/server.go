@@ -1,0 +1,483 @@
+// Package api is the controller's HTTP layer: REST endpoints, WebSockets and the embedded SPA.
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net"
+	"net/http"
+	"path"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/kitepanel/kitepanel/internal/auth"
+	"github.com/kitepanel/kitepanel/internal/config"
+	"github.com/kitepanel/kitepanel/internal/hub"
+	"github.com/kitepanel/kitepanel/internal/protocol"
+	"github.com/kitepanel/kitepanel/internal/secure"
+	"github.com/kitepanel/kitepanel/internal/spec"
+	"github.com/kitepanel/kitepanel/internal/store"
+	"github.com/kitepanel/kitepanel/internal/updater"
+)
+
+type Server struct {
+	cfg         *config.Config
+	store       *store.Store
+	hub         *hub.Hub
+	sealer      *secure.Sealer
+	updater     *updater.Updater
+	version     string
+	fingerprint string // controller TLS cert fingerprint ("" when not pinned)
+	spkiPin     string // curl --pinnedpubkey value
+	started     time.Time
+	loginIP     *auth.Limiter
+	loginUser   *auth.Limiter
+	captchaIP   *auth.Limiter // "locked" = captcha required
+	captchaUser *auth.Limiter
+	captchaGen  *auth.Limiter
+	captchas    *auth.Captchas
+	enrollIP    *auth.Limiter
+	apiIP       *auth.Limiter // failed API key attempts
+	settings    *settingsCache
+	totpMu      sync.Mutex
+	totpLast    map[string]int64
+	repair      repairTracker
+	cronDirty   atomic.Bool // a cron change could not reach the agent yet
+	web         fs.FS
+	// Shutdown is called after a successful self-update so systemd restarts the new binary.
+	Shutdown func()
+}
+
+type Options struct {
+	Config      *config.Config
+	Store       *store.Store
+	Hub         *hub.Hub
+	Sealer      *secure.Sealer
+	Version     string
+	Fingerprint string
+	SPKIPin     string
+	Web         fs.FS
+}
+
+func New(o Options) *Server {
+	s := &Server{
+		cfg: o.Config, store: o.Store, hub: o.Hub, sealer: o.Sealer, version: o.Version,
+		fingerprint: o.Fingerprint, spkiPin: o.SPKIPin, web: o.Web, started: time.Now(),
+		updater:   updater.New(o.Config.UpdateRepo, o.Version),
+		loginIP:   auth.NewLimiter(10, 15*time.Minute, 15*time.Minute),
+		loginUser: auth.NewLimiter(8, 15*time.Minute, 15*time.Minute),
+		// After 3 failures the login form also asks for a 5-digit image code.
+		captchaIP:   auth.NewLimiter(3, 15*time.Minute, 30*time.Minute),
+		captchaUser: auth.NewLimiter(3, 15*time.Minute, 30*time.Minute),
+		captchaGen:  auth.NewLimiter(60, 15*time.Minute, 15*time.Minute),
+		captchas:    auth.NewCaptchas(),
+		enrollIP:    auth.NewLimiter(10, 15*time.Minute, 15*time.Minute),
+		apiIP:       auth.NewLimiter(20, 15*time.Minute, 15*time.Minute),
+		totpLast:    map[string]int64{},
+	}
+	s.settings = newSettingsCache(o.Store)
+	o.Hub.OnJobDone = s.onJobDone
+	o.Hub.OnConnect = func(ctx context.Context, _ string) {
+		if crons, err := s.store.ListCrons(ctx, nil); err == nil && (len(crons) > 0 || s.cronDirty.Load()) {
+			s.syncCron(ctx, nil)
+		}
+	}
+	return s
+}
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+
+	// Public
+	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
+	mux.HandleFunc("GET /api/settings/public", s.publicSettings)
+	mux.HandleFunc("POST /api/auth/login", s.login)
+	mux.HandleFunc("GET /api/auth/captcha", s.newCaptcha)
+	mux.HandleFunc("POST /api/auth/2fa/verify", s.verify2FA)
+	mux.HandleFunc("POST /api/auth/logout", s.logout)
+
+	// Agent channel (authenticated by enrollment token / agent secret, not by session)
+	mux.HandleFunc("POST /api/agent/enroll", s.agentEnroll)
+	mux.HandleFunc("GET /api/agent/ws", s.agentWS)
+
+	// Authenticated
+	a := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, s.requireAuth(h)) }
+	p := func(pattern string, perm auth.Perm, h http.HandlerFunc) {
+		mux.Handle(pattern, s.requireAuth(s.requirePerm(perm, h)))
+	}
+
+	a("GET /api/auth/me", s.me)
+	a("GET /api/changelog", s.changelog)
+	a("PUT /api/auth/me", s.updateMe)
+	a("POST /api/auth/password", s.changePassword)
+	a("POST /api/auth/2fa/setup", s.setup2FA)
+	a("POST /api/auth/2fa/enable", s.enable2FA)
+	a("POST /api/auth/2fa/disable", s.disable2FA)
+	a("GET /api/ws", s.browserWS)
+
+	a("GET /api/server", s.getLocal)
+	a("GET /api/server/metrics", s.localMetrics)
+
+	a("GET /api/sites", s.listSites)
+	p("POST /api/sites", auth.PermSitesCreate, s.createSite)
+	a("GET /api/sites/{id}", s.getSite)
+	p("PUT /api/sites/{id}", auth.PermSitesManage, s.updateSite)
+	p("POST /api/sites/{id}/ssl", auth.PermSitesManage, s.issueSSL)
+	a("GET /api/sites/{id}/log", s.siteLog)
+	a("GET /api/sites/{id}/stats", s.siteStats)
+	a("GET /api/sites/traffic", s.sitesTraffic)
+	a("GET /api/ftp", s.listFTP)
+	p("POST /api/ftp", auth.PermSitesManage, s.createFTP)
+	p("POST /api/ftp/{id}/password", auth.PermSitesManage, s.ftpPassword)
+	p("DELETE /api/ftp/{id}", auth.PermSitesManage, s.deleteFTP)
+	p("PUT /api/ftp/server", auth.PermAppsManage, s.ftpServer)
+	p("GET /api/repair", auth.PermRepair, s.getRepair)
+	p("POST /api/repair", auth.PermRepair, s.runRepair)
+	p("GET /api/backups", auth.PermBackups, s.listBackups)
+	p("POST /api/backups", auth.PermBackups, s.runBackup)
+	p("POST /api/backups/restore", auth.PermBackups, s.restoreBackup)
+	p("POST /api/backups/delete", auth.PermBackups, s.deleteBackup)
+	p("GET /api/backups/panel/{file}", auth.PermBackups, s.downloadPanelBackup)
+	p("PUT /api/backups/schedules", auth.PermBackups, s.saveSchedule)
+	p("DELETE /api/backups/schedules/{id}", auth.PermBackups, s.deleteSchedule)
+	a("GET /api/dns-accounts", s.listDNS)
+	p("POST /api/dns-accounts", auth.PermAppsManage, s.createDNS)
+	p("DELETE /api/dns-accounts/{id}", auth.PermAppsManage, s.deleteDNS)
+	a("GET /api/sites/{id}/app", s.appStatus)
+	p("POST /api/sites/{id}/app", auth.PermSitesManage, s.appControl)
+	p("POST /api/sites/{id}/build", auth.PermSitesManage, s.buildApp)
+	p("DELETE /api/sites/{id}", auth.PermSitesCreate, s.deleteSite)
+
+	a("GET /api/categories", s.listCategories)
+	p("POST /api/categories", auth.PermSitesCreate, s.saveCategory)
+	p("PUT /api/categories/{id}", auth.PermSitesCreate, s.saveCategory)
+	p("DELETE /api/categories/{id}", auth.PermSitesCreate, s.deleteCategory)
+
+	a("GET /api/databases", s.listDatabases)
+	a("GET /api/dbtools", s.getDBTools)
+	p("POST /api/dbtools", auth.PermAppsManage, s.setupDBTools)
+	p("POST /api/databases", auth.PermSitesManage, s.createDatabase)
+	p("POST /api/databases/{id}/password", auth.PermSitesManage, s.databasePassword)
+	p("DELETE /api/databases/{id}", auth.PermSitesManage, s.deleteDatabase)
+
+	a("GET /api/crons", s.listCrons)
+	p("POST /api/crons", auth.PermSitesManage, s.saveCron)
+	p("PUT /api/crons/{id}", auth.PermSitesManage, s.saveCron)
+	p("DELETE /api/crons/{id}", auth.PermSitesManage, s.deleteCron)
+	p("POST /api/crons/{id}/run", auth.PermSitesManage, s.runCron)
+
+	p("GET /api/terminal", auth.PermTerminal, s.terminalWS)
+
+	a("GET /api/apps", s.listApps)
+	p("POST /api/apps/refresh", auth.PermAppsManage, s.refreshVersions)
+	p("POST /api/apps/action", auth.PermAppsManage, s.runAppAction)
+	p("POST /api/apps/service", auth.PermAppsManage, s.appService)
+	p("GET /api/apps/{app}/{version}/config", auth.PermAppsManage, s.getAppConfig)
+	p("PUT /api/apps/{app}/{version}/config", auth.PermAppsManage, s.putAppConfig)
+	p("GET /api/apps/{app}/{version}/files", auth.PermAppsManage, s.appFiles)
+	p("GET /api/apps/{app}/{version}/file", auth.PermAppsManage, s.getAppFile)
+	p("PUT /api/apps/{app}/{version}/file", auth.PermAppsManage, s.putAppFile)
+	a("GET /api/jobs", s.listJobs)
+	a("GET /api/jobs/{id}", s.getJob)
+
+	p("GET /api/users", auth.PermUsersManage, s.listUsers)
+	p("POST /api/users", auth.PermUsersManage, s.createUser)
+	p("PUT /api/users/{id}", auth.PermUsersManage, s.updateUser)
+	p("DELETE /api/users/{id}", auth.PermUsersManage, s.deleteUser)
+	p("POST /api/users/{id}/password", auth.PermUsersManage, s.resetUserPassword)
+
+	p("GET /api/settings", auth.PermSettingsManage, s.getSettings)
+	p("PUT /api/settings", auth.PermSettingsManage, s.putSettings)
+	p("GET /api/audit", auth.PermAuditView, s.listAudit)
+	a("GET /api/system/info", s.systemInfo)
+	p("GET /api/system/update", auth.PermPanelUpdate, s.checkUpdate)
+	p("POST /api/system/update", auth.PermPanelUpdate, s.applyUpdate)
+	p("POST /api/system/rollback", auth.PermPanelUpdate, s.rollback)
+
+	// Logs: the same handlers serve the panel (session) and the public API (read-only API keys).
+	logRoutes := map[string]http.HandlerFunc{
+		"/logs/panel":                             s.logPanel,
+		"/logs/sites":                             s.logSiteList,
+		"/logs/sites/{domain}/{log}":              s.logSite,
+		"/logs/ssh":                               s.logSSH,
+		"/logs/system":                            s.logSystemSources,
+		"/logs/system/{source}":                   s.logSystem,
+		"/logs/software":                          s.logSoftwareApps,
+		"/logs/software/{app}/{version}":          s.logSoftwareSources,
+		"/logs/software/{app}/{version}/{source}": s.logSoftware,
+	}
+	for path, h := range logRoutes {
+		a("GET /api"+path, h)
+		mux.Handle("GET /api/v1"+path, s.requireAPIKey(h))
+	}
+	mux.Handle("GET /api/v1/me", s.requireAPIKey(http.HandlerFunc(s.apiMe)))
+	p("GET /api/apikeys", auth.PermAPIKeys, s.listAPIKeys)
+	p("POST /api/apikeys", auth.PermAPIKeys, s.createAPIKey)
+	p("DELETE /api/apikeys/{id}", auth.PermAPIKeys, s.deleteAPIKey)
+
+	p("GET /api/files/scopes", auth.PermFiles, s.fileSites)
+	p("GET /api/files", auth.PermFiles, s.filesGet(protocol.ReqFSList))
+	p("GET /api/files/read", auth.PermFiles, s.filesGet(protocol.ReqFSRead))
+	p("GET /api/files/download", auth.PermFiles, s.filesDownload)
+	p("POST /api/files/upload", auth.PermFiles, s.filesUpload)
+	p("PUT /api/files/write", auth.PermFiles, s.filesPost(protocol.ReqFSWrite, "file.write"))
+	p("POST /api/files/mkdir", auth.PermFiles, s.filesPost(protocol.ReqFSMkdir, "file.mkdir"))
+	p("POST /api/files/rename", auth.PermFiles, s.filesPost(protocol.ReqFSRename, "file.rename"))
+	p("POST /api/files/copy", auth.PermFiles, s.filesPost(protocol.ReqFSCopy, "file.copy"))
+	p("POST /api/files/delete", auth.PermFiles, s.filesPost(protocol.ReqFSDelete, "file.delete"))
+	p("POST /api/files/chmod", auth.PermFiles, s.filesPost(protocol.ReqFSChmod, "file.chmod"))
+	p("POST /api/files/chown", auth.PermFiles, s.filesPost(protocol.ReqFSChown, "file.chown"))
+	p("POST /api/files/compress", auth.PermFiles, s.filesArchive(spec.ActionCompress))
+	p("POST /api/files/extract", auth.PermFiles, s.filesArchive(spec.ActionExtract))
+
+	d := auth.PermDocker
+	p("GET /api/docker/info", d, s.dockerGet(protocol.ReqDockerInfo))
+	p("GET /api/docker/containers", d, s.dockerGet(protocol.ReqDockerContainers))
+	p("GET /api/docker/containers/{id}", d, s.dockerGet(protocol.ReqDockerInspect))
+	p("GET /api/docker/containers/{id}/logs", d, s.dockerGet(protocol.ReqDockerLogs))
+	p("POST /api/docker/containers/{id}/{action}", d, s.dockerContainerAction)
+	p("GET /api/docker/images", d, s.dockerGet(protocol.ReqDockerImages))
+	p("DELETE /api/docker/images/{id}", d, s.dockerRemove(protocol.ReqDockerImageRemove, "image"))
+	p("POST /api/docker/pull", d, s.dockerPull)
+	p("POST /api/docker/prune", d, s.dockerPrune)
+	p("GET /api/docker/volumes", d, s.dockerGet(protocol.ReqDockerVolumes))
+	p("DELETE /api/docker/volumes/{id}", d, s.dockerRemove(protocol.ReqDockerVolumeRemove, "volume"))
+	p("GET /api/docker/networks", d, s.dockerGet(protocol.ReqDockerNetworks))
+	p("DELETE /api/docker/networks/{id}", d, s.dockerRemove(protocol.ReqDockerNetworkRemove, "network"))
+	p("GET /api/docker/projects", d, s.dockerGet(protocol.ReqDockerProjects))
+	p("GET /api/docker/projects/{name}", d, s.dockerGet(protocol.ReqDockerProjectGet))
+	p("PUT /api/docker/projects/{name}", d, s.dockerProjectSave)
+	p("POST /api/docker/projects/{name}/{op}", d, s.dockerProjectOp)
+
+	sec := auth.PermSecurity
+	p("GET /api/security", sec, s.securityOverview)
+	p("POST /api/security/firewall/{op}", sec, s.firewallToggle)
+	p("POST /api/security/firewall/rules", sec, s.firewallAdd)
+	p("POST /api/security/firewall/rules/delete", sec, s.firewallDelete)
+	p("PUT /api/security/firewall/default", sec, s.firewallDefault)
+	p("PUT /api/security/ssh", sec, s.sshSave)
+	p("PUT /api/security/fail2ban/sshd", sec, s.jailSave)
+	p("POST /api/security/fail2ban/{jail}/{op}", sec, s.jailBan)
+
+	wf := auth.PermWAF
+	p("GET /api/waf", wf, s.getWAF)
+	p("GET /api/waf/stats", wf, s.wafStats)
+	p("PUT /api/waf/global", wf, s.putWAFGlobal)
+	p("PUT /api/waf/sites/{id}", wf, s.putWAFSite)
+	p("POST /api/waf/block", wf, s.wafBlockIP)
+	p("POST /api/waf/unban", wf, s.wafUnban)
+	p("POST /api/waf/geoip", wf, s.wafGeoUpdate)
+
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { writeErr(w, 404, "not found") })
+	mux.Handle("/", s.spa())
+
+	return s.recoverer(s.securityHeaders(s.entryGuard(s.ipGuard(mux))))
+}
+
+// --- middleware ---
+
+func (s *Server) recoverer(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if v := recover(); v != nil {
+				if v == http.ErrAbortHandler {
+					panic(v)
+				}
+				slog.Error("panic", "path", r.URL.Path, "err", v)
+				writeErr(w, 500, "internal error")
+			}
+		}()
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "same-origin")
+		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		if r.TLS != nil {
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+const entryCookie = "kp_entry"
+
+// entryGuard hides the panel behind a secret path (like aaPanel's security entrance).
+func (s *Server) entryGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		entry := s.settings.Get("entry_path")
+		// Agents and API keys authenticate on their own; the API answers 404 to bad keys while hidden.
+		if entry == "" || strings.HasPrefix(r.URL.Path, "/api/agent/") || strings.HasPrefix(r.URL.Path, "/api/v1/") || r.URL.Path == "/api/health" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		want := secure.Hash("entry:" + entry)
+		if r.URL.Path == "/"+entry {
+			http.SetCookie(w, &http.Cookie{Name: entryCookie, Value: want, Path: "/", HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode})
+			http.Redirect(w, r, "/login", http.StatusFound)
+			return
+		}
+		if c, err := r.Cookie(entryCookie); err != nil || !secure.Equal(c.Value, want) {
+			http.NotFound(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// ipGuard enforces the optional panel IP allow-list (agents are exempt: they authenticate by secret).
+func (s *Server) ipGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		list := s.settings.Get("ip_whitelist")
+		// API keys carry their own IP allow-list.
+		if list == "" || strings.HasPrefix(r.URL.Path, "/api/agent/") || strings.HasPrefix(r.URL.Path, "/api/v1/") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if !ipAllowed(s.clientIP(r), list) {
+			http.NotFound(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func ipAllowed(ip, list string) bool {
+	addr := net.ParseIP(ip)
+	if addr == nil {
+		return false
+	}
+	for _, item := range strings.Split(list, ",") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		if _, n, err := net.ParseCIDR(item); err == nil && n.Contains(addr) {
+			return true
+		}
+		if x := net.ParseIP(item); x != nil && x.Equal(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) clientIP(r *http.Request) string {
+	if s.cfg.TrustProxy {
+		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+			first, _, _ := strings.Cut(xff, ",")
+			if ip := net.ParseIP(strings.TrimSpace(first)); ip != nil {
+				return ip.String()
+			}
+		}
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+// --- SPA ---
+
+func (s *Server) spa() http.Handler {
+	files := http.FileServer(http.FS(s.web))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			writeErr(w, 405, "method not allowed")
+			return
+		}
+		p := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
+		if p == "" {
+			p = "index.html"
+		}
+		if st, err := fs.Stat(s.web, p); err != nil || st.IsDir() {
+			p = "index.html" // client-side route
+		}
+		if strings.HasPrefix(p, "assets/") {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
+		r2 := r.Clone(r.Context())
+		r2.URL.Path = "/" + p
+		if p == "index.html" {
+			r2.URL.Path = "/"
+		}
+		files.ServeHTTP(w, r2)
+	})
+}
+
+// --- helpers ---
+
+type apiError struct {
+	Error string `json:"error"`
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, code int, msg string) { writeJSON(w, code, apiError{Error: msg}) }
+
+// internalErr logs the detail and returns a generic message to the client.
+func internalErr(w http.ResponseWriter, r *http.Request, err error) {
+	slog.Error("request failed", "method", r.Method, "path", r.URL.Path, "err", err)
+	writeErr(w, 500, "internal error")
+}
+
+func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	return readJSONLimit(w, r, v, 1<<20)
+}
+
+func readJSONLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
+	if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+		writeErr(w, 415, "content type must be application/json")
+		return false
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		writeErr(w, 400, "invalid request body")
+		return false
+	}
+	if dec.Decode(&struct{}{}) != io.EOF {
+		writeErr(w, 400, "invalid request body")
+		return false
+	}
+	return true
+}
+
+// pathID returns the {id} path value when it is a valid record id (UUID).
+func pathID(r *http.Request) (string, bool) {
+	id := r.PathValue("id")
+	return id, store.ValidID(id)
+}
+
+func isNotFound(err error) bool { return errors.Is(err, store.ErrNotFound) }
+
+func (s *Server) audit(r *http.Request, action, target string) {
+	u := userFrom(r.Context())
+	var id *string
+	name := ""
+	if u != nil {
+		id, name = &u.ID, u.Username
+	}
+	s.store.Audit(context.WithoutCancel(r.Context()), id, name, action, target, s.clientIP(r))
+}

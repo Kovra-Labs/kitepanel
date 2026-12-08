@@ -1,0 +1,174 @@
+// Package protocol defines the JSON messages exchanged between controller and agent over WebSocket.
+package protocol
+
+import "encoding/json"
+
+// Message types.
+const (
+	TypeHello     = "hello"      // agent → controller, on connect
+	TypeMetrics   = "metrics"    // agent → controller, every interval
+	TypeApps      = "apps"       // agent → controller, installed environments
+	TypeJob       = "job"        // controller → agent
+	TypeJobLog    = "job_log"    // agent → controller
+	TypeJobResult = "job_result" // agent → controller
+	TypeRequest   = "request"    // controller → agent, short read-only query
+	TypeResponse  = "response"   // agent → controller
+	TypeTermOpen  = "term_open"  // controller → agent
+	TypeTermInput = "term_input" // controller → agent
+	TypeTermSize  = "term_size"  // controller → agent
+	TypeTermClose = "term_close" // controller → agent
+	TypeTermOut   = "term_out"   // agent → controller
+	TypeTermExit  = "term_exit"  // agent → controller
+)
+
+type Envelope struct {
+	Type string          `json:"type"`
+	ID   string          `json:"id,omitempty"` // job id or request id
+	Data json.RawMessage `json:"data,omitempty"`
+}
+
+func Encode(typ string, id string, data any) ([]byte, error) {
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(Envelope{Type: typ, ID: id, Data: raw})
+}
+
+type Hello struct {
+	Hostname     string `json:"hostname"`
+	OS           string `json:"os"` // distro id: ubuntu, debian
+	OSVersion    string `json:"os_version"`
+	Codename     string `json:"codename"`
+	Arch         string `json:"arch"`
+	AgentVersion string `json:"agent_version"`
+	CPUs         int    `json:"cpus"`
+	MemTotal     int64  `json:"mem_total"`
+	DryRun       bool   `json:"dry_run"`
+}
+
+type Metrics struct {
+	TS        int64      `json:"ts"`
+	CPU       float64    `json:"cpu"` // percent 0-100
+	Load      [3]float64 `json:"load"`
+	MemTotal  int64      `json:"mem_total"`
+	MemUsed   int64      `json:"mem_used"`
+	SwapTotal int64      `json:"swap_total"`
+	SwapUsed  int64      `json:"swap_used"`
+	DiskTotal int64      `json:"disk_total"`
+	DiskUsed  int64      `json:"disk_used"`
+	NetRx     float64    `json:"net_rx"` // bytes/s
+	NetTx     float64    `json:"net_tx"`
+	DiskRead  float64    `json:"disk_read"` // bytes/s
+	DiskWrite float64    `json:"disk_write"`
+	Uptime    int64      `json:"uptime"`
+	Procs     int        `json:"procs"`
+}
+
+type InstalledApp struct {
+	ID      string `json:"id"`
+	Version string `json:"version"`
+	Status  string `json:"status,omitempty"` // systemd state of the app's service: active, inactive, failed
+}
+
+// Job is an action for the agent. App actions use App/Version/Options; others carry Payload.
+type Job struct {
+	Action  string          `json:"action"`
+	App     string          `json:"app,omitempty"`
+	Version string          `json:"version,omitempty"`
+	Options []string        `json:"options,omitempty"`
+	Payload json.RawMessage `json:"payload,omitempty"`
+}
+
+type JobLog struct {
+	Line string `json:"line"`
+}
+
+type JobResult struct {
+	OK    bool            `json:"ok"`
+	Error string          `json:"error,omitempty"`
+	Data  json.RawMessage `json:"data,omitempty"`
+}
+
+// Request kinds (short, read-mostly calls answered by the agent's RPC handlers).
+const (
+	ReqSiteLog       = "site.log"        // tail a website log
+	ReqSiteAppStatus = "site.app_status" // systemd state of an app website
+
+	ReqLogSite            = "log.site"
+	ReqLogSSH             = "log.ssh"
+	ReqLogSystemSources   = "log.system_sources"
+	ReqLogSystem          = "log.system"
+	ReqLogSoftwareSources = "log.software_sources"
+	ReqLogSoftware        = "log.software"
+
+	ReqFSList   = "fs.list"
+	ReqFSRead   = "fs.read"
+	ReqFSChunk  = "fs.chunk"
+	ReqFSWrite  = "fs.write"
+	ReqFSUpload = "fs.upload"
+	ReqFSMkdir  = "fs.mkdir"
+	ReqFSRename = "fs.rename"
+	ReqFSCopy   = "fs.copy"
+	ReqFSDelete = "fs.delete"
+	ReqFSChmod  = "fs.chmod"
+	ReqFSChown  = "fs.chown"
+
+	ReqDockerInfo          = "docker.info"
+	ReqDockerContainers    = "docker.containers"
+	ReqDockerAction        = "docker.action"
+	ReqDockerInspect       = "docker.inspect"
+	ReqDockerLogs          = "docker.logs"
+	ReqDockerImages        = "docker.images"
+	ReqDockerImageRemove   = "docker.image_remove"
+	ReqDockerVolumes       = "docker.volumes"
+	ReqDockerVolumeRemove  = "docker.volume_remove"
+	ReqDockerNetworks      = "docker.networks"
+	ReqDockerNetworkRemove = "docker.network_remove"
+	ReqDockerProjects      = "docker.projects"
+	ReqDockerProjectGet    = "docker.project_get"
+	ReqDockerProjectSave   = "docker.project_save"
+
+	ReqSecurityOverview = "security.overview"
+	ReqSecurityBan      = "security.ban"
+	ReqSecurityUnban    = "security.unban"
+
+	ReqAppFile      = "app.file"     // read a catalog-listed config file
+	ReqSiteStats    = "site.stats"   // request statistics from a website's access log
+	ReqSiteTraffic  = "site.traffic" // 24h request counts for many websites at once
+	ReqBackupList   = "backup.list"
+	ReqBackupDelete = "backup.delete"
+
+	ReqWAFStats = "waf.stats"
+	ReqWAFUnban = "waf.unban"
+	ReqWAFGeo   = "waf.geo"
+)
+
+type Request struct {
+	Kind   string          `json:"kind"`
+	Domain string          `json:"domain,omitempty"`
+	Log    string          `json:"log,omitempty"` // access | error | app
+	Lines  int             `json:"lines,omitempty"`
+	Params json.RawMessage `json:"params,omitempty"` // kind-specific input
+}
+
+type Response struct {
+	Error string          `json:"error,omitempty"`
+	Data  json.RawMessage `json:"data,omitempty"`
+}
+
+// Terminal messages; Session is a random id chosen by the controller.
+type TermOpen struct {
+	Session string `json:"session"`
+	Cols    int    `json:"cols"`
+	Rows    int    `json:"rows"`
+	Dir     string `json:"dir,omitempty"`  // start folder (absolute); default: the user's home
+	RunAs   string `json:"user,omitempty"` // a website user (kpN) instead of root
+}
+
+type TermData struct {
+	Session string `json:"session"`
+	Data    []byte `json:"data,omitempty"` // base64 in JSON
+	Cols    int    `json:"cols,omitempty"`
+	Rows    int    `json:"rows,omitempty"`
+}

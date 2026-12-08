@@ -1,0 +1,1848 @@
+{
+  "categories": [
+    {
+      "id": "webserver",
+      "name": "Web Server"
+    },
+    {
+      "id": "php",
+      "name": "PHP"
+    },
+    {
+      "id": "database",
+      "name": "Database"
+    },
+    {
+      "id": "cache",
+      "name": "Cache & Queue"
+    },
+    {
+      "id": "runtime",
+      "name": "Runtime"
+    },
+    {
+      "id": "tools",
+      "name": "Tools"
+    },
+    {
+      "id": "security",
+      "name": "Security"
+    }
+  ],
+  "apps": [
+    {
+      "id": "nginx",
+      "name": "Nginx",
+      "category": "webserver",
+      "description": "High-performance web server and reverse proxy.",
+      "homepage": "https://nginx.org",
+      "source": "nginx.org official APT repository",
+      "upstream": {
+        "type": "endoflife",
+        "product": "nginx"
+      },
+      "versions": [
+        "mainline",
+        "stable"
+      ],
+      "conflicts": [
+        "apache",
+        "openlitespeed",
+        "caddy"
+      ],
+      "service": "nginx",
+      "detect": {
+        "dpkg": "nginx"
+      },
+      "install": [
+        {
+          "op": "apt_key",
+          "url": "https://nginx.org/keys/nginx_signing.key",
+          "keyring": "nginx.asc"
+        },
+        {
+          "op": "apt_source",
+          "file": "nginx",
+          "when": {
+            "version": "mainline"
+          },
+          "line": "deb [signed-by=/etc/apt/keyrings/nginx.asc] https://nginx.org/packages/mainline/{distro} {codename} nginx"
+        },
+        {
+          "op": "apt_source",
+          "file": "nginx",
+          "when": {
+            "version": "stable"
+          },
+          "line": "deb [signed-by=/etc/apt/keyrings/nginx.asc] https://nginx.org/packages/{distro} {codename} nginx"
+        },
+        {
+          "op": "apt_install",
+          "packages": [
+            "nginx"
+          ]
+        },
+        {
+          "op": "service",
+          "name": "nginx",
+          "action": "enable"
+        }
+      ],
+      "update": [
+        {
+          "op": "apt_upgrade",
+          "packages": [
+            "nginx"
+          ]
+        },
+        {
+          "op": "service",
+          "name": "nginx",
+          "action": "reload"
+        }
+      ],
+      "remove": [
+        {
+          "op": "apt_remove",
+          "packages": [
+            "nginx"
+          ]
+        }
+      ],
+      "config": {
+        "file": "/etc/nginx/conf.d/kitepanel-01-tuning.conf",
+        "format": "nginx",
+        "test": [
+          "nginx",
+          "-t"
+        ],
+        "apply": "reload",
+        "fields": [
+          {
+            "key": "client_max_body_size",
+            "label": "Max upload size",
+            "help": "Largest request body nginx accepts (per-site limits can be lower).",
+            "type": "size",
+            "default": "64M"
+          },
+          {
+            "key": "server_tokens",
+            "label": "Show nginx version",
+            "help": "Hide the version in error pages and headers.",
+            "type": "enum",
+            "options": [
+              "off",
+              "on"
+            ],
+            "default": "off"
+          },
+          {
+            "key": "client_body_timeout",
+            "label": "Client body timeout (s)",
+            "type": "int",
+            "min": 5,
+            "max": 3600,
+            "default": "60"
+          },
+          {
+            "key": "send_timeout",
+            "label": "Send timeout (s)",
+            "type": "int",
+            "min": 5,
+            "max": 3600,
+            "default": "60"
+          }
+        ]
+      },
+      "files": [
+        {
+          "path": "/etc/nginx/nginx.conf",
+          "label": "nginx.conf",
+          "test": [
+            "nginx",
+            "-t"
+          ],
+          "apply": "reload"
+        }
+      ]
+    },
+    {
+      "id": "apache",
+      "name": "Apache HTTP Server",
+      "category": "webserver",
+      "description": "Apache 2.4 with event MPM and PHP-FPM support.",
+      "homepage": "https://httpd.apache.org",
+      "source": "Ondřej Surý repository (sury.org / Launchpad PPA)",
+      "upstream": {
+        "type": "endoflife",
+        "product": "apache-http-server"
+      },
+      "versions": [
+        "2.4"
+      ],
+      "conflicts": [
+        "nginx",
+        "openlitespeed",
+        "caddy"
+      ],
+      "service": "apache2",
+      "detect": {
+        "dpkg": "apache2"
+      },
+      "install": [
+        {
+          "op": "apt_key",
+          "when": {
+            "distro": "debian"
+          },
+          "url": "https://packages.sury.org/apache2/apt.gpg",
+          "keyring": "sury-apache2.gpg"
+        },
+        {
+          "op": "apt_source",
+          "when": {
+            "distro": "debian"
+          },
+          "file": "sury-apache2",
+          "line": "deb [signed-by=/etc/apt/keyrings/sury-apache2.gpg] https://packages.sury.org/apache2/ {codename} main"
+        },
+        {
+          "op": "apt_key",
+          "when": {
+            "distro": "ubuntu"
+          },
+          "url": "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x14AA40EC0831756756D7F66C4F4EA0AAE5267A6C",
+          "keyring": "ondrej.asc"
+        },
+        {
+          "op": "apt_source",
+          "when": {
+            "distro": "ubuntu"
+          },
+          "file": "ondrej-apache2",
+          "line": "deb [signed-by=/etc/apt/keyrings/ondrej.asc] https://ppa.launchpadcontent.net/ondrej/apache2/ubuntu {codename} main"
+        },
+        {
+          "op": "apt_install",
+          "packages": [
+            "apache2"
+          ]
+        },
+        {
+          "op": "service",
+          "name": "apache2",
+          "action": "enable"
+        }
+      ],
+      "update": [
+        {
+          "op": "apt_upgrade",
+          "packages": [
+            "apache2"
+          ]
+        },
+        {
+          "op": "service",
+          "name": "apache2",
+          "action": "reload"
+        }
+      ],
+      "remove": [
+        {
+          "op": "apt_remove",
+          "packages": [
+            "apache2"
+          ]
+        }
+      ],
+      "files": [
+        {
+          "path": "/etc/apache2/apache2.conf",
+          "label": "apache2.conf",
+          "test": [
+            "apache2ctl",
+            "-t"
+          ],
+          "apply": "reload"
+        },
+        {
+          "path": "/etc/apache2/ports.conf",
+          "label": "ports.conf",
+          "test": [
+            "apache2ctl",
+            "-t"
+          ],
+          "apply": "reload"
+        }
+      ]
+    },
+    {
+      "id": "openlitespeed",
+      "name": "OpenLiteSpeed",
+      "category": "webserver",
+      "description": "Event-driven web server with built-in LSCache and LSAPI.",
+      "homepage": "https://openlitespeed.org",
+      "source": "LiteSpeed Technologies official APT repository",
+      "versions": [
+        "latest"
+      ],
+      "conflicts": [
+        "nginx",
+        "apache",
+        "caddy"
+      ],
+      "service": "lsws",
+      "detect": {
+        "dpkg": "openlitespeed"
+      },
+      "install": [
+        {
+          "op": "apt_key",
+          "url": "https://rpms.litespeedtech.com/debian/lst_repo.gpg",
+          "keyring": "litespeed.gpg"
+        },
+        {
+          "op": "apt_source",
+          "file": "litespeed",
+          "line": "deb [signed-by=/etc/apt/keyrings/litespeed.gpg] https://rpms.litespeedtech.com/debian/ {codename} main"
+        },
+        {
+          "op": "apt_install",
+          "packages": [
+            "openlitespeed"
+          ]
+        },
+        {
+          "op": "service",
+          "name": "lsws",
+          "action": "enable"
+        }
+      ],
+      "update": [
+        {
+          "op": "apt_upgrade",
+          "packages": [
+            "openlitespeed"
+          ]
+        },
+        {
+          "op": "service",
+          "name": "lsws",
+          "action": "restart"
+        }
+      ],
+      "remove": [
+        {
+          "op": "apt_remove",
+          "packages": [
+            "openlitespeed"
+          ]
+        }
+      ],
+      "files": [
+        {
+          "path": "/usr/local/lsws/conf/httpd_config.conf",
+          "label": "httpd_config.conf",
+          "apply": "restart"
+        }
+      ]
+    },
+    {
+      "id": "caddy",
+      "name": "Caddy",
+      "category": "webserver",
+      "description": "Web server with automatic HTTPS.",
+      "homepage": "https://caddyserver.com",
+      "source": "Caddy official APT repository (Cloudsmith)",
+      "upstream": {
+        "type": "endoflife",
+        "product": "caddy"
+      },
+      "versions": [
+        "2"
+      ],
+      "conflicts": [
+        "nginx",
+        "apache",
+        "openlitespeed"
+      ],
+      "service": "caddy",
+      "detect": {
+        "dpkg": "caddy"
+      },
+      "install": [
+        {
+          "op": "apt_key",
+          "url": "https://dl.cloudsmith.io/public/caddy/stable/gpg.key",
+          "keyring": "caddy.asc"
+        },
+        {
+          "op": "apt_source",
+          "file": "caddy",
+          "line": "deb [signed-by=/etc/apt/keyrings/caddy.asc] https://dl.cloudsmith.io/public/caddy/stable/deb/debian any-version main"
+        },
+        {
+          "op": "apt_install",
+          "packages": [
+            "caddy"
+          ]
+        },
+        {
+          "op": "service",
+          "name": "caddy",
+          "action": "enable"
+        }
+      ],
+      "update": [
+        {
+          "op": "apt_upgrade",
+          "packages": [
+            "caddy"
+          ]
+        },
+        {
+          "op": "service",
+          "name": "caddy",
+          "action": "reload"
+        }
+      ],
+      "remove": [
+        {
+          "op": "apt_remove",
+          "packages": [
+            "caddy"
+          ]
+        }
+      ],
+      "files": [
+        {
+          "path": "/etc/caddy/Caddyfile",
+          "label": "Caddyfile",
+          "test": [
+            "caddy",
+            "validate",
+            "--config",
+            "/etc/caddy/Caddyfile",
+            "--adapter",
+            "caddyfile"
+          ],
+          "apply": "reload"
+        }
+      ]
+    },
+    {
+      "id": "php",
+      "name": "PHP",
+      "category": "php",
+      "multi": true,
+      "description": "PHP-FPM; several versions can run side by side. Pick the extensions you need.",
+      "homepage": "https://www.php.net",
+      "source": "Ondřej Surý repository (sury.org / Launchpad PPA)",
+      "upstream": {
+        "type": "endoflife",
+        "product": "php"
+      },
+      "versions": [
+        "8.6",
+        "8.5",
+        "8.4",
+        "8.3",
+        "8.2",
+        "8.1",
+        "8.0"
+      ],
+      "service": "php{version}-fpm",
+      "detect": {
+        "dpkg": "php{version}-fpm"
+      },
+      "options": [
+        {
+          "id": "mysql",
+          "name": "MySQL / MariaDB",
+          "packages": [
+            "php{version}-mysql"
+          ],
+          "default": true
+        },
+        {
+          "id": "pgsql",
+          "name": "PostgreSQL",
+          "packages": [
+            "php{version}-pgsql"
+          ]
+        },
+        {
+          "id": "sqlite3",
+          "name": "SQLite3",
+          "packages": [
+            "php{version}-sqlite3"
+          ]
+        },
+        {
+          "id": "curl",
+          "name": "cURL",
+          "packages": [
+            "php{version}-curl"
+          ],
+          "default": true
+        },
+        {
+          "id": "gd",
+          "name": "GD",
+          "packages": [
+            "php{version}-gd"
+          ],
+          "default": true
+        },
+        {
+          "id": "mbstring",
+          "name": "mbstring",
+          "packages": [
+            "php{version}-mbstring"
+          ],
+          "default": true
+        },
+        {
+          "id": "xml",
+          "name": "XML",
+          "packages": [
+            "php{version}-xml"
+          ],
+          "default": true
+        },
+        {
+          "id": "zip",
+          "name": "Zip",
+          "packages": [
+            "php{version}-zip"
+          ],
+          "default": true
+        },
+        {
+          "id": "bcmath",
+          "name": "BCMath",
+          "packages": [
+            "php{version}-bcmath"
+          ],
+          "default": true
+        },
+        {
+          "id": "intl",
+          "name": "Intl",
+          "packages": [
+            "php{version}-intl"
+          ],
+          "default": true
+        },
+        {
+          "id": "redis",
+          "name": "Redis",
+          "packages": [
+            "php{version}-redis"
+          ]
+        },
+        {
+          "id": "imagick",
+          "name": "Imagick",
+          "packages": [
+            "php{version}-imagick"
+          ]
+        },
+        {
+          "id": "soap",
+          "name": "SOAP",
+          "packages": [
+            "php{version}-soap"
+          ]
+        },
+        {
+          "id": "ldap",
+          "name": "LDAP",
+          "packages": [
+            "php{version}-ldap"
+          ]
+        },
+        {
+          "id": "xdebug",
+          "name": "Xdebug (dev only)",
+          "packages": [
+            "php{version}-xdebug"
+          ]
+        }
+      ],
+      "install": [
+        {
+          "op": "apt_key",
+          "when": {
+            "distro": "debian"
+          },
+          "url": "https://packages.sury.org/php/apt.gpg",
+          "keyring": "sury-php.gpg"
+        },
+        {
+          "op": "apt_source",
+          "when": {
+            "distro": "debian"
+          },
+          "file": "sury-php",
+          "line": "deb [signed-by=/etc/apt/keyrings/sury-php.gpg] https://packages.sury.org/php/ {codename} main"
+        },
+        {
+          "op": "apt_key",
+          "when": {
+            "distro": "ubuntu"
+          },
+          "url": "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x14AA40EC0831756756D7F66C4F4EA0AAE5267A6C",
+          "keyring": "ondrej.asc"
+        },
+        {
+          "op": "apt_source",
+          "when": {
+            "distro": "ubuntu"
+          },
+          "file": "ondrej-php",
+          "line": "deb [signed-by=/etc/apt/keyrings/ondrej.asc] https://ppa.launchpadcontent.net/ondrej/php/ubuntu {codename} main"
+        },
+        {
+          "op": "apt_install",
+          "packages": [
+            "php{version}-fpm",
+            "php{version}-cli",
+            "php{version}-common",
+            "@options"
+          ]
+        },
+        {
+          "op": "service",
+          "name": "php{version}-fpm",
+          "action": "enable"
+        }
+      ],
+      "update": [
+        {
+          "op": "apt_upgrade",
+          "packages": [
+            "php{version}-*"
+          ]
+        },
+        {
+          "op": "service",
+          "name": "php{version}-fpm",
+          "action": "reload"
+        }
+      ],
+      "remove": [
+        {
+          "op": "apt_remove",
+          "packages": [
+            "php{version}-*"
+          ]
+        }
+      ],
+      "config": {
+        "file": "/etc/php/{version}/fpm/conf.d/99-kitepanel.ini",
+        "also": [
+          "/etc/php/{version}/cli/conf.d/99-kitepanel.ini"
+        ],
+        "format": "ini",
+        "test": [
+          "php-fpm{version}",
+          "-t"
+        ],
+        "apply": "reload",
+        "fields": [
+          {
+            "key": "memory_limit",
+            "label": "Memory limit",
+            "type": "size",
+            "default": "256M"
+          },
+          {
+            "key": "upload_max_filesize",
+            "label": "Max upload file size",
+            "help": "Per-site pools override this with the website's upload limit.",
+            "type": "size",
+            "default": "64M"
+          },
+          {
+            "key": "post_max_size",
+            "label": "Max POST size",
+            "type": "size",
+            "default": "64M"
+          },
+          {
+            "key": "max_execution_time",
+            "label": "Max execution time (s)",
+            "type": "int",
+            "min": 0,
+            "max": 3600,
+            "default": "60"
+          },
+          {
+            "key": "max_input_vars",
+            "label": "Max input vars",
+            "type": "int",
+            "min": 100,
+            "max": 100000,
+            "default": "3000"
+          },
+          {
+            "key": "display_errors",
+            "label": "Display errors",
+            "help": "Keep Off in production.",
+            "type": "enum",
+            "options": [
+              "Off",
+              "On"
+            ],
+            "default": "Off"
+          },
+          {
+            "key": "opcache.enable",
+            "label": "OPcache",
+            "type": "enum",
+            "options": [
+              "1",
+              "0"
+            ],
+            "default": "1"
+          },
+          {
+            "key": "date.timezone",
+            "label": "Timezone",
+            "help": "e.g. UTC or Asia/Jakarta",
+            "type": "timezone",
+            "default": "UTC"
+          }
+        ]
+      },
+      "files": [
+        {
+          "path": "/etc/php/{version}/fpm/php.ini",
+          "label": "php.ini (FPM)",
+          "test": [
+            "php-fpm{version}",
+            "-t"
+          ],
+          "apply": "reload"
+        },
+        {
+          "path": "/etc/php/{version}/fpm/php-fpm.conf",
+          "label": "php-fpm.conf",
+          "test": [
+            "php-fpm{version}",
+            "-t"
+          ],
+          "apply": "reload"
+        },
+        {
+          "path": "/etc/php/{version}/cli/php.ini",
+          "label": "php.ini (CLI)"
+        }
+      ]
+    },
+    {
+      "id": "mariadb",
+      "name": "MariaDB",
+      "category": "database",
+      "description": "MySQL-compatible relational database (LTS releases).",
+      "homepage": "https://mariadb.org",
+      "source": "MariaDB official repository (dlm.mariadb.com)",
+      "upstream": {
+        "type": "endoflife",
+        "product": "mariadb"
+      },
+      "versions": [
+        "11.8",
+        "11.4",
+        "10.11"
+      ],
+      "conflicts": [
+        "mysql"
+      ],
+      "service": "mariadb",
+      "detect": {
+        "dpkg": "mariadb-server"
+      },
+      "install": [
+        {
+          "op": "apt_key",
+          "url": "https://supplychain.mariadb.com/mariadb-keyring-2019.gpg",
+          "keyring": "mariadb.gpg"
+        },
+        {
+          "op": "apt_source",
+          "file": "mariadb",
+          "line": "deb [signed-by=/etc/apt/keyrings/mariadb.gpg] https://dlm.mariadb.com/repo/mariadb-server/{version}/repo/{distro} {codename} main"
+        },
+        {
+          "op": "apt_install",
+          "packages": [
+            "mariadb-server",
+            "mariadb-client"
+          ]
+        },
+        {
+          "op": "service",
+          "name": "mariadb",
+          "action": "enable"
+        }
+      ],
+      "update": [
+        {
+          "op": "apt_upgrade",
+          "packages": [
+            "mariadb-server",
+            "mariadb-client"
+          ]
+        }
+      ],
+      "remove": [
+        {
+          "op": "apt_remove",
+          "packages": [
+            "mariadb-server",
+            "mariadb-client"
+          ]
+        }
+      ],
+      "config": {
+        "file": "/etc/mysql/conf.d/99-kitepanel.cnf",
+        "format": "cnf",
+        "apply": "restart",
+        "fields": [
+          {
+            "key": "max_connections",
+            "label": "Max connections",
+            "type": "int",
+            "min": 10,
+            "max": 10000,
+            "default": "151"
+          },
+          {
+            "key": "innodb_buffer_pool_size",
+            "label": "InnoDB buffer pool",
+            "help": "Usually 50-70% of RAM on a dedicated database server.",
+            "type": "size",
+            "default": "128M"
+          },
+          {
+            "key": "max_allowed_packet",
+            "label": "Max packet size",
+            "type": "size",
+            "default": "64M"
+          },
+          {
+            "key": "bind-address",
+            "label": "Listen on",
+            "help": "127.0.0.1 keeps the database private to this server.",
+            "type": "enum",
+            "options": [
+              "127.0.0.1",
+              "0.0.0.0"
+            ],
+            "default": "127.0.0.1"
+          }
+        ]
+      },
+      "files": [
+        {
+          "path": "/etc/mysql/mariadb.conf.d/50-server.cnf",
+          "label": "50-server.cnf",
+          "apply": "restart"
+        },
+        {
+          "path": "/etc/mysql/my.cnf",
+          "label": "my.cnf",
+          "apply": "restart"
+        }
+      ]
+    },
+    {
+      "id": "mysql",
+      "name": "MySQL",
+      "category": "database",
+      "description": "Oracle MySQL Community Server (LTS releases).",
+      "homepage": "https://dev.mysql.com",
+      "source": "MySQL official APT repository (repo.mysql.com)",
+      "upstream": {
+        "type": "endoflife",
+        "product": "mysql"
+      },
+      "versions": [
+        "9.7",
+        "8.4"
+      ],
+      "conflicts": [
+        "mariadb"
+      ],
+      "service": "mysql",
+      "detect": {
+        "dpkg": "mysql-server"
+      },
+      "install": [
+        {
+          "op": "apt_key",
+          "url": "https://repo.mysql.com/RPM-GPG-KEY-mysql-2023",
+          "keyring": "mysql.asc"
+        },
+        {
+          "op": "apt_source",
+          "file": "mysql",
+          "line": "deb [signed-by=/etc/apt/keyrings/mysql.asc] https://repo.mysql.com/apt/{distro} {codename} mysql-{version}-lts"
+        },
+        {
+          "op": "apt_install",
+          "packages": [
+            "mysql-server",
+            "mysql-client"
+          ]
+        },
+        {
+          "op": "service",
+          "name": "mysql",
+          "action": "enable"
+        }
+      ],
+      "update": [
+        {
+          "op": "apt_upgrade",
+          "packages": [
+            "mysql-server",
+            "mysql-client"
+          ]
+        }
+      ],
+      "remove": [
+        {
+          "op": "apt_remove",
+          "packages": [
+            "mysql-server",
+            "mysql-client"
+          ]
+        }
+      ],
+      "config": {
+        "file": "/etc/mysql/conf.d/99-kitepanel.cnf",
+        "format": "cnf",
+        "apply": "restart",
+        "fields": [
+          {
+            "key": "max_connections",
+            "label": "Max connections",
+            "type": "int",
+            "min": 10,
+            "max": 10000,
+            "default": "151"
+          },
+          {
+            "key": "innodb_buffer_pool_size",
+            "label": "InnoDB buffer pool",
+            "help": "Usually 50-70% of RAM on a dedicated database server.",
+            "type": "size",
+            "default": "128M"
+          },
+          {
+            "key": "max_allowed_packet",
+            "label": "Max packet size",
+            "type": "size",
+            "default": "64M"
+          },
+          {
+            "key": "bind-address",
+            "label": "Listen on",
+            "help": "127.0.0.1 keeps the database private to this server.",
+            "type": "enum",
+            "options": [
+              "127.0.0.1",
+              "0.0.0.0"
+            ],
+            "default": "127.0.0.1"
+          }
+        ]
+      },
+      "files": [
+        {
+          "path": "/etc/mysql/mysql.conf.d/mysqld.cnf",
+          "label": "mysqld.cnf",
+          "test": [
+            "mysqld",
+            "--validate-config"
+          ],
+          "apply": "restart"
+        },
+        {
+          "path": "/etc/mysql/my.cnf",
+          "label": "my.cnf",
+          "test": [
+            "mysqld",
+            "--validate-config"
+          ],
+          "apply": "restart"
+        }
+      ]
+    },
+    {
+      "id": "postgresql",
+      "name": "PostgreSQL",
+      "category": "database",
+      "multi": true,
+      "description": "Advanced open-source relational database.",
+      "homepage": "https://www.postgresql.org",
+      "source": "PostgreSQL official APT repository (apt.postgresql.org)",
+      "upstream": {
+        "type": "endoflife",
+        "product": "postgresql"
+      },
+      "versions": [
+        "18",
+        "17",
+        "16",
+        "15",
+        "14"
+      ],
+      "service": "postgresql",
+      "detect": {
+        "dpkg": "postgresql-{version}"
+      },
+      "install": [
+        {
+          "op": "apt_key",
+          "url": "https://www.postgresql.org/media/keys/ACCC4CF8.asc",
+          "keyring": "pgdg.asc"
+        },
+        {
+          "op": "apt_source",
+          "file": "pgdg",
+          "line": "deb [signed-by=/etc/apt/keyrings/pgdg.asc] https://apt.postgresql.org/pub/repos/apt {codename}-pgdg main"
+        },
+        {
+          "op": "apt_install",
+          "packages": [
+            "postgresql-{version}"
+          ]
+        },
+        {
+          "op": "service",
+          "name": "postgresql",
+          "action": "enable"
+        }
+      ],
+      "update": [
+        {
+          "op": "apt_upgrade",
+          "packages": [
+            "postgresql-{version}"
+          ]
+        }
+      ],
+      "remove": [
+        {
+          "op": "apt_remove",
+          "packages": [
+            "postgresql-{version}"
+          ]
+        }
+      ],
+      "config": {
+        "file": "/etc/postgresql/{version}/main/conf.d/99-kitepanel.conf",
+        "format": "pg",
+        "apply": "restart",
+        "fields": [
+          {
+            "key": "max_connections",
+            "label": "Max connections",
+            "type": "int",
+            "min": 10,
+            "max": 10000,
+            "default": "100"
+          },
+          {
+            "key": "shared_buffers",
+            "label": "Shared buffers",
+            "help": "Usually ~25% of RAM.",
+            "type": "pgsize",
+            "default": "128MB"
+          },
+          {
+            "key": "work_mem",
+            "label": "Work memory",
+            "type": "pgsize",
+            "default": "4MB"
+          },
+          {
+            "key": "listen_addresses",
+            "label": "Listen on",
+            "type": "enum",
+            "options": [
+              "localhost",
+              "*"
+            ],
+            "default": "localhost"
+          }
+        ]
+      },
+      "files": [
+        {
+          "path": "/etc/postgresql/{version}/main/postgresql.conf",
+          "label": "postgresql.conf",
+          "apply": "restart"
+        },
+        {
+          "path": "/etc/postgresql/{version}/main/pg_hba.conf",
+          "label": "pg_hba.conf",
+          "apply": "reload"
+        }
+      ]
+    },
+    {
+      "id": "redis",
+      "name": "Redis",
+      "category": "cache",
+      "description": "In-memory key-value store for cache, sessions and queues.",
+      "homepage": "https://redis.io",
+      "source": "Redis official APT repository (packages.redis.io)",
+      "upstream": {
+        "type": "endoflife",
+        "product": "redis"
+      },
+      "versions": [
+        "latest"
+      ],
+      "service": "redis-server",
+      "detect": {
+        "dpkg": "redis-server"
+      },
+      "install": [
+        {
+          "op": "apt_key",
+          "url": "https://packages.redis.io/gpg",
+          "keyring": "redis.asc"
+        },
+        {
+          "op": "apt_source",
+          "file": "redis",
+          "line": "deb [signed-by=/etc/apt/keyrings/redis.asc] https://packages.redis.io/deb {codename} main"
+        },
+        {
+          "op": "apt_install",
+          "packages": [
+            "redis"
+          ]
+        },
+        {
+          "op": "service",
+          "name": "redis-server",
+          "action": "enable"
+        }
+      ],
+      "update": [
+        {
+          "op": "apt_upgrade",
+          "packages": [
+            "redis",
+            "redis-server",
+            "redis-tools"
+          ]
+        }
+      ],
+      "remove": [
+        {
+          "op": "apt_remove",
+          "packages": [
+            "redis",
+            "redis-server"
+          ]
+        }
+      ],
+      "config": {
+        "file": "/etc/redis/kitepanel.conf",
+        "include": "/etc/redis/redis.conf",
+        "format": "redis",
+        "apply": "restart",
+        "fields": [
+          {
+            "key": "maxmemory",
+            "label": "Max memory",
+            "help": "0 = no limit.",
+            "type": "enum",
+            "options": [
+              "0",
+              "64mb",
+              "128mb",
+              "256mb",
+              "512mb",
+              "1gb",
+              "2gb",
+              "4gb"
+            ],
+            "default": "256mb"
+          },
+          {
+            "key": "maxmemory-policy",
+            "label": "Eviction policy",
+            "type": "enum",
+            "options": [
+              "noeviction",
+              "allkeys-lru",
+              "volatile-lru",
+              "allkeys-lfu",
+              "volatile-lfu",
+              "allkeys-random",
+              "volatile-ttl"
+            ],
+            "default": "allkeys-lru"
+          }
+        ]
+      },
+      "files": [
+        {
+          "path": "/etc/redis/redis.conf",
+          "label": "redis.conf",
+          "apply": "restart"
+        }
+      ]
+    },
+    {
+      "id": "memcached",
+      "name": "Memcached",
+      "category": "cache",
+      "description": "Distributed memory object cache.",
+      "homepage": "https://memcached.org",
+      "source": "Distribution repository (Ubuntu/Debian)",
+      "versions": [
+        "latest"
+      ],
+      "service": "memcached",
+      "detect": {
+        "dpkg": "memcached"
+      },
+      "install": [
+        {
+          "op": "apt_install",
+          "packages": [
+            "memcached"
+          ]
+        },
+        {
+          "op": "service",
+          "name": "memcached",
+          "action": "enable"
+        }
+      ],
+      "update": [
+        {
+          "op": "apt_upgrade",
+          "packages": [
+            "memcached"
+          ]
+        }
+      ],
+      "remove": [
+        {
+          "op": "apt_remove",
+          "packages": [
+            "memcached"
+          ]
+        }
+      ],
+      "files": [
+        {
+          "path": "/etc/memcached.conf",
+          "label": "memcached.conf",
+          "apply": "restart"
+        }
+      ]
+    },
+    {
+      "id": "nodejs",
+      "name": "Node.js",
+      "category": "runtime",
+      "multi": true,
+      "description": "JavaScript runtime; installed per major version from nodejs.org with checksum verification.",
+      "homepage": "https://nodejs.org",
+      "source": "nodejs.org official binaries (SHA-256 verified)",
+      "upstream": {
+        "type": "endoflife",
+        "product": "nodejs"
+      },
+      "versions": [
+        "26",
+        "24",
+        "22"
+      ],
+      "detect": {
+        "path": "/opt/kitepanel/runtimes/node/{version}/bin/node"
+      },
+      "install": [
+        {
+          "op": "node_dist"
+        }
+      ],
+      "update": [
+        {
+          "op": "node_dist"
+        }
+      ],
+      "remove": [
+        {
+          "op": "remove_dir",
+          "path": "/opt/kitepanel/runtimes/node/{version}"
+        }
+      ]
+    },
+    {
+      "id": "python",
+      "name": "Python",
+      "category": "runtime",
+      "multi": true,
+      "description": "Standalone CPython builds managed by uv (Astral).",
+      "homepage": "https://www.python.org",
+      "source": "python-build-standalone via uv (GitHub releases, SHA-256 verified)",
+      "upstream": {
+        "type": "endoflife",
+        "product": "python"
+      },
+      "versions": [
+        "3.14",
+        "3.13",
+        "3.12",
+        "3.11",
+        "3.10"
+      ],
+      "detect": {
+        "glob": "/opt/kitepanel/runtimes/python/cpython-{version}.*"
+      },
+      "install": [
+        {
+          "op": "download",
+          "url": "https://github.com/astral-sh/uv/releases/latest/download/uv-{march}-unknown-linux-gnu.tar.gz",
+          "sha256_url": "https://github.com/astral-sh/uv/releases/latest/download/uv-{march}-unknown-linux-gnu.tar.gz.sha256",
+          "extract": true,
+          "strip": 1,
+          "dest": "/opt/kitepanel/bin"
+        },
+        {
+          "op": "exec",
+          "args": [
+            "/opt/kitepanel/bin/uv",
+            "python",
+            "install",
+            "{version}",
+            "--install-dir",
+            "/opt/kitepanel/runtimes/python"
+          ]
+        }
+      ],
+      "update": [
+        {
+          "op": "download",
+          "url": "https://github.com/astral-sh/uv/releases/latest/download/uv-{march}-unknown-linux-gnu.tar.gz",
+          "sha256_url": "https://github.com/astral-sh/uv/releases/latest/download/uv-{march}-unknown-linux-gnu.tar.gz.sha256",
+          "extract": true,
+          "strip": 1,
+          "dest": "/opt/kitepanel/bin"
+        },
+        {
+          "op": "exec",
+          "args": [
+            "/opt/kitepanel/bin/uv",
+            "python",
+            "install",
+            "{version}",
+            "--reinstall",
+            "--install-dir",
+            "/opt/kitepanel/runtimes/python"
+          ]
+        }
+      ],
+      "remove": [
+        {
+          "op": "exec",
+          "args": [
+            "/opt/kitepanel/bin/uv",
+            "python",
+            "uninstall",
+            "{version}",
+            "--install-dir",
+            "/opt/kitepanel/runtimes/python"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "go",
+      "name": "Go",
+      "category": "runtime",
+      "multi": true,
+      "description": "Go toolchain for building Go websites and services; installed per minor version from go.dev.",
+      "homepage": "https://go.dev",
+      "source": "go.dev official binaries (SHA-256 verified)",
+      "upstream": {
+        "type": "endoflife",
+        "product": "go"
+      },
+      "versions": [
+        "1.26",
+        "1.25"
+      ],
+      "detect": {
+        "path": "/opt/kitepanel/runtimes/go/{version}/bin/go"
+      },
+      "install": [
+        {
+          "op": "go_dist"
+        }
+      ],
+      "update": [
+        {
+          "op": "go_dist"
+        }
+      ],
+      "remove": [
+        {
+          "op": "remove_dir",
+          "path": "/opt/kitepanel/runtimes/go/{version}"
+        }
+      ]
+    },
+    {
+      "id": "composer",
+      "name": "Composer",
+      "category": "tools",
+      "description": "Dependency manager for PHP. Requires PHP CLI.",
+      "homepage": "https://getcomposer.org",
+      "source": "getcomposer.org (SHA-256 verified)",
+      "versions": [
+        "latest"
+      ],
+      "requires": [
+        "php"
+      ],
+      "detect": {
+        "path": "/usr/local/bin/composer"
+      },
+      "install": [
+        {
+          "op": "download",
+          "url": "https://getcomposer.org/download/latest-stable/composer.phar",
+          "sha256_url": "https://getcomposer.org/download/latest-stable/composer.phar.sha256",
+          "dest": "/usr/local/bin/composer",
+          "mode": "0755"
+        }
+      ],
+      "remove": [
+        {
+          "op": "remove_file",
+          "path": "/usr/local/bin/composer"
+        }
+      ]
+    },
+    {
+      "id": "phpmyadmin",
+      "name": "phpMyAdmin",
+      "category": "tools",
+      "description": "Web interface for MySQL/MariaDB, opened from Databases. Requires Nginx and PHP.",
+      "homepage": "https://www.phpmyadmin.net",
+      "source": "phpmyadmin.net (SHA-256 verified)",
+      "versions": [
+        "latest"
+      ],
+      "requires": [
+        "nginx",
+        "php"
+      ],
+      "detect": {
+        "path": "/opt/kitepanel/apps/phpmyadmin/index.php"
+      },
+      "install": [
+        {
+          "op": "download",
+          "url": "https://www.phpmyadmin.net/downloads/phpMyAdmin-latest-all-languages.tar.gz",
+          "sha256_url": "https://www.phpmyadmin.net/downloads/phpMyAdmin-latest-all-languages.tar.gz.sha256",
+          "extract": true,
+          "strip": 1,
+          "dest": "/opt/kitepanel/apps/phpmyadmin"
+        }
+      ],
+      "remove": [
+        {
+          "op": "remove_dir",
+          "path": "/opt/kitepanel/apps/phpmyadmin"
+        }
+      ]
+    },
+    {
+      "id": "pgadmin",
+      "name": "pgAdmin 4",
+      "category": "tools",
+      "description": "Web interface for PostgreSQL, opened from Databases. Runs in its own Python environment behind Nginx.",
+      "homepage": "https://www.pgadmin.org",
+      "source": "PyPI (official pgadmin4 package)",
+      "versions": [
+        "latest"
+      ],
+      "requires": [
+        "nginx"
+      ],
+      "service": "kp-pgadmin",
+      "detect": {
+        "path": "/opt/kitepanel/apps/pgadmin4/bin/gunicorn"
+      },
+      "install": [
+        {
+          "op": "download",
+          "url": "https://github.com/astral-sh/uv/releases/latest/download/uv-{march}-unknown-linux-gnu.tar.gz",
+          "sha256_url": "https://github.com/astral-sh/uv/releases/latest/download/uv-{march}-unknown-linux-gnu.tar.gz.sha256",
+          "extract": true,
+          "strip": 1,
+          "dest": "/opt/kitepanel/bin"
+        },
+        {
+          "op": "pgadmin",
+          "action": "install"
+        }
+      ],
+      "update": [
+        {
+          "op": "download",
+          "url": "https://github.com/astral-sh/uv/releases/latest/download/uv-{march}-unknown-linux-gnu.tar.gz",
+          "sha256_url": "https://github.com/astral-sh/uv/releases/latest/download/uv-{march}-unknown-linux-gnu.tar.gz.sha256",
+          "extract": true,
+          "strip": 1,
+          "dest": "/opt/kitepanel/bin"
+        },
+        {
+          "op": "pgadmin",
+          "action": "update"
+        }
+      ],
+      "remove": [
+        {
+          "op": "pgadmin",
+          "action": "remove"
+        }
+      ]
+    },
+    {
+      "id": "docker",
+      "name": "Docker Engine",
+      "category": "tools",
+      "description": "Container runtime with Buildx and Compose plugins.",
+      "homepage": "https://www.docker.com",
+      "source": "Docker official APT repository (download.docker.com)",
+      "upstream": {
+        "type": "endoflife",
+        "product": "docker-engine"
+      },
+      "versions": [
+        "latest"
+      ],
+      "service": "docker",
+      "detect": {
+        "dpkg": "docker-ce"
+      },
+      "install": [
+        {
+          "op": "apt_key",
+          "url": "https://download.docker.com/linux/{distro}/gpg",
+          "keyring": "docker.asc"
+        },
+        {
+          "op": "apt_source",
+          "file": "docker",
+          "line": "deb [arch={arch} signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/{distro} {codename} stable"
+        },
+        {
+          "op": "apt_install",
+          "packages": [
+            "docker-ce",
+            "docker-ce-cli",
+            "containerd.io",
+            "docker-buildx-plugin",
+            "docker-compose-plugin"
+          ]
+        },
+        {
+          "op": "service",
+          "name": "docker",
+          "action": "enable"
+        }
+      ],
+      "update": [
+        {
+          "op": "apt_upgrade",
+          "packages": [
+            "docker-ce",
+            "docker-ce-cli",
+            "containerd.io",
+            "docker-buildx-plugin",
+            "docker-compose-plugin"
+          ]
+        }
+      ],
+      "remove": [
+        {
+          "op": "apt_remove",
+          "packages": [
+            "docker-ce",
+            "docker-ce-cli",
+            "docker-buildx-plugin",
+            "docker-compose-plugin"
+          ]
+        }
+      ],
+      "files": [
+        {
+          "path": "/etc/docker/daemon.json",
+          "label": "daemon.json",
+          "apply": "restart",
+          "format": "json",
+          "create": true
+        }
+      ]
+    },
+    {
+      "id": "supervisor",
+      "name": "Supervisor",
+      "category": "tools",
+      "description": "Process control system for queue workers and daemons.",
+      "homepage": "http://supervisord.org",
+      "source": "Distribution repository (Ubuntu/Debian)",
+      "versions": [
+        "latest"
+      ],
+      "service": "supervisor",
+      "detect": {
+        "dpkg": "supervisor"
+      },
+      "install": [
+        {
+          "op": "apt_install",
+          "packages": [
+            "supervisor"
+          ]
+        },
+        {
+          "op": "service",
+          "name": "supervisor",
+          "action": "enable"
+        }
+      ],
+      "update": [
+        {
+          "op": "apt_upgrade",
+          "packages": [
+            "supervisor"
+          ]
+        }
+      ],
+      "remove": [
+        {
+          "op": "apt_remove",
+          "packages": [
+            "supervisor"
+          ]
+        }
+      ],
+      "files": [
+        {
+          "path": "/etc/supervisor/supervisord.conf",
+          "label": "supervisord.conf",
+          "apply": "restart"
+        }
+      ]
+    },
+    {
+      "id": "certbot",
+      "name": "Certbot",
+      "category": "security",
+      "description": "Let's Encrypt client used by Websites → SSL to issue and auto-renew free certificates.",
+      "homepage": "https://certbot.eff.org",
+      "source": "Ubuntu/Debian official repository",
+      "versions": [
+        "latest"
+      ],
+      "service": "certbot.timer",
+      "detect": {
+        "dpkg": "certbot"
+      },
+      "install": [
+        {
+          "op": "apt_install",
+          "packages": [
+            "certbot"
+          ]
+        },
+        {
+          "op": "service",
+          "name": "certbot.timer",
+          "action": "enable"
+        }
+      ],
+      "update": [
+        {
+          "op": "apt_upgrade",
+          "packages": [
+            "certbot"
+          ]
+        }
+      ],
+      "remove": [
+        {
+          "op": "apt_remove",
+          "packages": [
+            "certbot"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "fail2ban",
+      "name": "Fail2ban",
+      "category": "security",
+      "description": "Bans IPs that show malicious signs such as brute-force logins.",
+      "homepage": "https://github.com/fail2ban/fail2ban",
+      "source": "Distribution repository (Ubuntu/Debian)",
+      "versions": [
+        "latest"
+      ],
+      "service": "fail2ban",
+      "detect": {
+        "dpkg": "fail2ban"
+      },
+      "install": [
+        {
+          "op": "apt_install",
+          "packages": [
+            "fail2ban"
+          ]
+        },
+        {
+          "op": "service",
+          "name": "fail2ban",
+          "action": "enable"
+        }
+      ],
+      "update": [
+        {
+          "op": "apt_upgrade",
+          "packages": [
+            "fail2ban"
+          ]
+        }
+      ],
+      "remove": [
+        {
+          "op": "apt_remove",
+          "packages": [
+            "fail2ban"
+          ]
+        }
+      ],
+      "files": [
+        {
+          "path": "/etc/fail2ban/jail.local",
+          "label": "jail.local",
+          "test": [
+            "fail2ban-client",
+            "-t"
+          ],
+          "apply": "reload",
+          "create": true
+        },
+        {
+          "path": "/etc/fail2ban/fail2ban.local",
+          "label": "fail2ban.local",
+          "test": [
+            "fail2ban-client",
+            "-t"
+          ],
+          "apply": "reload",
+          "create": true
+        }
+      ]
+    },
+    {
+      "id": "pureftpd",
+      "name": "Pure-FTPd",
+      "category": "tools",
+      "description": "Secure FTP server (TLS) for website FTP accounts. SFTP accounts work without it.",
+      "homepage": "https://www.pureftpd.org",
+      "source": "Distribution repository (Ubuntu/Debian)",
+      "versions": [
+        "latest"
+      ],
+      "service": "pure-ftpd",
+      "detect": {
+        "dpkg": "pure-ftpd"
+      },
+      "install": [
+        {
+          "op": "apt_install",
+          "packages": [
+            "pure-ftpd"
+          ]
+        },
+        {
+          "op": "pureftpd"
+        }
+      ],
+      "update": [
+        {
+          "op": "apt_upgrade",
+          "packages": [
+            "pure-ftpd"
+          ]
+        }
+      ],
+      "remove": [
+        {
+          "op": "apt_remove",
+          "packages": [
+            "pure-ftpd",
+            "pure-ftpd-common"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ufw",
+      "name": "UFW Firewall",
+      "category": "security",
+      "description": "Uncomplicated Firewall front-end for nftables/iptables.",
+      "homepage": "https://launchpad.net/ufw",
+      "source": "Distribution repository (Ubuntu/Debian)",
+      "versions": [
+        "latest"
+      ],
+      "detect": {
+        "dpkg": "ufw"
+      },
+      "install": [
+        {
+          "op": "apt_install",
+          "packages": [
+            "ufw"
+          ]
+        }
+      ],
+      "update": [
+        {
+          "op": "apt_upgrade",
+          "packages": [
+            "ufw"
+          ]
+        }
+      ],
+      "remove": [
+        {
+          "op": "apt_remove",
+          "packages": [
+            "ufw"
+          ]
+        }
+      ]
+    }
+  ]
+}

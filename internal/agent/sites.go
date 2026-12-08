@@ -1,0 +1,402 @@
+package agent
+
+import (
+	"bufio"
+	"context"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/user"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/kitepanel/kitepanel/internal/spec"
+)
+
+const nginxConfDir = "/etc/nginx/conf.d"
+
+var userNameRe = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
+
+func vhostPath(domain string) string { return nginxConfDir + "/kp-" + domain + ".conf" }
+
+func poolPath(version, domain string) string {
+	return "/etc/php/" + version + "/fpm/pool.d/kp-" + domain + ".conf"
+}
+
+// nginxUser reads the worker user from nginx.conf (nginx.org packages use "nginx", Debian "www-data").
+func nginxUser() string {
+	f, err := os.Open("/etc/nginx/nginx.conf")
+	if err != nil {
+		return "www-data"
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		fs := strings.Fields(strings.TrimSuffix(strings.TrimSpace(sc.Text()), ";"))
+		if len(fs) >= 2 && fs[0] == "user" && userNameRe.MatchString(fs[1]) {
+			return fs[1]
+		}
+	}
+	return "www-data"
+}
+
+// SiteApply creates or updates everything a website needs; with issue=true it also obtains
+// a Let's Encrypt certificate first. Returns {"ssl_expires_at": unix} when a certificate exists.
+func (e *Executor) SiteApply(ctx context.Context, s spec.Site, issue bool) (json.RawMessage, error) {
+	s.Normalize()
+	if err := s.Validate(); err != nil {
+		return nil, err
+	}
+	p := DefaultSitePaths(s.Domain)
+	if !e.DryRun {
+		if _, err := exec.LookPath("nginx"); err != nil {
+			return nil, errors.New("nginx is not installed: install it from the App Store")
+		}
+		if s.Type == "php" {
+			if _, err := os.Stat("/usr/sbin/php-fpm" + s.PHPVersion); err != nil {
+				return nil, fmt.Errorf("PHP %s is not installed: install it from the App Store", s.PHPVersion)
+			}
+		}
+		if issue {
+			if _, err := exec.LookPath("certbot"); err != nil {
+				return nil, errors.New("certbot is not installed: install it from the App Store")
+			}
+		}
+	}
+	nu := nginxUser()
+	if err := e.ensureSiteUser(ctx, s.User, p.Base, nu); err != nil {
+		return nil, err
+	}
+	fresh := !fileExists(p.Base)
+	if err := e.ensureSiteDirs(s, p); err != nil {
+		return nil, err
+	}
+	if s.IsApp() {
+		if err := e.applyApp(ctx, s, p, fresh || !fileExists(appDir(s.Domain))); err != nil {
+			return nil, err
+		}
+	} else {
+		e.removeApp(ctx, s.Domain)
+	}
+	if err := e.writeFile(nginxConfDir+"/kitepanel-00-maps.conf", []byte(NginxMaps), 0o644); err != nil {
+		return nil, err
+	}
+	if err := e.applyPool(ctx, s, p, nu); err != nil {
+		return nil, err
+	}
+
+	certOK := e.DryRun || fileExists(p.CertDir+"/fullchain.pem")
+	if issue {
+		// Make sure the challenge path is served (keeping HTTPS if a certificate already exists).
+		if err := e.applyVhost(ctx, s, p, s.SSL && certOK); err != nil {
+			return nil, err
+		}
+		if err := e.issueCert(ctx, s, p); err != nil {
+			return nil, err
+		}
+		certOK = true
+	}
+	if s.SSL && !certOK {
+		return nil, errors.New("no certificate for this domain yet: issue SSL first")
+	}
+	if err := e.applyVhost(ctx, s, p, s.SSL && certOK); err != nil {
+		return nil, err
+	}
+	out := map[string]any{}
+	if exp := certExpiry(p.CertDir + "/cert.pem"); exp > 0 {
+		out["ssl_expires_at"] = exp
+	} else if e.DryRun && (issue || s.SSL) {
+		out["ssl_expires_at"] = time.Now().AddDate(0, 0, 90).Unix()
+	}
+	b, _ := json.Marshal(out)
+	return b, nil
+}
+
+func (e *Executor) ensureSiteUser(ctx context.Context, name, home, nginxUser string) error {
+	if _, err := user.Lookup(name); err != nil {
+		if err := e.cmd(ctx, "useradd", "--system", "--user-group", "--home-dir", home, "--no-create-home", "--shell", "/usr/sbin/nologin", name); err != nil {
+			return err
+		}
+	}
+	// Let nginx read the site's files through group membership (home is 0750).
+	return e.cmd(ctx, "usermod", "-aG", name, nginxUser)
+}
+
+func (e *Executor) ensureSiteDirs(s spec.Site, p SitePaths) error {
+	owner := s.User
+	fresh := !fileExists(p.Base + "/public")
+	dirs := []struct {
+		path  string
+		mode  os.FileMode
+		owner string
+	}{
+		{spec.WebRoot, 0o755, "root"}, {spec.SiteLogRoot, 0o750, "root"},
+		{p.Base, 0o750, owner}, {p.Base + "/public", 0o755, owner}, {p.Base + "/logs", 0o750, owner}, {p.Base + "/tmp", 0o700, owner},
+		{p.LogDir, 0o750, "root"}, {p.ACME, 0o755, "root"},
+	}
+	for _, d := range dirs {
+		if err := e.mkdirOwned(d.path, d.mode, d.owner); err != nil {
+			return err
+		}
+	}
+	if err := e.ensureLogrotate(); err != nil {
+		return err
+	}
+	if fresh && (s.Type == "php" || s.Type == "static") {
+		if err := e.writeFile(p.Base+"/public/index.html", []byte(PlaceholderPage(s.Domain)), 0o644); err != nil {
+			return err
+		}
+		return e.chown(p.Base+"/public/index.html", owner)
+	}
+	return nil
+}
+
+// applyPool writes the site's PHP-FPM pool (or removes it) and drops pools left in other PHP versions.
+func (e *Executor) applyPool(ctx context.Context, s spec.Site, p SitePaths, nginxUser string) error {
+	stale, _ := filepath.Glob("/etc/php/*/fpm/pool.d/kp-" + s.Domain + ".conf")
+	for _, f := range stale {
+		v := filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(f))))
+		if s.Type == "php" && v == s.PHPVersion {
+			continue
+		}
+		if err := e.removeFile(f); err != nil {
+			return err
+		}
+		_ = e.cmd(ctx, "systemctl", "reload", "php"+v+"-fpm")
+	}
+	if s.Type != "php" {
+		return nil
+	}
+	path := poolPath(s.PHPVersion, s.Domain)
+	return e.withRollback(ctx, path, []byte(RenderFPMPool(s, p, nginxUser)), 0o644,
+		[]string{"php-fpm" + s.PHPVersion, "-t"}, []string{"systemctl", "reload", "php" + s.PHPVersion + "-fpm"})
+}
+
+func (e *Executor) applyVhost(ctx context.Context, s spec.Site, p SitePaths, withSSL bool) error {
+	conf := RenderVhost(s, p, withSSL)
+	return e.withRollback(ctx, vhostPath(s.Domain), []byte(conf), 0o644, []string{"nginx", "-t"}, []string{"systemctl", "reload", "nginx"})
+}
+
+// withRollback writes a config file, validates it and applies it; on failure the previous
+// content is restored so a bad change never leaves the service broken.
+func (e *Executor) withRollback(ctx context.Context, path string, data []byte, mode os.FileMode, test, apply []string) error {
+	if e.DryRun {
+		e.Log("--- " + path + " ---")
+		for _, l := range strings.Split(strings.TrimRight(string(data), "\n"), "\n") {
+			e.Log(l)
+		}
+		e.Log("--- end ---")
+	}
+	prev, prevErr := os.ReadFile(path)
+	if err := e.writeFile(path, data, mode); err != nil {
+		return err
+	}
+	restore := func() {
+		if e.DryRun {
+			return
+		}
+		if prevErr == nil {
+			_ = os.WriteFile(path, prev, mode)
+		} else {
+			_ = os.Remove(path)
+		}
+	}
+	if len(test) > 0 {
+		if err := e.cmd(ctx, test[0], test[1:]...); err != nil {
+			restore()
+			return fmt.Errorf("configuration test failed, previous config restored (%s)", strings.Join(test, " "))
+		}
+	}
+	if len(apply) > 0 {
+		if err := e.cmd(ctx, apply[0], apply[1:]...); err != nil {
+			restore()
+			_ = e.cmd(ctx, apply[0], apply[1:]...)
+			return fmt.Errorf("%s failed, previous config restored", strings.Join(apply, " "))
+		}
+	}
+	return nil
+}
+
+// dnsCredDir holds certbot DNS plugin credentials (root only); renewals read them again.
+const dnsCredDir = "/etc/letsencrypt/kitepanel-dns"
+
+// dnsChallenge installs the provider's certbot plugin and writes its credentials file.
+func (e *Executor) dnsChallenge(ctx context.Context, s spec.Site) ([]string, error) {
+	if err := s.DNS.Validate(); err != nil {
+		return nil, err
+	}
+	prov := s.DNS.Provider
+	pkg := "python3-certbot-dns-" + prov
+	if _, ok := dpkgInstalledSet(ctx)[pkg]; !ok {
+		if err := e.cmd(ctx, "apt-get", "install", "-y", "-q", pkg); err != nil {
+			return nil, fmt.Errorf("could not install %s", pkg)
+		}
+	}
+	key := map[string]string{"cloudflare": "dns_cloudflare_api_token", "digitalocean": "dns_digitalocean_token"}[prov]
+	cred := dnsCredDir + "/" + s.Domain + ".ini"
+	e.Log("write " + cred + " (API token, 0600)")
+	if !e.DryRun {
+		if err := os.MkdirAll(dnsCredDir, 0o700); err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(cred+".tmp", []byte("# Managed by KitePanel.\n"+key+" = "+s.DNS.Token+"\n"), 0o600); err != nil {
+			return nil, err
+		}
+		if err := os.Rename(cred+".tmp", cred); err != nil {
+			return nil, err
+		}
+	}
+	return []string{"--dns-" + prov, "--dns-" + prov + "-credentials", cred, "--dns-" + prov + "-propagation-seconds", "30"}, nil
+}
+
+func (e *Executor) issueCert(ctx context.Context, s spec.Site, p SitePaths) error {
+	auth := []string{"--webroot", "-w", p.ACME}
+	if s.DNS != nil {
+		a, err := e.dnsChallenge(ctx, s)
+		if err != nil {
+			return err
+		}
+		auth = a
+	} else if s.Wildcard {
+		return errors.New("wildcard certificates need the DNS challenge")
+	}
+	args := append([]string{"certonly"}, auth...)
+	args = append(args, "--cert-name", s.Domain, "--non-interactive", "--agree-tos",
+		"--keep-until-expiring", "--expand", "--deploy-hook", "systemctl reload nginx")
+	if s.Email != "" {
+		args = append(args, "-m", s.Email)
+	} else {
+		args = append(args, "--register-unsafely-without-email")
+	}
+	for _, n := range s.Names() {
+		args = append(args, "-d", n)
+	}
+	if err := e.cmd(ctx, "certbot", args...); err != nil {
+		if s.DNS != nil {
+			return errors.New("certificate request failed: check that the API token can edit DNS records of " + s.Domain)
+		}
+		return errors.New("certificate request failed: check that every domain points to this server and port 80 is reachable")
+	}
+	return nil
+}
+
+// SiteDelete removes the vhost and pool; with deleteFiles also the files, logs and Linux user.
+func (e *Executor) SiteDelete(ctx context.Context, d spec.SiteDelete) error {
+	s := d.Site
+	s.Normalize()
+	if err := s.Validate(); err != nil {
+		return err
+	}
+	p := DefaultSitePaths(s.Domain)
+	e.removeApp(ctx, s.Domain)
+	// A stale WAF file would be included by a future site with this name.
+	_ = e.removeFile(wafSiteConf(s.Domain))
+	if err := e.removeFile(vhostPath(s.Domain)); err != nil {
+		return err
+	}
+	_ = e.cmd(ctx, "systemctl", "reload", "nginx")
+	pools, _ := filepath.Glob("/etc/php/*/fpm/pool.d/kp-" + s.Domain + ".conf")
+	for _, f := range pools {
+		v := filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(f))))
+		_ = e.removeFile(f)
+		_ = e.cmd(ctx, "systemctl", "reload", "php"+v+"-fpm")
+	}
+	if !d.DeleteFiles {
+		e.Log("files kept in " + p.Base)
+		return nil
+	}
+	for _, dir := range []string{p.Base, p.LogDir} {
+		if err := e.removeAll(dir); err != nil {
+			return err
+		}
+	}
+	if _, err := user.Lookup(s.User); err == nil || e.DryRun {
+		_ = e.cmd(ctx, "userdel", s.User)
+	}
+	return nil
+}
+
+// --- small filesystem helpers (dry-run aware) ---
+
+func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
+
+func (e *Executor) mkdirOwned(path string, mode os.FileMode, owner string) error {
+	if e.DryRun {
+		e.Log(fmt.Sprintf("mkdir %s (%o, %s)", path, mode, owner))
+		return nil
+	}
+	if err := os.MkdirAll(path, mode); err != nil {
+		return err
+	}
+	if err := os.Chmod(path, mode); err != nil {
+		return err
+	}
+	return e.chown(path, owner)
+}
+
+func (e *Executor) chown(path, owner string) error {
+	if e.DryRun {
+		return nil
+	}
+	u, err := user.Lookup(owner)
+	if err != nil {
+		return err
+	}
+	uid, _ := strconv.Atoi(u.Uid)
+	gid, _ := strconv.Atoi(u.Gid)
+	return os.Lchown(path, uid, gid)
+}
+
+func (e *Executor) removeFile(path string) error {
+	if !fileExists(path) && !e.DryRun {
+		return nil
+	}
+	e.Log("remove " + path)
+	if e.DryRun {
+		return nil
+	}
+	return os.Remove(path)
+}
+
+// removeAll deletes only site trees under the KitePanel-managed roots.
+func (e *Executor) removeAll(path string) error {
+	clean := filepath.Clean(path)
+	ok := false
+	for _, root := range []string{spec.WebRoot + "/", spec.SiteLogRoot + "/"} {
+		rest, found := strings.CutPrefix(clean+"/", root)
+		if found && rest != "" && !strings.Contains(strings.TrimSuffix(rest, "/"), "/") {
+			ok = true
+		}
+	}
+	if !ok || clean != path {
+		return errors.New("refusing to delete " + path)
+	}
+	e.Log("remove -r " + path)
+	if e.DryRun {
+		return nil
+	}
+	return os.RemoveAll(path)
+}
+
+func certExpiry(path string) int64 {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return 0
+	}
+	block, _ := pem.Decode(b)
+	if block == nil {
+		return 0
+	}
+	c, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return 0
+	}
+	return c.NotAfter.Unix()
+}

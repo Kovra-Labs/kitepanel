@@ -1,0 +1,257 @@
+package agent
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"fmt"
+	"math/big"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kitepanel/kitepanel/internal/catalog"
+	"github.com/kitepanel/kitepanel/internal/spec"
+)
+
+func testPaths(t *testing.T, dir, domain string) SitePaths {
+	p := SitePaths{Base: filepath.Join(dir, "www", domain), LogDir: filepath.Join(dir, "log", domain), ACME: filepath.Join(dir, "acme"),
+		CertDir: filepath.Join(dir, "cert", domain), FPMSock: filepath.Join(dir, "php-"+domain+".sock")}
+	for _, d := range []string{p.Base + "/public", p.LogDir, p.ACME, p.CertDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	tpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: domain}, NotBefore: time.Now(), NotAfter: time.Now().Add(time.Hour), DNSNames: []string{domain}}
+	der, _ := x509.CreateCertificate(rand.Reader, tpl, tpl, &key.PublicKey, key)
+	kb, _ := x509.MarshalECPrivateKey(key)
+	os.WriteFile(p.CertDir+"/fullchain.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644)
+	os.WriteFile(p.CertDir+"/cert.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644)
+	os.WriteFile(p.CertDir+"/privkey.pem", pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kb}), 0o600)
+	return p
+}
+
+// TestVhostNginx renders every site variant and validates it with the real nginx binary when present.
+func TestVhostNginx(t *testing.T) {
+	dir := t.TempDir()
+	sites := []spec.Site{
+		{ID: tid(1), User: "kp1", Domain: "php.example.com", Aliases: []string{"www.php.example.com"}, Type: "php", PHPVersion: "8.4", Preset: "laravel", Enabled: true, UploadMB: 64},
+		{ID: tid(2), User: "kp2", Domain: "wp.example.com", Type: "php", PHPVersion: "8.3", Preset: "wordpress", Enabled: true, UploadMB: 128, SSL: true, ForceHTTPS: true},
+		{ID: tid(3), User: "kp3", Domain: "static.example.com", Type: "static", Enabled: true, UploadMB: 1, SSL: true},
+		{ID: tid(4), User: "kp4", Domain: "app.example.com", Type: "proxy", ProxyURL: "http://127.0.0.1:3000", Enabled: true, UploadMB: 10, SSL: true, ForceHTTPS: true},
+		{ID: tid(5), User: "kp5", Domain: "off.example.com", Type: "static", Enabled: false, UploadMB: 1},
+	}
+	var confs []string
+	for _, s := range sites {
+		s.Normalize()
+		if err := s.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		p := testPaths(t, dir, s.Domain)
+		c := RenderVhost(s, p, s.SSL)
+		f := filepath.Join(dir, "kp-"+s.Domain+".conf")
+		os.WriteFile(f, []byte(c), 0o644)
+		confs = append(confs, f)
+		if s.ForceHTTPS && !strings.Contains(c, "return 301 https://") {
+			t.Errorf("%s: missing redirect", s.Domain)
+		}
+		if !strings.Contains(c, "acme-challenge") {
+			t.Errorf("%s: missing ACME location", s.Domain)
+		}
+		if s.Type == "php" && !strings.Contains(RenderFPMPool(s, p, "www-data"), "open_basedir] = "+p.Base+"/") {
+			t.Errorf("%s: pool not jailed", s.Domain)
+		}
+	}
+	nginx, err := exec.LookPath("nginx")
+	if err != nil {
+		t.Skip("nginx not installed; rendered configs not validated")
+	}
+	params := "/etc/nginx/fastcgi_params"
+	if _, err := os.Stat(params); err != nil {
+		t.Skip("fastcgi_params missing")
+	}
+	main := "pid " + dir + "/nginx.pid;\nerror_log stderr;\nevents {}\nhttp {\n  access_log off;\n" + tempPaths(dir) + "  include " + dir + "/maps.conf;\n"
+	os.WriteFile(dir+"/maps.conf", []byte(NginxMaps), 0o644)
+	for _, c := range confs {
+		main += "  include " + c + ";\n"
+	}
+	main += "}\n"
+	os.WriteFile(dir+"/nginx.conf", []byte(main), 0o644)
+	// Vhosts include fastcgi_params relative to the main config's directory, as in /etc/nginx.
+	if b, err := os.ReadFile(params); err == nil {
+		os.WriteFile(dir+"/fastcgi_params", b, 0o644)
+	}
+	out, err := exec.Command(nginx, "-t", "-q", "-p", dir, "-c", dir+"/nginx.conf", "-e", "stderr").CombinedOutput()
+	if err != nil {
+		t.Fatalf("nginx -t failed: %v\n%s", err, out)
+	}
+}
+
+func TestRenderCron(t *testing.T) {
+	out := RenderCron([]spec.Cron{
+		{ID: tid(1), Schedule: "*/5 * * * *", Command: "date +%s", Enabled: true},
+		{ID: tid(2), SiteID: tid(7), SiteDomain: "a.com", SiteUser: "kp7", Schedule: "@daily", Command: "php artisan schedule:run", Enabled: true},
+		{ID: tid(3), Schedule: "@hourly", Command: "echo off", Enabled: false},
+	})
+	if !strings.Contains(out, `*/5 * * * * root cd /root && ( date +\%s ) >> /var/log/kitepanel/cron/`+tid(1)+`.log 2>&1`) {
+		t.Errorf("system job wrong:\n%s", out)
+	}
+	if !strings.Contains(out, "@daily kp7 cd /www/wwwroot/a.com && ( php artisan schedule:run ) >> /www/wwwroot/a.com/logs/cron-"+tid(2)+".log 2>&1") {
+		t.Errorf("site job wrong:\n%s", out)
+	}
+	if strings.Contains(out, "echo off") {
+		t.Error("disabled job rendered")
+	}
+}
+
+func TestAppConfigRender(t *testing.T) {
+	php := catalog.Default.App("php").Config
+	vals, err := php.Normalize(map[string]string{"memory_limit": "512M", "date.timezone": "Asia/Jakarta"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _ := php.Render(vals)
+	if !strings.Contains(out, "memory_limit = 512M") || !strings.Contains(out, "date.timezone = Asia/Jakarta") || !strings.Contains(out, "display_errors = Off") {
+		t.Errorf("php ini:\n%s", out)
+	}
+	for _, bad := range []map[string]string{{"memory_limit": "512M\nextension=evil.so"}, {"memory_limit": "-1"}, {"evil": "1"}, {"date.timezone": "UTC;x"}} {
+		if _, err := php.Normalize(bad); err == nil {
+			t.Errorf("accepted %v", bad)
+		}
+	}
+	my := catalog.Default.App("mariadb").Config
+	v, _ := my.Normalize(nil)
+	out, _ = my.Render(v)
+	if !strings.HasPrefix(strings.SplitN(out, "\n", 2)[1], "[mysqld]") || !strings.Contains(out, "bind-address = 127.0.0.1") {
+		t.Errorf("cnf:\n%s", out)
+	}
+	ng := catalog.Default.App("nginx").Config
+	v, _ = ng.Normalize(nil)
+	out, _ = ng.Render(v)
+	if !strings.Contains(out, "server_tokens off;") {
+		t.Errorf("nginx:\n%s", out)
+	}
+}
+
+func TestRemoveAllGuard(t *testing.T) {
+	e := &Executor{DryRun: true, Log: func(string) {}}
+	for _, p := range []string{"/www/wwwroot", "/www/wwwroot/", "/www/wwwroot/a.com/../..", "/etc", "/www/wwwroot/a.com/public", "/var/log/kitepanel/sites"} {
+		if e.removeAll(p) == nil {
+			t.Errorf("removeAll(%q) allowed", p)
+		}
+	}
+	if e.removeAll("/www/wwwroot/a.com") != nil || e.removeAll("/var/log/kitepanel/sites/a.com") != nil {
+		t.Error("site dirs refused")
+	}
+}
+
+func TestRedact(t *testing.T) {
+	if got := redactPassword("CREATE USER 'a'@'localhost' IDENTIFIED BY 'Secret12345!';"); strings.Contains(got, "Secret") {
+		t.Fatal(got)
+	}
+	if got := redactPassword(`ALTER ROLE "a" PASSWORD 'Secret12345!';`); strings.Contains(got, "Secret") {
+		t.Fatal(got)
+	}
+}
+
+func tempPaths(dir string) string {
+	out := ""
+	for _, k := range []string{"client_body", "proxy", "fastcgi", "uwsgi", "scgi"} {
+		out += "  " + k + "_temp_path " + dir + "/" + k + ";\n"
+	}
+	return out
+}
+
+func TestAppSiteRender(t *testing.T) {
+	s := spec.Site{ID: tid(7), User: "kp7", Domain: "api.example.com", Type: "node", RuntimeVersion: "24", AppPort: 3001,
+		AppCommand: "npm start", Enabled: true, UploadMB: 10, Env: map[string]string{"DB_URL": `a"b\c`, "TOKEN": "x y"}}
+	s.Normalize()
+	if err := s.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if s.ProxyURL != "http://127.0.0.1:3001" {
+		t.Fatal(s.ProxyURL)
+	}
+	unit := RenderAppUnit(s, "/var/log/kitepanel/sites/api.example.com")
+	for _, want := range []string{"User=kp7", "Environment=PORT=3001", "ProtectSystem=full", "NoNewPrivileges=true",
+		"ExecStart=/etc/kitepanel/apps/api.example.com.sh", "/opt/kitepanel/runtimes/node/24/bin"} {
+		if !strings.Contains(unit, want) {
+			t.Errorf("unit missing %q", want)
+		}
+	}
+	if env := RenderAppEnv(s.Env); !strings.Contains(env, `DB_URL="a\"b\\c"`) || !strings.Contains(env, `TOKEN="x y"`) {
+		t.Errorf("env escaping: %s", env)
+	}
+	if !strings.Contains(RenderVhost(s, DefaultSitePaths(s.Domain), false), "proxy_pass http://127.0.0.1:3001;") {
+		t.Error("vhost does not proxy to the app port")
+	}
+	bad := s
+	bad.Env = map[string]string{"PORT": "1"}
+	if bad.Validate() == nil {
+		t.Error("reserved env accepted")
+	}
+	bad = s
+	bad.Env = map[string]string{"A": "x\nB=y"}
+	if bad.Validate() == nil {
+		t.Error("multi-line env accepted")
+	}
+	bad = s
+	bad.AppPort = 80
+	if bad.Validate() == nil {
+		t.Error("privileged port accepted")
+	}
+}
+
+func TestScanBackPaging(t *testing.T) {
+	path := t.TempDir() + "/a.log"
+	var b strings.Builder
+	for i := 1; i <= 5000; i++ {
+		fmt.Fprintf(&b, "line %d\n", i)
+	}
+	os.WriteFile(path, []byte(b.String()), 0o644)
+	var got []string
+	before := int64(0)
+	for page := 0; page < 100; page++ {
+		n := 0
+		next, err := scanBack(path, before, func(l []byte, _ int64) bool { got = append(got, string(l)); n++; return n < 700 })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if next == 0 {
+			break
+		}
+		before = next
+	}
+	if len(got) != 5000 || got[0] != "line 5000" || got[4999] != "line 1" {
+		t.Fatalf("got %d lines, first %q last %q", len(got), got[0], got[len(got)-1])
+	}
+	for i := 1; i < len(got); i++ {
+		if got[i-1] == got[i] {
+			t.Fatalf("duplicate at %d: %s", i, got[i])
+		}
+	}
+}
+
+func TestParseAccess(t *testing.T) {
+	e, ok := parseAccess(`203.0.113.9 - - [08/Dec/2026:10:00:01 +0700] "GET /wp-login.php?x=1 HTTP/1.1" 404 153 "-" "curl/8.5"`)
+	if !ok || e.IP != "203.0.113.9" || e.Method != "GET" || e.Path != "/wp-login.php?x=1" || e.Status != 404 || e.Bytes != 153 || e.UA != "curl/8.5" || e.Time == 0 {
+		t.Fatalf("%+v", e)
+	}
+	if !statusMatch("4xx", 404) || statusMatch("5xx", 404) || !statusMatch("404", 404) {
+		t.Fatal("status filter")
+	}
+	er := parseNginxError(`2026/12/08 10:00:00 [error] 12#12: *5 open() "/x" failed (2: No such file), client: 198.51.100.4, server: a.com, request: "GET /x HTTP/1.1"`)
+	if er.Level != "error" || er.IP != "198.51.100.4" {
+		t.Fatalf("%+v", er)
+	}
+}
+
+// tid makes a fixed test id.
+func tid(n int) string { return fmt.Sprintf("00000000-0000-7000-8000-%012d", n) }

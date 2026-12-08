@@ -1,0 +1,305 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Link, useNavigate } from 'react-router'
+import { Globe, Lock, LockOpen, Plus, Search, Tags } from 'lucide-react'
+import { api, errorMessage } from '../lib/api'
+import { useAuth } from '../lib/auth'
+import { useBranding } from '../lib/branding'
+import { useApi, useDocumentTitle } from '../lib/hooks'
+import { tt, useT } from '../lib/i18n'
+import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
+import { dateTime } from '../lib/format'
+import type { Category, Job, Server, Site } from '../lib/types'
+import { emptySiteForm, formToBody, runtimeInfo, SiteFields, type SiteFormValue } from '../components/siteform'
+import { JobLogModal } from '../components/jobs'
+import { Sparkline } from '../components/charts'
+import { Alert, Badge, Button, buttonClass, Card, CategoryTag, cx, EmptyState, Input, Loading, Modal, PageHeader, Table } from '../components/ui'
+
+export function SiteStatus({ site }: { site: Site }) {
+  const t = useT()
+  if (site.status === 'pending') return <Badge tone="primary">{t('Applying…')}</Badge>
+  if (site.status === 'deleting') return <Badge tone="warn">{t('Deleting…')}</Badge>
+  if (site.status === 'error') return <Badge tone="danger">{t('Error')}</Badge>
+  if (!site.enabled) return <Badge>{t('Disabled')}</Badge>
+  return <Badge tone="ok">{t('Active')}</Badge>
+}
+
+export function SSLBadge({ site }: { site: Site }) {
+  const t = useT()
+  if (!site.ssl)
+    return (
+      <span className="inline-flex items-center gap-1 text-xs text-subtle">
+        <LockOpen className="size-3.5" aria-hidden /> {t('No SSL')}
+      </span>
+    )
+  const days = site.ssl_expires_at ? Math.floor((site.ssl_expires_at - Date.now() / 1000) / 86400) : null
+  return (
+    <span className={cx('inline-flex items-center gap-1 text-xs font-medium', days !== null && days < 14 ? 'text-warn-text' : 'text-ok-text')} title={site.ssl_expires_at ? t('Expires {date}', { date: dateTime(site.ssl_expires_at) }) : undefined}>
+      <Lock className="size-3.5" aria-hidden /> {days !== null ? t('{n} days left', { n: days }) : 'SSL'}
+    </span>
+  )
+}
+
+export function siteTypeLabel(s: Site) {
+  if (s.type === 'php') return `PHP ${s.php_version}${s.preset !== 'default' ? ` · ${s.preset === 'laravel' ? 'Laravel' : 'WordPress'}` : ''}`
+  if (s.type === 'proxy') return `Proxy → ${s.proxy_url.replace('http://', '')}`
+  if (s.type === 'node' || s.type === 'python' || s.type === 'go') return `${runtimeInfo[s.type].name} ${s.runtime_version} · :${s.app_port}`
+  return tt('Static')
+}
+
+function CreateSite({ server, categories, onClose, onCreated }: { server?: Server; categories: Category[]; onClose: () => void; onCreated: (site: Site, job: Job) => void }) {
+  const t = useT()
+  const [form, setForm] = useState<SiteFormValue>(() => emptySiteForm(server))
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const submit = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      const r = await api.post<{ site: Site; job: Job }>('/sites', formToBody(form))
+      onCreated(r.site, r.job)
+    } catch (e) {
+      setError(errorMessage(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={t('Add website')}
+      description={t('Creates the Nginx site, an isolated Linux user and PHP-FPM pool, and /www/wwwroot/<domain>.')}
+      size="lg"
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            {t('Cancel')}
+          </Button>
+          <Button loading={busy} disabled={!form.domain.trim()} onClick={submit}>
+            {t('Create website')}
+          </Button>
+        </>
+      }
+    >
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          submit()
+        }}
+        className="space-y-4"
+      >
+        {error && <Alert>{t(error)}</Alert>}
+        <SiteFields value={form} onChange={setForm} server={server} categories={categories} isNew canCategorize />
+        <button type="submit" hidden />
+      </form>
+    </Modal>
+  )
+}
+
+export default function Websites() {
+  const { panelName } = useBranding()
+  const t = useT()
+  useDocumentTitle(t('Websites'), panelName)
+  const { can } = useAuth()
+  const navigate = useNavigate()
+  const sites = useApi<Site[]>('/sites')
+  const cats = useApi<Category[]>('/categories')
+  const server = useApi<Server>('/server')
+  const [q, setQ] = useState('')
+  const [cat, setCat] = useState<string | 'all'>('all')
+  const [creating, setCreating] = useState(false)
+  const [job, setJob] = useState<{ id: string; site: string } | null>(null)
+  const reload = sites.reload
+  const traffic = useApi<Record<string, Traffic>>(sites.data?.length ? '/sites/traffic' : null)
+  const reloadTraffic = traffic.reload
+  useEffect(() => {
+    const t = setInterval(reloadTraffic, 60_000)
+    return () => clearInterval(t)
+  }, [reloadTraffic])
+  useRealtimeEvent(useCallback((e: RtEvent) => e.type === 'job.done' && (e.data as Job).site_id && reload(), [reload]))
+
+  const list = useMemo(
+    () =>
+      (sites.data ?? []).filter(
+        (s) => (cat === 'all' || s.category_id === cat) && (!q || s.domain.includes(q.toLowerCase()) || s.aliases.some((a) => a.includes(q.toLowerCase()))),
+      ),
+    [sites.data, q, cat],
+  )
+
+  if (sites.loading && !sites.data) return <Loading />
+  if (sites.error) return <Alert>{sites.error}</Alert>
+  const catMap = new Map((cats.data ?? []).map((c) => [c.id, c]))
+  const hasNginx = server.data?.apps?.some((a) => a.id === 'nginx')
+  const create = can('sites.create')
+
+  return (
+    <>
+      <PageHeader
+        title={t('Websites')}
+        description={t('Every website gets its own Linux user, PHP-FPM pool and folder under /www/wwwroot.')}
+        actions={
+          create && (
+            <>
+              <Link to="/websites/categories" className={buttonClass('secondary')}>
+                <Tags className="size-4" aria-hidden /> {t('Categories')}
+              </Link>
+              <Button icon={<Plus className="size-4" />} disabled={!hasNginx} title={hasNginx ? undefined : t('Install Nginx first')} onClick={() => setCreating(true)}>
+                {t('Add website')}
+              </Button>
+            </>
+          )
+        }
+      />
+      {server.data && !hasNginx && (
+        <div className="mb-5">
+          <Alert tone="info">
+            {t('Websites need a web server.')}{' '}
+            {can('apps.manage') ? (
+              <Link to="/apps?install=nginx" className="font-medium underline">
+                {t('Install Nginx from the App Store')}
+              </Link>
+            ) : (
+              t('Ask an administrator to install Nginx from the App Store.')
+            )}
+          </Alert>
+        </div>
+      )}
+      {(sites.data?.length ?? 0) > 0 && (
+        <div className="mb-4 flex flex-wrap items-center gap-3">
+          <div className="relative w-full sm:w-72">
+            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-subtle" aria-hidden />
+            <Input aria-label={t('Search websites')} className="pl-9" placeholder={t('Search domains')} value={q} onChange={(e) => setQ(e.target.value)} />
+          </div>
+          {(cats.data?.length ?? 0) > 0 && (
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label={t('Filter by category')}>
+              {[{ id: 'all' as const, name: t('All') }, ...(cats.data ?? [])].map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  aria-pressed={cat === c.id}
+                  onClick={() => setCat(c.id)}
+                  className={cx('h-8 rounded-lg border px-3 text-[13px] font-medium transition-colors', cat === c.id ? 'border-primary bg-primary-soft text-primary-text' : 'border-border bg-surface text-muted hover:text-fg')}
+                >
+                  {c.name}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+      <Card>
+        {list.length === 0 ? (
+          <EmptyState
+            icon={<Globe className="size-6" />}
+            title={t(sites.data?.length ? 'No websites match' : 'No websites yet')}
+            description={t(sites.data?.length ? 'Try another search or category.' : create ? 'Add a domain to create its web root, PHP pool and Nginx configuration.' : 'An administrator has not assigned any website to you yet.')}
+            action={
+              !sites.data?.length && create && hasNginx ? (
+                <Button icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>
+                  {t('Add website')}
+                </Button>
+              ) : undefined
+            }
+          />
+        ) : (
+          <Table>
+            <thead>
+              <tr>
+                <th>{t('Domain')}</th>
+                <th>{t('Type')}</th>
+                <th>SSL</th>
+                <th>{t('Status')}</th>
+                <th className="hidden sm:table-cell">{t('Requests · 24h')}</th>
+                <th className="hidden md:table-cell">{t('Category')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.map((s) => {
+                const c = s.category_id ? catMap.get(s.category_id) : undefined
+                return (
+                  <tr key={s.id} className="cursor-pointer" onClick={() => navigate(`/websites/${s.id}`)}>
+                    <td>
+                      <Link to={`/websites/${s.id}`} className="font-medium hover:text-primary-text" onClick={(e) => e.stopPropagation()}>
+                        {s.domain}
+                      </Link>
+                      {s.aliases.length > 0 && <div className="text-xs text-subtle">{t(s.aliases.length > 1 ? '+{n} aliases' : '+{n} alias', { n: s.aliases.length })}</div>}
+                      {traffic.data?.[s.id] && (
+                        <div className="text-xs text-subtle sm:hidden">{t('{n} requests · 24h', { n: compact.format(traffic.data[s.id].requests) })}</div>
+                      )}
+                    </td>
+                    <td className="text-muted">{siteTypeLabel(s)}</td>
+                    <td>
+                      <SSLBadge site={s} />
+                    </td>
+                    <td>
+                      <SiteStatus site={s} />
+                    </td>
+                    <td className="hidden sm:table-cell">
+                      <TrafficCell t={traffic.data?.[s.id]} loading={traffic.loading && !traffic.data} />
+                    </td>
+                    <td className="hidden md:table-cell">{c ? <CategoryTag name={c.name} color={c.color} /> : <span className="text-subtle">—</span>}</td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </Table>
+        )}
+      </Card>
+      {creating && (
+        <CreateSite
+          server={server.data ?? undefined}
+          categories={cats.data ?? []}
+          onClose={() => setCreating(false)}
+          onCreated={(site, j) => {
+            setCreating(false)
+            reload()
+            setJob({ id: j.id, site: site.id })
+          }}
+        />
+      )}
+      <JobLogModal
+        jobId={job?.id ?? null}
+        onClose={() => {
+          const id = job?.site
+          setJob(null)
+          if (id) navigate(`/websites/${id}`)
+        }}
+      />
+    </>
+  )
+}
+
+interface Traffic {
+  requests: number
+  errors: number
+  series: number[]
+  approx?: boolean
+}
+
+const compact = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
+
+/** Requests in the last 24 hours: total, 5xx count and an hourly trend line. */
+function TrafficCell({ t, loading }: { t?: Traffic; loading: boolean }) {
+  const tr = useT()
+  if (!t) return <span className="text-subtle">{loading ? '…' : '—'}</span>
+  // The current hour is still filling up; leaving it out avoids a false drop at the end.
+  const line = t.series.length > 2 ? t.series.slice(0, -1) : t.series
+  const peak = Math.max(1, ...t.series)
+  const label = tr('{n} requests in 24 hours', { n: t.requests.toLocaleString() }) +
+    (t.errors ? tr(', {n} server errors', { n: t.errors.toLocaleString() }) : '') +
+    tr(', peak {n} per hour', { n: peak.toLocaleString() })
+  return (
+    <div className="flex items-center gap-3" title={label} aria-label={label} role="img">
+      <div className="w-24 shrink-0 lg:w-32">
+        <Sparkline values={line} max={Math.max(1, ...line)} height={28} />
+      </div>
+      <div className="min-w-[3.5rem] text-right leading-tight tabular-nums">
+        <div className="font-medium text-fg">
+          {t.approx ? '≥' : ''}
+          {compact.format(t.requests)}
+        </div>
+        {t.errors > 0 && <div className="text-xs text-danger-text">{compact.format(t.errors)} 5xx</div>}
+      </div>
+    </div>
+  )
+}

@@ -1,0 +1,125 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Design tokens. --kp-primary is the only brand input; every primary shade is derived
+   from it with color-mix, so changing the theme color in Settings recolours the whole UI. */
+:root {
+  color-scheme: light;
+  --kp-primary: #6162b4;
+  --kp-on-primary: #ffffff;
+  --kp-bg: #f6f6fb;
+  --kp-surface: #ffffff;
+  --kp-surface-2: #f2f2f8;
+  --kp-border: #e3e3ee;
+  --kp-fg: #1b1c33;
+  --kp-muted: #585a73;
+  --kp-subtle: #73758f;
+  --kp-grid: #ececf3;
+  /* Chart series (validated for CVD separation on both surfaces) */
+  --kp-series-1: #257de0;
+  --kp-series-2: #f47230;
+  /* Status (always paired with icon/label) */
+  --kp-ok: #0aac23;
+  --kp-ok-text: #0b7a1f;
+  --kp-warn: #fbb315;
+  --kp-warn-text: #8a5a00;
+  --kp-danger: #dc3c3d;
+  --kp-danger-text: #b42324;
+}
+
+.dark {
+  color-scheme: dark;
+  --kp-bg: #0f1020;
+  --kp-surface: #17182f;
+  --kp-surface-2: #1f203b;
+  --kp-border: #2b2c4b;
+  --kp-fg: #e7e7f3;
+  --kp-muted: #a7a8c2;
+  --kp-subtle: #8c8dab;
+  --kp-grid: #25264a;
+  --kp-series-1: #338ced;
+  --kp-series-2: #e76624;
+  --kp-ok-text: #4fd166;
+  --kp-warn-text: #fbb315;
+  --kp-danger-text: #f17273;
+  /* sequential ramp end: lighter than primary so dark maps read light = more */
+  --kp-map-hi: color-mix(in oklab, var(--kp-primary) 55%, white);
+}
+
+@theme inline {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+
+  --color-primary: var(--kp-primary);
+  --color-primary-hover: color-mix(in oklab, var(--kp-primary) 86%, black);
+  --color-on-primary: var(--kp-on-primary);
+  --color-primary-soft: color-mix(in oklab, var(--kp-primary) 10%, var(--kp-surface));
+  --color-primary-soft-2: color-mix(in oklab, var(--kp-primary) 18%, var(--kp-surface));
+  --color-primary-ring: color-mix(in oklab, var(--kp-primary) 45%, transparent);
+  /* Readable primary-tinted text on any surface, whatever colour the user picks. */
+  --color-primary-text: color-mix(in oklab, var(--kp-primary) 72%, var(--kp-fg));
+
+  --color-bg: var(--kp-bg);
+  --color-surface: var(--kp-surface);
+  --color-surface-2: var(--kp-surface-2);
+  --color-border: var(--kp-border);
+  --color-fg: var(--kp-fg);
+  --color-muted: var(--kp-muted);
+  --color-subtle: var(--kp-subtle);
+  --color-grid: var(--kp-grid);
+  --color-series-1: var(--kp-series-1);
+  --color-series-2: var(--kp-series-2);
+  --color-ok: var(--kp-ok);
+  --color-ok-text: var(--kp-ok-text);
+  --color-ok-soft: color-mix(in oklab, var(--kp-ok) 12%, var(--kp-surface));
+  --color-warn: var(--kp-warn);
+  --color-warn-text: var(--kp-warn-text);
+  --color-warn-soft: color-mix(in oklab, var(--kp-warn) 16%, var(--kp-surface));
+  --color-danger: var(--kp-danger);
+  --color-danger-text: var(--kp-danger-text);
+  --color-danger-soft: color-mix(in oklab, var(--kp-danger) 12%, var(--kp-surface));
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-bg text-fg font-sans antialiased;
+    font-size: 14px;
+  }
+  :focus-visible {
+    outline: 2px solid var(--kp-primary);
+    outline-offset: 2px;
+  }
+  ::selection {
+    background: color-mix(in oklab, var(--kp-primary) 30%, transparent);
+  }
+}
+
+/* Logo is a mask so it follows the theme colour. */
+.kp-logo {
+  background-color: var(--kp-primary);
+  -webkit-mask: url("/logo.webp") center / contain no-repeat;
+  mask: url("/logo.webp") center / contain no-repeat;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Horizontal scrollers (tabs) scroll by swipe/shift-wheel without a visible bar. */
+@utility kp-noscrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}

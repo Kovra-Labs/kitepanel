@@ -1,0 +1,343 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/kitepanel/kitepanel/internal/catalog"
+	"github.com/kitepanel/kitepanel/internal/hub"
+	"github.com/kitepanel/kitepanel/internal/protocol"
+	"github.com/kitepanel/kitepanel/internal/spec"
+	"github.com/kitepanel/kitepanel/internal/store"
+)
+
+type versionInfo struct {
+	Latest string `json:"latest"`
+	EOL    bool   `json:"eol"`
+}
+
+func (s *Server) listApps(w http.ResponseWriter, r *http.Request) {
+	vs, err := s.store.AppVersions(r.Context())
+	if err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	upstream := map[string]map[string]versionInfo{}
+	var checked int64
+	for _, v := range vs {
+		if upstream[v.AppID] == nil {
+			upstream[v.AppID] = map[string]versionInfo{}
+		}
+		upstream[v.AppID][v.Branch] = versionInfo{Latest: v.Latest, EOL: v.EOL}
+		checked = max(checked, v.CheckedAt)
+	}
+	writeJSON(w, 200, map[string]any{"categories": catalog.Default.Categories, "apps": catalog.Default.Apps,
+		"upstream": upstream, "checked_at": checked})
+}
+
+func (s *Server) refreshVersions(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	defer cancel()
+	n, errs := s.checkUpstream(ctx)
+	s.audit(r, "apps.versions_refreshed", strconv.Itoa(n)+" branches")
+	writeJSON(w, 200, map[string]any{"updated": n, "errors": len(errs)})
+}
+
+func (s *Server) checkUpstream(ctx context.Context) (int, []error) {
+	rels, errs := catalog.Default.CheckUpstream(ctx)
+	vs := make([]store.AppVersion, 0, len(rels))
+	for _, r := range rels {
+		vs = append(vs, store.AppVersion{AppID: r.AppID, Branch: r.Branch, Latest: r.Latest, EOL: r.EOL})
+	}
+	if err := s.store.SaveAppVersions(ctx, vs); err != nil {
+		errs = append(errs, err)
+	}
+	return len(vs), errs
+}
+
+type appActionInput struct {
+	Action  string   `json:"action"` // install | update | remove
+	App     string   `json:"app"`
+	Version string   `json:"version"`
+	Options []string `json:"options"`
+}
+
+func (s *Server) runAppAction(w http.ResponseWriter, r *http.Request) {
+	var in appActionInput
+	if !readJSON(w, r, &in) {
+		return
+	}
+	sv, err := s.onlineHost(r.Context())
+	if err != nil {
+		jobErr(w, r, err)
+		return
+	}
+	job, code, err := s.queueAppJob(r.Context(), sv, actorID(r), in)
+	if err != nil {
+		writeErr(w, code, err.Error())
+		return
+	}
+	s.audit(r, in.Action+" "+in.App, in.Version)
+	writeJSON(w, 202, job)
+}
+
+// queueAppJob validates an app action against the catalog and the server state, then dispatches it.
+func (s *Server) queueAppJob(ctx context.Context, sv *store.Server, userID *string, in appActionInput) (*store.Job, int, error) {
+	app := catalog.Default.App(in.App)
+	if app == nil {
+		return nil, 422, errors.New("unknown app")
+	}
+	action := "app." + in.Action
+	if !slices.Contains([]string{catalog.ActionInstall, catalog.ActionUpdate, catalog.ActionRemove}, action) {
+		return nil, 422, errors.New("invalid action")
+	}
+	if err := app.Validate(in.Version, in.Options); err != nil {
+		return nil, 422, err
+	}
+	installed := func(id, version string) bool {
+		return slices.ContainsFunc(sv.Apps, func(a store.InstalledApp) bool {
+			return a.ID == id && (version == "" || a.Version == version)
+		})
+	}
+	switch action {
+	case catalog.ActionInstall:
+		if installed(app.ID, in.Version) {
+			return nil, 409, errors.New(app.Name + " " + in.Version + " is already installed")
+		}
+		if !app.Multi && installed(app.ID, "") {
+			return nil, 409, errors.New("another version of " + app.Name + " is installed; remove it first")
+		}
+		for _, c := range app.Conflicts {
+			if installed(c, "") {
+				return nil, 409, errors.New(app.Name + " conflicts with installed " + catalog.Default.App(c).Name)
+			}
+		}
+		for _, req := range app.Requires {
+			if !installed(req, "") {
+				return nil, 409, errors.New(app.Name + " requires " + catalog.Default.App(req).Name)
+			}
+		}
+	default:
+		if !installed(app.ID, in.Version) {
+			return nil, 409, errors.New(app.Name + " " + in.Version + " is not installed")
+		}
+	}
+	if !s.hub.Online(sv.ID) {
+		return nil, 409, hub.ErrOffline
+	}
+	params, _ := json.Marshal(in)
+	job := &store.Job{ServerID: sv.ID, UserID: userID, Action: action, Params: string(params)}
+	if err := s.store.CreateJob(ctx, job); err != nil {
+		return nil, 500, errors.New("internal error")
+	}
+	if err := s.hub.Dispatch(sv.ID, job.ID, protocol.Job{Action: action, App: app.ID, Version: in.Version, Options: in.Options}); err != nil {
+		_ = s.store.FinishJob(ctx, job.ID, false, err.Error())
+		return nil, 409, err
+	}
+	s.hub.Broadcast(hub.JobEvent("job.created", job, job))
+	return job, 0, nil
+}
+
+func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
+	ids, err := s.allowedSites(r.Context(), userFrom(r.Context()))
+	if err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	siteID := r.URL.Query().Get("site_id")
+	jobs, err := s.store.ListJobs(r.Context(), ids, siteID, 50)
+	if err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	writeJSON(w, 200, jobs)
+}
+
+func (s *Server) getJob(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		writeErr(w, 404, "job not found")
+		return
+	}
+	j, err := s.store.JobByID(r.Context(), id)
+	if err != nil || (!userCanCreateSites(r) && (j.SiteID == nil || !s.canAccessSite(r.Context(), userFrom(r.Context()), *j.SiteID))) {
+		writeErr(w, 404, "job not found")
+		return
+	}
+	writeJSON(w, 200, j)
+}
+
+// autoUpdateApps queues updates for every installed app.
+func (s *Server) autoUpdateApps(ctx context.Context) {
+	sv, err := s.onlineHost(ctx)
+	if err != nil {
+		return
+	}
+	for _, a := range sv.Apps {
+		if _, _, err := s.queueAppJob(ctx, sv, nil, appActionInput{Action: "update", App: a.ID, Version: a.Version}); err == nil {
+			s.store.Audit(ctx, nil, "system", "auto-update "+a.ID, a.Version, "")
+		}
+	}
+}
+
+// App settings and service control
+
+func (s *Server) installedApp(w http.ResponseWriter, r *http.Request, appID, version string) (*catalog.App, bool) {
+	app := catalog.Default.App(appID)
+	if app == nil || app.Validate(version, nil) != nil {
+		writeErr(w, 404, "app not found")
+		return nil, false
+	}
+	sv, err := s.onlineHost(r.Context())
+	if err != nil {
+		jobErr(w, r, err)
+		return nil, false
+	}
+	if !hasApp(sv, app.ID, version) {
+		writeErr(w, 409, app.Name+" "+version+" is not installed")
+		return nil, false
+	}
+	return app, true
+}
+
+func (s *Server) getAppConfig(w http.ResponseWriter, r *http.Request) {
+	app := catalog.Default.App(r.PathValue("app"))
+	version := r.PathValue("version")
+	if app == nil || app.Config == nil || app.Validate(version, nil) != nil {
+		writeErr(w, 404, "this app has no settings")
+		return
+	}
+	saved, err := s.store.AppConfig(r.Context(), app.ID, version)
+	if err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	values, err := app.Config.Normalize(saved)
+	if err != nil { // stale values from an older catalog: fall back to defaults
+		values, _ = app.Config.Normalize(map[string]string{})
+	}
+	writeJSON(w, 200, map[string]any{"fields": app.Config.Fields, "apply": app.Config.Apply, "values": values})
+}
+
+func (s *Server) putAppConfig(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Values map[string]string `json:"values"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	version := r.PathValue("version")
+	app, ok := s.installedApp(w, r, r.PathValue("app"), version)
+	if !ok {
+		return
+	}
+	if app.Config == nil {
+		writeErr(w, 404, "this app has no settings")
+		return
+	}
+	values, err := app.Config.Normalize(in.Values)
+	if err != nil {
+		writeErr(w, 422, err.Error())
+		return
+	}
+	job, err := s.queueJob(r.Context(), actorID(r), nil, spec.ActionAppConfig, "Configure "+app.Name+" "+version, "",
+		spec.AppConfig{App: app.ID, Version: version, Values: values})
+	if err != nil {
+		jobErr(w, r, err)
+		return
+	}
+	if err := s.store.SetAppConfig(r.Context(), app.ID, version, values); err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	s.audit(r, "app.configured", app.ID+" "+version)
+	writeJSON(w, 202, job)
+}
+
+func (s *Server) appService(w http.ResponseWriter, r *http.Request) {
+	var in spec.Service
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if err := in.Validate(); err != nil {
+		writeErr(w, 422, err.Error())
+		return
+	}
+	app, ok := s.installedApp(w, r, in.App, in.Version)
+	if !ok {
+		return
+	}
+	if app.Service == "" {
+		writeErr(w, 422, "this app has no service")
+		return
+	}
+	job, err := s.queueJob(r.Context(), actorID(r), nil, spec.ActionService, strings.ToUpper(in.Op[:1])+in.Op[1:]+" "+app.Name+" "+in.Version, "", in)
+	if err != nil {
+		jobErr(w, r, err)
+		return
+	}
+	s.audit(r, "app.service_"+in.Op, app.ID+" "+in.Version)
+	writeJSON(w, 202, job)
+}
+
+// appFiles lists the raw config files of an installed app version.
+func (s *Server) appFiles(w http.ResponseWriter, r *http.Request) {
+	app, ok := s.installedApp(w, r, r.PathValue("app"), r.PathValue("version"))
+	if !ok {
+		return
+	}
+	env := catalog.Env{Version: r.PathValue("version")}
+	out := []map[string]any{}
+	for _, f := range app.Files {
+		out = append(out, map[string]any{"path": env.Expand(f.Path), "label": f.Label, "apply": f.Apply, "tested": len(f.Test) > 0})
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *Server) getAppFile(w http.ResponseWriter, r *http.Request) {
+	app, ok := s.installedApp(w, r, r.PathValue("app"), r.PathValue("version"))
+	if !ok {
+		return
+	}
+	p := r.URL.Query().Get("path")
+	if _, ok := app.FileFor(r.PathValue("version"), p); !ok {
+		writeErr(w, 404, "this file cannot be edited")
+		return
+	}
+	if data, ok := s.fileCall(w, r, protocol.ReqAppFile, map[string]any{"app": app.ID, "version": r.PathValue("version"), "path": p}); ok {
+		writeRaw(w, data)
+	}
+}
+
+func (s *Server) putAppFile(w http.ResponseWriter, r *http.Request) {
+	var in spec.AppFile
+	if !readJSONLimit(w, r, &in, spec.MaxAppFile+4096) {
+		return
+	}
+	in.App, in.Version = r.PathValue("app"), r.PathValue("version")
+	app, ok := s.installedApp(w, r, in.App, in.Version)
+	if !ok {
+		return
+	}
+	if _, ok := app.FileFor(in.Version, in.Path); !ok {
+		writeErr(w, 404, "this file cannot be edited")
+		return
+	}
+	if err := in.Validate(); err != nil {
+		writeErr(w, 422, err.Error())
+		return
+	}
+	job, err := s.queueJob(r.Context(), actorID(r), nil, spec.ActionAppFile, "Edit "+in.Path, "", in)
+	if err != nil {
+		jobErr(w, r, err)
+		return
+	}
+	s.audit(r, "app.file_edit", app.ID+" "+in.Version+" "+in.Path)
+	writeJSON(w, 202, job)
+}

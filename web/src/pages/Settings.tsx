@@ -1,0 +1,196 @@
+import { useEffect, useState, type ReactNode } from 'react'
+import { Shuffle } from 'lucide-react'
+import { api, errorMessage } from '../lib/api'
+import { useBranding } from '../lib/branding'
+import { useApi, useDocumentTitle } from '../lib/hooks'
+import { applyPrimary, contrast, DEFAULT_PRIMARY, PRESET_COLORS } from '../lib/theme'
+import type { Settings as SettingsMap } from '../lib/types'
+import { Alert, Badge, Button, Card, Field, Input, Loading, Meter, PageHeader, Select, Textarea, useToast } from '../components/ui'
+import { useT } from '../lib/i18n'
+
+function Section({ title, description, children, onSave, saving, dirty }: { title: string; description: string; children: ReactNode; onSave?: () => void; saving?: boolean; dirty?: boolean }) {
+  const t = useT()
+  return (
+    <div className="grid grid-cols-1 gap-4 border-b border-border py-8 first:pt-0 last:border-0 lg:grid-cols-3 lg:gap-8">
+      <div>
+        <h2 className="text-base font-semibold">{title}</h2>
+        <p className="mt-1 text-[13px] text-muted">{description}</p>
+      </div>
+      <Card className="lg:col-span-2">
+        <div className="space-y-5 p-5">{children}</div>
+        {onSave && (
+          <div className="flex justify-end border-t border-border px-5 py-3">
+            <Button loading={saving} disabled={!dirty} onClick={onSave}>
+              {t('Save changes')}
+            </Button>
+          </div>
+        )}
+      </Card>
+    </div>
+  )
+}
+
+export default function Settings() {
+  const t = useT()
+  const branding = useBranding()
+  useDocumentTitle(t('Settings'), branding.panelName)
+  const toast = useToast()
+  const { data, loading, error, setData } = useApi<SettingsMap>('/settings')
+  const [form, setForm] = useState<SettingsMap>({})
+  const [saving, setSaving] = useState('')
+
+  useEffect(() => {
+    if (data) setForm(data)
+  }, [data])
+
+  // Live preview while picking a colour; revert if the page is left unsaved.
+  useEffect(() => {
+    if (form.primary_color && /^#[0-9a-f]{6}$/i.test(form.primary_color)) applyPrimary(form.primary_color)
+  }, [form.primary_color])
+  useEffect(() => () => applyPrimary(branding.primary), [branding.primary])
+
+  if (loading && !data) return <Loading />
+  if (error) return <Alert>{error}</Alert>
+
+  const set = (k: string, v: string) => setForm((f) => ({ ...f, [k]: v }))
+  const dirty = (keys: string[]) => keys.some((k) => form[k] !== data?.[k])
+  const save = (section: string, keys: string[]) => async () => {
+    setSaving(section)
+    try {
+      const body = Object.fromEntries(keys.map((k) => [k, form[k] ?? '']))
+      const next = await api.put<SettingsMap>('/settings', body)
+      setData(next)
+      await branding.reload()
+      toast('ok', t('Settings saved'))
+    } catch (e) {
+      toast('danger', errorMessage(e))
+    } finally {
+      setSaving('')
+    }
+  }
+
+  const color = form.primary_color ?? DEFAULT_PRIMARY
+  const cr = /^#[0-9a-f]{6}$/i.test(color) ? Math.min(contrast(color, '#ffffff'), contrast(color, '#17182f')) : 0
+
+  return (
+    <>
+      <PageHeader title={t('Settings')} description={t('Panel-wide configuration. Changes are recorded in the audit log.')} />
+
+
+      <Section title={t('Appearance')} description={t('Theme colour for every user. Light/dark mode is chosen per user in the top bar.')} onSave={save('appearance', ['primary_color'])} saving={saving === 'appearance'} dirty={dirty(['primary_color'])}>
+        <Field label={t('Theme colour')}>
+          <div className="flex flex-wrap items-center gap-2">
+            {PRESET_COLORS.map((p) => (
+              <button
+                key={p.hex}
+                type="button"
+                title={p.name}
+                aria-label={p.name}
+                aria-pressed={color.toLowerCase() === p.hex}
+                onClick={() => set('primary_color', p.hex)}
+                className="size-9 rounded-lg ring-offset-2 ring-offset-surface aria-pressed:ring-2 aria-pressed:ring-fg"
+                style={{ background: p.hex }}
+              />
+            ))}
+            <input type="color" aria-label={t('Custom colour')} value={color} onChange={(e) => set('primary_color', e.target.value)} className="h-9 w-12 cursor-pointer rounded-lg border border-border bg-surface" />
+            <Input aria-label={t('Hex colour')} className="w-28 font-mono" maxLength={7} value={color} onChange={(e) => set('primary_color', e.target.value)} />
+            <Button variant="ghost" size="sm" onClick={() => set('primary_color', DEFAULT_PRIMARY)}>
+              {t('Reset to logo colour')}
+            </Button>
+          </div>
+        </Field>
+        {cr > 0 && cr < 3 && <Alert tone="warn">{t('This colour has low contrast ({v1}:1) on light or dark backgrounds. Text on primary buttons stays readable, but accents may be hard to see.', { v1: cr.toFixed(1) })}</Alert>}
+        <div className="rounded-lg border border-border bg-bg p-4">
+          <div className="mb-3 text-xs font-medium text-subtle uppercase">{t('Preview')}</div>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button>{t('Primary action')}</Button>
+            <Button variant="secondary">{t('Secondary')}</Button>
+            <Badge tone="primary">{t('Badge')}</Badge>
+            <span className="text-primary-text font-medium">{t('Link text')}</span>
+          </div>
+          <div className="mt-4 max-w-sm">
+            <Meter label="CPU" value={42} />
+          </div>
+        </div>
+      </Section>
+
+      <Section
+        title={t('Security')}
+        description={t('Hide the panel and limit who can reach it. Agents are not affected by these rules.')}
+        onSave={save('security', ['entry_path', 'ip_whitelist', 'session_hours'])}
+        saving={saving === 'security'}
+        dirty={dirty(['entry_path', 'ip_whitelist', 'session_hours'])}
+      >
+        <Field label={t('Security entrance')} htmlFor="s-entry" hint={form.entry_path ? t('Visit {origin}/{entry_path} once to unlock the panel in a browser. Keep it secret.', { origin: location.origin, entry_path: form.entry_path }) : t('Optional secret path (6–32 letters, digits, - or _). Without it, the login page is public.')}>
+          <div className="flex gap-2">
+            <Input id="s-entry" className="font-mono" value={form.entry_path ?? ''} onChange={(e) => set('entry_path', e.target.value.trim())} placeholder="disabled" />
+            <Button
+              variant="secondary"
+              icon={<Shuffle className="size-4" />}
+              onClick={() => set('entry_path', Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => b.toString(16).padStart(2, '0')).join(''))}
+            >
+              {t('Generate')}
+            </Button>
+          </div>
+        </Field>
+        <Field label={t('IP allow-list')} htmlFor="s-ips" hint={t('Comma-separated IPs or CIDR ranges. Leave empty to allow all. Your current IP must be included.')}>
+          <Textarea id="s-ips" rows={2} className="font-mono" value={form.ip_whitelist ?? ''} onChange={(e) => set('ip_whitelist', e.target.value)} placeholder="203.0.113.10, 10.0.0.0/8" />
+        </Field>
+        <Field label={t('Session lifetime')} htmlFor="s-sess">
+          <Select id="s-sess" value={form.session_hours} onChange={(e) => set('session_hours', e.target.value)}>
+            {['1', '4', '8', '12', '24', '72', '168'].map((h) => (
+              <option key={h} value={h}>
+                {Number(h) < 24 ? t('{h} hours', { h }) : t('{v0} day{v1}', { v0: Number(h) / 24, v1: h === '24' ? '' : 's' })}
+              </option>
+            ))}
+          </Select>
+        </Field>
+      </Section>
+
+      <Section
+        title={t('Updates')}
+        description={t('Keep the panel and every installed environment current with their official upstream releases.')}
+        onSave={save('updates', ['update_channel', 'app_auto_update', 'auto_update_hour'])}
+        saving={saving === 'updates'}
+        dirty={dirty(['update_channel', 'app_auto_update', 'auto_update_hour'])}
+      >
+        <p className="text-[13px] text-muted">{t('Panel updates are checked automatically: use the version button in the top bar to update or roll back.')}</p>
+        <div className="grid grid-cols-1 gap-4 border-t border-border pt-5 sm:grid-cols-3">
+          <Field label={t('Panel channel')} htmlFor="s-chan">
+            <Select id="s-chan" value={form.update_channel} onChange={(e) => set('update_channel', e.target.value)}>
+              <option value="stable">{t('Stable')}</option>
+              <option value="beta">{t('Beta')}</option>
+            </Select>
+          </Field>
+          <Field label={t('Environment auto-update')} htmlFor="s-auto" hint={t('Installs patch releases of the installed branch.')}>
+            <Select id="s-auto" value={form.app_auto_update} onChange={(e) => set('app_auto_update', e.target.value)}>
+              <option value="off">{t('Off (manual)')}</option>
+              <option value="patch">{t('Daily patch updates')}</option>
+            </Select>
+          </Field>
+          <Field label={t('Run at (server time)')} htmlFor="s-hour">
+            <Select id="s-hour" value={form.auto_update_hour} disabled={form.app_auto_update !== 'patch'} onChange={(e) => set('auto_update_hour', e.target.value)}>
+              {Array.from({ length: 24 }, (_, h) => (
+                <option key={h} value={String(h)}>
+                  {String(h).padStart(2, '0')}:00
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </div>
+      </Section>
+
+      <Section title={t('Monitoring')} description={t('How long metric history is kept (one sample per server per minute).')} onSave={save('monitoring', ['metrics_retention_days'])} saving={saving === 'monitoring'} dirty={dirty(['metrics_retention_days'])}>
+        <Field label={t('Retention')} htmlFor="s-ret">
+          <Select id="s-ret" value={form.metrics_retention_days} onChange={(e) => set('metrics_retention_days', e.target.value)}>
+            {['7', '14', '30', '90', '180', '365'].map((d) => (
+              <option key={d} value={d}>
+                {d} days
+              </option>
+            ))}
+          </Select>
+        </Field>
+      </Section>
+    </>
+  )
+}

@@ -1,0 +1,518 @@
+package agent
+
+import (
+	"archive/tar"
+	"bufio"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/kitepanel/kitepanel/internal/catalog"
+	"github.com/kitepanel/kitepanel/internal/protocol"
+)
+
+// Executor runs catalog recipes. Only steps from the embedded catalog are executed;
+// the controller can choose app, version and options but never commands or paths.
+type Executor struct {
+	OS     OSInfo
+	DryRun bool
+	Log    func(string)
+	http   *http.Client
+}
+
+func NewExecutor(osInfo OSInfo, dryRun bool, log func(string)) *Executor {
+	return &Executor{OS: osInfo, DryRun: dryRun, Log: log, http: &http.Client{Timeout: 10 * time.Minute}}
+}
+
+var (
+	pkgRe      = regexp.MustCompile(`^[a-z0-9][a-z0-9.+*-]{0,80}$`)
+	keyringRe  = regexp.MustCompile(`^[a-z0-9-]+\.(asc|gpg)$`)
+	sourceRe   = regexp.MustCompile(`^[a-z0-9-]+$`)
+	serviceRe  = regexp.MustCompile(`^[a-z0-9.@-]+$`)
+	allowedDir = []string{"/opt/kitepanel/", "/usr/local/bin/"}
+)
+
+func (e *Executor) Run(ctx context.Context, job protocol.Job) error {
+	app := catalog.Default.App(job.App)
+	if app == nil {
+		return errors.New("unknown app")
+	}
+	if err := app.Validate(job.Version, job.Options); err != nil {
+		return err
+	}
+	if !e.OS.Supported() && !e.DryRun {
+		return fmt.Errorf("unsupported OS %q: only Ubuntu and Debian are supported", e.OS.ID)
+	}
+	env := catalog.Env{Distro: e.OS.ID, Codename: e.OS.Codename, Arch: DpkgArch(), Version: job.Version}
+	steps, err := app.Plan(job.Action, env, job.Options)
+	if err != nil {
+		return err
+	}
+	if e.DryRun {
+		e.Log("[dry-run] no changes will be made on this host")
+	}
+	needUpdate := true
+	for i, st := range steps {
+		e.Log(fmt.Sprintf("==> [%d/%d] %s", i+1, len(steps), describe(st)))
+		if err := e.step(ctx, app, env, st, &needUpdate); err != nil {
+			return fmt.Errorf("step %d (%s): %w", i+1, st.Op, err)
+		}
+	}
+	e.Log("==> done")
+	return nil
+}
+
+func describe(s catalog.Step) string {
+	switch {
+	case s.URL != "":
+		return s.Op + " " + s.URL
+	case len(s.Packages) > 0:
+		return s.Op + " " + strings.Join(s.Packages, " ")
+	case s.Name != "":
+		return s.Op + " " + s.Action + " " + s.Name
+	case s.Path != "":
+		return s.Op + " " + s.Path
+	}
+	return s.Op
+}
+
+func (e *Executor) step(ctx context.Context, app *catalog.App, env catalog.Env, s catalog.Step, needUpdate *bool) error {
+	switch s.Op {
+	case "apt_key":
+		if !keyringRe.MatchString(s.Keyring) {
+			return errors.New("invalid keyring name")
+		}
+		data, err := e.fetch(ctx, s.URL, 1<<20)
+		if err != nil {
+			return err
+		}
+		*needUpdate = true
+		return e.writeFile("/etc/apt/keyrings/"+s.Keyring, data, 0o644)
+	case "apt_source":
+		if !sourceRe.MatchString(s.File) || strings.ContainsAny(s.Line, "\n\r") {
+			return errors.New("invalid apt source")
+		}
+		*needUpdate = true
+		return e.writeFile("/etc/apt/sources.list.d/kitepanel-"+s.File+".list", []byte(s.Line+"\n"), 0o644)
+	case "apt_install", "apt_upgrade", "apt_remove":
+		pkgs, err := e.packages(ctx, s.Packages, s.Op != "apt_install")
+		if err != nil {
+			return err
+		}
+		if len(pkgs) == 0 {
+			e.Log("nothing to do")
+			return nil
+		}
+		if s.Op != "apt_remove" && *needUpdate {
+			if err := e.cmd(ctx, "apt-get", "update"); err != nil {
+				return err
+			}
+			*needUpdate = false
+		}
+		switch s.Op {
+		case "apt_install":
+			return e.cmd(ctx, "apt-get", append([]string{"install", "-y", "--no-install-recommends"}, pkgs...)...)
+		case "apt_upgrade":
+			return e.cmd(ctx, "apt-get", append([]string{"install", "-y", "--only-upgrade"}, pkgs...)...)
+		default:
+			return e.cmd(ctx, "apt-get", append([]string{"remove", "-y"}, pkgs...)...)
+		}
+	case "service":
+		if !serviceRe.MatchString(s.Name) {
+			return errors.New("invalid service name")
+		}
+		switch s.Action {
+		case "enable":
+			return e.cmd(ctx, "systemctl", "enable", "--now", s.Name)
+		case "reload":
+			return e.cmd(ctx, "systemctl", "reload-or-restart", s.Name)
+		case "restart":
+			return e.cmd(ctx, "systemctl", "restart", s.Name)
+		}
+		return errors.New("invalid service action")
+	case "download":
+		return e.download(ctx, s)
+	case "node_dist":
+		return e.nodeDist(ctx, env)
+	case "go_dist":
+		return e.goDist(ctx, env)
+	case "pgadmin":
+		return e.pgAdminStep(ctx, s.Action)
+	case "pureftpd":
+		return e.pureFTPdSetup(ctx, pureDefaultP)
+	case "exec":
+		if len(s.Args) == 0 || !strings.HasPrefix(s.Args[0], "/opt/kitepanel/bin/") {
+			return errors.New("exec is limited to /opt/kitepanel/bin")
+		}
+		return e.cmd(ctx, s.Args[0], s.Args[1:]...)
+	case "remove_dir", "remove_file":
+		if !safePath(s.Path) {
+			return errors.New("path outside KitePanel directories")
+		}
+		if e.DryRun {
+			e.Log("would remove " + s.Path)
+			return nil
+		}
+		return os.RemoveAll(s.Path)
+	}
+	return fmt.Errorf("unknown op %q", s.Op)
+}
+
+func safePath(p string) bool {
+	clean := filepath.Clean(p)
+	if clean != p || !filepath.IsAbs(p) {
+		return false
+	}
+	for _, d := range allowedDir {
+		if strings.HasPrefix(clean+"/", d) && clean+"/" != d {
+			return true
+		}
+	}
+	return false
+}
+
+// packages validates names and expands globs (e.g. php8.3-*) against installed packages.
+func (e *Executor) packages(ctx context.Context, in []string, installedOnly bool) ([]string, error) {
+	var out []string
+	for _, p := range in {
+		if !pkgRe.MatchString(p) {
+			return nil, fmt.Errorf("invalid package name %q", p)
+		}
+		if !strings.Contains(p, "*") {
+			if installedOnly && !dpkgInstalled(ctx, p) {
+				continue
+			}
+			out = append(out, p)
+			continue
+		}
+		res, _ := exec.CommandContext(ctx, "dpkg-query", "-W", "-f=${Package} ${db:Status-Abbrev}\n", p).Output()
+		for _, line := range strings.Split(string(res), "\n") {
+			fs := strings.Fields(line)
+			if len(fs) == 2 && strings.HasPrefix(fs[1], "ii") {
+				out = append(out, fs[0])
+			}
+		}
+	}
+	return out, nil
+}
+
+func dpkgInstalled(ctx context.Context, pkg string) bool {
+	out, err := exec.CommandContext(ctx, "dpkg-query", "-W", "-f=${db:Status-Abbrev}", pkg).Output()
+	return err == nil && strings.HasPrefix(string(out), "ii")
+}
+
+func (e *Executor) cmd(ctx context.Context, name string, args ...string) error {
+	e.Log("$ " + name + " " + strings.Join(args, " "))
+	if e.DryRun {
+		return nil
+	}
+	return e.cmdEnv(ctx, append(os.Environ(), "DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_MODE=a", "LC_ALL=C"), name, args...)
+}
+
+// cmdEnv runs a command with exactly env, streaming output into the job log.
+func (e *Executor) cmdEnv(ctx context.Context, env []string, name string, args ...string) error {
+	if e.DryRun {
+		return nil
+	}
+	c := exec.CommandContext(ctx, name, args...)
+	c.Env = env
+	pr, pw := io.Pipe()
+	c.Stdout, c.Stderr = pw, pw
+	if err := c.Start(); err != nil {
+		return err
+	}
+	done := make(chan struct{})
+	go func() {
+		sc := bufio.NewScanner(pr)
+		sc.Buffer(make([]byte, 64*1024), 1024*1024)
+		for sc.Scan() {
+			e.Log(sc.Text())
+		}
+		close(done)
+	}()
+	err := c.Wait()
+	pw.Close()
+	<-done
+	return err
+}
+
+func (e *Executor) writeFile(path string, data []byte, mode os.FileMode) error {
+	e.Log(fmt.Sprintf("write %s (%d bytes)", path, len(data)))
+	if e.DryRun {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, mode); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+func (e *Executor) fetch(ctx context.Context, url string, max int64) ([]byte, error) {
+	if !strings.HasPrefix(url, "https://") {
+		return nil, errors.New("only https downloads are allowed")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "KitePanel-Agent")
+	res, err := e.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("GET %s: HTTP %d", url, res.StatusCode)
+	}
+	b, err := io.ReadAll(io.LimitReader(res.Body, max+1))
+	if int64(len(b)) > max {
+		return nil, errors.New("download exceeds size limit")
+	}
+	return b, err
+}
+
+// download fetches a file, verifies it against the upstream SHA-256 and installs it.
+func (e *Executor) download(ctx context.Context, s catalog.Step) error {
+	if !safePath(s.Dest) {
+		return errors.New("destination outside KitePanel directories")
+	}
+	sumFile, err := e.fetch(ctx, s.SHA256URL, 64*1024)
+	if err != nil {
+		return err
+	}
+	want := strings.ToLower(strings.Fields(string(sumFile) + " x")[0])
+	if len(want) != 64 {
+		return errors.New("malformed checksum file")
+	}
+	if e.DryRun {
+		e.Log("would download " + s.URL + " (sha256 " + want[:16] + "…) to " + s.Dest)
+		return nil
+	}
+	data, err := e.fetch(ctx, s.URL, 512<<20)
+	if err != nil {
+		return err
+	}
+	got := sha256.Sum256(data)
+	if hex.EncodeToString(got[:]) != want {
+		return errors.New("SHA-256 mismatch: download rejected")
+	}
+	e.Log("checksum OK " + want[:16] + "…")
+	if !s.Extract {
+		mode := os.FileMode(0o644)
+		if m, err := strconv.ParseUint(s.Mode, 8, 32); err == nil {
+			mode = os.FileMode(m)
+		}
+		return e.writeFile(s.Dest, data, mode)
+	}
+	return e.extractTarGz(data, s.Dest, s.Strip)
+}
+
+// extractTarGz unpacks into dest, rejecting entries that escape it.
+func (e *Executor) extractTarGz(data []byte, dest string, strip int) error {
+	e.Log("extract to " + dest)
+	if e.DryRun {
+		return nil
+	}
+	tmp := dest + ".tmp-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	if err := os.MkdirAll(tmp, 0o755); err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	gz, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	tr := tar.NewReader(gz)
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		parts := strings.Split(strings.Trim(h.Name, "/"), "/")
+		if len(parts) <= strip {
+			continue
+		}
+		rel := filepath.Clean(strings.Join(parts[strip:], "/"))
+		if rel == "." || strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
+			return fmt.Errorf("unsafe path in archive: %s", h.Name)
+		}
+		target := filepath.Join(tmp, rel)
+		switch h.Typeflag {
+		case tar.TypeDir:
+			if err := os.MkdirAll(target, 0o755); err != nil {
+				return err
+			}
+		case tar.TypeReg:
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				return err
+			}
+			f, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, os.FileMode(h.Mode)&0o755|0o644)
+			if err != nil {
+				return err
+			}
+			if _, err := io.Copy(f, io.LimitReader(tr, 1<<30)); err != nil {
+				f.Close()
+				return err
+			}
+			f.Close()
+		case tar.TypeSymlink:
+			// Only relative links that stay inside the tree.
+			if filepath.IsAbs(h.Linkname) || strings.HasPrefix(filepath.Clean(filepath.Join(filepath.Dir(rel), h.Linkname)), "..") {
+				return fmt.Errorf("unsafe symlink in archive: %s", h.Name)
+			}
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				return err
+			}
+			if err := os.Symlink(h.Linkname, target); err != nil {
+				return err
+			}
+		}
+	}
+	// Merge into dest (dest may already contain other files, e.g. /opt/kitepanel/bin).
+	entries, err := os.ReadDir(tmp)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dest, 0o755); err != nil {
+		return err
+	}
+	for _, en := range entries {
+		to := filepath.Join(dest, en.Name())
+		_ = os.RemoveAll(to)
+		if err := os.Rename(filepath.Join(tmp, en.Name()), to); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// nodeDist installs the newest release of a Node.js major from nodejs.org, verified via SHASUMS256.
+func (e *Executor) nodeDist(ctx context.Context, env catalog.Env) error {
+	idx, err := e.fetch(ctx, "https://nodejs.org/dist/index.json", 8<<20)
+	if err != nil {
+		return err
+	}
+	var rels []struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(idx, &rels); err != nil {
+		return err
+	}
+	i := slices.IndexFunc(rels, func(r struct {
+		Version string `json:"version"`
+	}) bool {
+		return strings.HasPrefix(r.Version, "v"+env.Version+".")
+	})
+	if i < 0 {
+		return fmt.Errorf("no Node.js %s release found", env.Version)
+	}
+	ver := rels[i].Version
+	file := fmt.Sprintf("node-%s-linux-%s.tar.gz", ver, env.NodeArch())
+	sums, err := e.fetch(ctx, "https://nodejs.org/dist/"+ver+"/SHASUMS256.txt", 1<<20)
+	if err != nil {
+		return err
+	}
+	want := ""
+	for _, line := range strings.Split(string(sums), "\n") {
+		if fs := strings.Fields(line); len(fs) == 2 && fs[1] == file {
+			want = fs[0]
+		}
+	}
+	if want == "" {
+		return errors.New("checksum not published for " + file)
+	}
+	e.Log("Node.js " + ver)
+	if e.DryRun {
+		e.Log("would download " + file + " (sha256 " + want[:16] + "…)")
+		return nil
+	}
+	data, err := e.fetch(ctx, "https://nodejs.org/dist/"+ver+"/"+file, 200<<20)
+	if err != nil {
+		return err
+	}
+	got := sha256.Sum256(data)
+	if hex.EncodeToString(got[:]) != want {
+		return errors.New("SHA-256 mismatch: download rejected")
+	}
+	e.Log("checksum OK " + want[:16] + "…")
+	dest := "/opt/kitepanel/runtimes/node/" + env.Version
+	if !e.DryRun {
+		_ = os.RemoveAll(dest)
+	}
+	return e.extractTarGz(data, dest, 1)
+}
+
+// goDist installs the newest Go release of a minor branch from go.dev, verified by SHA-256.
+func (e *Executor) goDist(ctx context.Context, env catalog.Env) error {
+	idx, err := e.fetch(ctx, "https://go.dev/dl/?mode=json&include=all", 16<<20)
+	if err != nil {
+		return err
+	}
+	var rels []struct {
+		Version string `json:"version"`
+		Stable  bool   `json:"stable"`
+		Files   []struct {
+			Filename string `json:"filename"`
+			OS       string `json:"os"`
+			Arch     string `json:"arch"`
+			SHA256   string `json:"sha256"`
+			Kind     string `json:"kind"`
+		} `json:"files"`
+	}
+	if err := json.Unmarshal(idx, &rels); err != nil {
+		return err
+	}
+	branch := "go" + env.Version
+	for _, r := range rels {
+		if !r.Stable || (r.Version != branch && !strings.HasPrefix(r.Version, branch+".")) {
+			continue
+		}
+		for _, f := range r.Files {
+			if f.OS != "linux" || f.Arch != env.Arch || f.Kind != "archive" || len(f.SHA256) != 64 || !goFileRe.MatchString(f.Filename) {
+				continue
+			}
+			e.Log("Go " + strings.TrimPrefix(r.Version, "go"))
+			if e.DryRun {
+				e.Log("would download " + f.Filename + " (sha256 " + f.SHA256[:16] + "…)")
+				return nil
+			}
+			data, err := e.fetch(ctx, "https://go.dev/dl/"+f.Filename, 300<<20)
+			if err != nil {
+				return err
+			}
+			got := sha256.Sum256(data)
+			if hex.EncodeToString(got[:]) != f.SHA256 {
+				return errors.New("SHA-256 mismatch: download rejected")
+			}
+			e.Log("checksum OK " + f.SHA256[:16] + "…")
+			dest := "/opt/kitepanel/runtimes/go/" + env.Version
+			_ = os.RemoveAll(dest)
+			return e.extractTarGz(data, dest, 1)
+		}
+	}
+	return fmt.Errorf("no Go %s release found for linux/%s", env.Version, env.Arch)
+}
+
+var goFileRe = regexp.MustCompile(`^go[0-9.]+\.linux-(amd64|arm64)\.tar\.gz$`)

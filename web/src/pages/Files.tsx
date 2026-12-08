@@ -1,0 +1,647 @@
+import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useNavigate, useSearchParams } from 'react-router'
+import { useAuth } from '../lib/auth'
+import {
+  ArrowUp,
+  Archive,
+  ChevronRight,
+  Copy,
+  Download,
+  File as FileIcon,
+  FilePlus,
+  Folder,
+  FolderPlus,
+  KeyRound,
+  Link2,
+  PackageOpen,
+  Pencil,
+  RefreshCw,
+  Trash2,
+  Upload,
+  UserCog,
+  SquareTerminal,
+} from 'lucide-react'
+import { api, errorMessage } from '../lib/api'
+import { useBranding } from '../lib/branding'
+import { useApi, useDocumentTitle } from '../lib/hooks'
+import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
+import { bytes, dateTime } from '../lib/format'
+import type { Job } from '../lib/types'
+import { ActionMenu, Alert, Button, Card, Checkbox, ConfirmModal, EmptyState, Field, IconButton, Input, Modal, PageHeader, Select, cx, useToast } from '../components/ui'
+import { DataTable, type Column } from '../components/datatable'
+import { tt, useT } from '../lib/i18n'
+
+interface FileEntry {
+  name: string
+  type: 'dir' | 'file' | 'link' | 'other'
+  size: number
+  mode: string
+  mtime: number
+  owner: string
+  group: string
+  target?: string
+}
+
+interface Scope {
+  site: string
+  label: string
+  root: string
+  server?: boolean
+}
+
+const join = (dir: string, name: string) => (dir === '/' ? '/' : dir + '/') + name
+const parent = (p: string) => (p === '/' ? '/' : p.slice(0, p.lastIndexOf('/')) || '/')
+const isArchive = (n: string) => /\.(zip|tar|tar\.gz|tgz)$/i.test(n)
+const CHUNK = 2 * 1024 * 1024
+
+type Dialog =
+  | { kind: 'new-file' | 'new-folder' }
+  | { kind: 'rename' | 'copy' | 'chmod' | 'chown'; entry: FileEntry }
+  | { kind: 'compress'; names: string[] }
+  | { kind: 'delete'; names: string[] }
+  | null
+
+function Breadcrumbs({ scope, path, onGo }: { scope: Scope; path: string; onGo: (p: string) => void }) {
+  const t = useT()
+  const parts = path.split('/').filter(Boolean)
+  return (
+    <nav aria-label={t('Folder')} className="flex min-w-0 flex-wrap items-center gap-0.5 font-mono text-[13px]">
+      <button type="button" className="rounded px-1 py-0.5 text-primary-text hover:bg-surface-2" onClick={() => onGo('/')}>
+        {scope.server ? '/' : scope.root}
+      </button>
+      {parts.map((p, i) => (
+        <span key={i} className="flex min-w-0 items-center gap-0.5">
+          <ChevronRight className="size-3.5 shrink-0 text-subtle" aria-hidden />
+          <button type="button" className="max-w-48 truncate rounded px-1 py-0.5 hover:bg-surface-2" onClick={() => onGo('/' + parts.slice(0, i + 1).join('/'))}>
+            {p}
+          </button>
+        </span>
+      ))}
+    </nav>
+  )
+}
+
+function Editor({ scope, path, onClose, onSaved }: { scope: Scope; path: string; onClose: () => void; onSaved: () => void }) {
+  const tr = useT()
+  const toast = useToast()
+  const res = useApi<{ content?: string; binary?: boolean; too_large?: boolean; size: number }>(`/files/read?${new URLSearchParams({ site: String(scope.site), path })}`)
+  const [text, setText] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const value = text ?? res.data?.content ?? ''
+  const dirty = text !== null && text !== res.data?.content
+  const save = useCallback(async () => {
+    setBusy(true)
+    try {
+      await api.put('/files/write', { site: scope.site, path, content: value })
+      toast('ok', tr('Saved'))
+      res.setData((d) => (d ? { ...d, content: value } : d))
+      setText(null)
+      onSaved()
+    } catch (e) {
+      toast('danger', errorMessage(e))
+    } finally {
+      setBusy(false)
+    }
+  }, [scope.site, path, value, toast, res, onSaved])
+  const readable = res.data && !res.data.binary && !res.data.too_large
+  return (
+    <Modal
+      open
+      size="lg"
+      onClose={() => (!dirty || confirm(tr('Discard unsaved changes?'))) && onClose()}
+      title={path.split('/').pop() ?? path}
+      description={<span className="font-mono">{path}</span>}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            {tr('Close')}
+          </Button>
+          {readable && (
+            <Button loading={busy} disabled={!dirty} onClick={save}>
+              {tr('Save')}
+            </Button>
+          )}
+        </>
+      }
+    >
+      {res.error && <Alert>{res.error}</Alert>}
+      {res.data?.binary && <Alert tone="info">{tr('This is a binary file. Download it instead.')}</Alert>}
+      {res.data?.too_large && <Alert tone="info">{tr('This file is {n1}; the editor opens files up to 5 MB. Download it instead.', { n1: bytes(res.data.size) })}</Alert>}
+      {readable && (
+        <textarea
+          aria-label={tr('File contents')}
+          spellCheck={false}
+          className="h-[60vh] w-full resize-none rounded-lg border border-border bg-[#0f1020] p-3 font-mono text-xs leading-relaxed text-[#d6d7ec] outline-none focus:border-primary"
+          value={value}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+              e.preventDefault()
+              if (dirty) save()
+            }
+            if (e.key === 'Tab') {
+              e.preventDefault()
+              const t = e.currentTarget
+              const { selectionStart: a, selectionEnd: b } = t
+              setText(value.slice(0, a) + '  ' + value.slice(b))
+              requestAnimationFrame(() => t.setSelectionRange(a + 2, a + 2))
+            }
+          }}
+        />
+      )}
+      {res.loading && !res.data && <div className="h-40" />}
+    </Modal>
+  )
+}
+
+/** One small form dialog for name / mode / owner prompts. */
+function PromptDialog({
+  title,
+  description,
+  fields,
+  submitLabel,
+  onClose,
+  onSubmit,
+  extra,
+}: {
+  title: string
+  description?: ReactNode
+  fields: { key: string; label: string; initial: string; mono?: boolean; hint?: string }[]
+  submitLabel: string
+  onClose: () => void
+  onSubmit: (v: Record<string, string>) => Promise<void>
+  extra?: ReactNode
+}) {
+  const t = useT()
+  const [v, setV] = useState(() => Object.fromEntries(fields.map((f) => [f.key, f.initial])))
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const submit = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      await onSubmit(v)
+      onClose()
+    } catch (e) {
+      setError(errorMessage(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Modal
+      open
+      size="sm"
+      onClose={onClose}
+      title={title}
+      description={description}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            {t('Cancel')}
+          </Button>
+          <Button loading={busy} disabled={fields.some((f) => !v[f.key]?.trim() && f.key !== 'group')} onClick={submit}>
+            {submitLabel}
+          </Button>
+        </>
+      }
+    >
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault()
+          submit()
+        }}
+      >
+        {error && <Alert>{error}</Alert>}
+        {fields.map((f, i) => (
+          <Field key={f.key} label={tt(f.label)} htmlFor={`pd-${f.key}`} hint={f.hint && tt(f.hint)}>
+            <Input id={`pd-${f.key}`} autoFocus={i === 0} className={cx(f.mono && 'font-mono text-[13px]')} value={v[f.key]} onChange={(e) => setV({ ...v, [f.key]: e.target.value })} />
+          </Field>
+        ))}
+        {extra}
+        <button type="submit" hidden />
+      </form>
+    </Modal>
+  )
+}
+
+function ModeDialog({ entry, onClose, onSubmit }: { entry: FileEntry; onClose: () => void; onSubmit: (mode: string, recursive: boolean) => Promise<void> }) {
+  const t = useT()
+  const [mode, setMode] = useState(entry.mode.slice(-3))
+  const [rec, setRec] = useState(false)
+  const digits = mode.padStart(3, '0').slice(-3).split('').map(Number)
+  const bit = (who: number, b: number) => (digits[who] & b) !== 0
+  const flip = (who: number, b: number) => {
+    const d = [...digits]
+    d[who] ^= b
+    setMode(d.join(''))
+  }
+  return (
+    <PromptDialog
+      title={t('Permissions of {name}', { name: entry.name })}
+      fields={[{ key: 'mode', label: t('Mode (octal)'), initial: mode, mono: true }]}
+      submitLabel={t('Apply')}
+      onClose={onClose}
+      onSubmit={() => onSubmit(mode, rec)}
+      extra={
+        <>
+          <table className="w-full text-center text-[13px]">
+            <thead className="text-xs text-muted">
+              <tr>
+                <th />
+                <th className="font-medium">{t('Read')}</th>
+                <th className="font-medium">{t('Write')}</th>
+                <th className="font-medium">{t('Execute')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {['Owner', 'Group', 'Others'].map((who, w) => (
+                <tr key={who}>
+                  <td className="py-1 text-left text-muted">{tt(who)}</td>
+                  {[4, 2, 1].map((b) => (
+                    <td key={b}>
+                      <input type="checkbox" aria-label={`${who} ${b === 4 ? 'read' : b === 2 ? 'write' : 'execute'}`} className="size-4 accent-[var(--kp-primary)]" checked={bit(w, b)} onChange={() => flip(w, b)} />
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {entry.type === 'dir' && <Checkbox label={t('Apply to everything inside')} checked={rec} onChange={(e) => setRec(e.target.checked)} />}
+        </>
+      }
+    />
+  )
+}
+
+export default function Files() {
+  const t = useT()
+  const { panelName } = useBranding()
+  useDocumentTitle(t('Files'), panelName)
+  const toast = useToast()
+  const { can } = useAuth()
+  const navigate = useNavigate()
+  const [params, setParams] = useSearchParams()
+  const scopes = useApi<Scope[]>('/files/scopes')
+  const scope = scopes.data?.find((s) => String(s.site) === (params.get('site') ?? '')) ?? scopes.data?.[0]
+  const path = params.get('path') || '/'
+  const [showHidden, setShowHidden] = useState(false)
+  const [filter, setFilter] = useState('')
+  const [selected, setSelected] = useState<string[]>([])
+  const [dialog, setDialog] = useState<Dialog>(null)
+  const [editing, setEditing] = useState<string | null>(null)
+  const [uploads, setUploads] = useState<{ name: string; pct: number }[]>([])
+  const fileInput = useRef<HTMLInputElement>(null)
+  const jobs = useRef(new Set<string>())
+  const listing = useApi<{ path: string; entries: FileEntry[]; truncated: boolean }>(scope ? `/files?${new URLSearchParams({ site: String(scope.site), path })}` : null)
+  const reload = listing.reload
+
+  const go = useCallback(
+    (p: string, site = scope?.site) => {
+      const n = new URLSearchParams()
+      if (site) n.set('site', String(site))
+      if (p !== '/') n.set('path', p)
+      setParams(n)
+      setSelected([])
+      setFilter('')
+    },
+    [scope?.site, setParams],
+  )
+
+  useRealtimeEvent(
+    useCallback(
+      (e: RtEvent) => {
+        if (e.type !== 'job.done') return
+        const j = e.data as Job
+        if (!jobs.current.delete(j.id)) return
+        toast(j.status === 'success' ? 'ok' : 'danger', j.status === 'success' ? t('Done') : j.error || t('The job failed. See Activity for details.'))
+        reload()
+      },
+      [reload, toast],
+    ),
+  )
+
+  const body = (extra: object) => ({ site: scope?.site ?? '', ...extra })
+  const run = async (fn: () => Promise<unknown>, ok?: string) => {
+    try {
+      await fn()
+      if (ok) toast('ok', ok)
+      reload()
+    } catch (e) {
+      toast('danger', errorMessage(e))
+    }
+  }
+  const queue = async (url: string, b: object) => {
+    const j = await api.post<Job>(url, body(b))
+    jobs.current.add(j.id)
+    toast('ok', t('Started; this may take a moment'))
+  }
+
+  const uploadFiles = async (files: FileList | File[]) => {
+    if (!scope) return
+    for (const f of Array.from(files)) {
+      const target = join(path, f.name)
+      setUploads((u) => [...u, { name: f.name, pct: 0 }])
+      try {
+        let off = 0
+        do {
+          const end = Math.min(off + CHUNK, f.size)
+          const q = new URLSearchParams({ site: String(scope.site), path: target, offset: String(off) })
+          if (end >= f.size) q.set('done', '1')
+          await api.upload(`/files/upload?${q}`, f.slice(off, end))
+          off = end
+          setUploads((u) => u.map((x) => (x.name === f.name ? { ...x, pct: f.size ? Math.round((off / f.size) * 100) : 100 } : x)))
+        } while (off < f.size)
+      } catch (e) {
+        toast('danger', `${f.name}: ${errorMessage(e)}`)
+      } finally {
+        setUploads((u) => u.filter((x) => x.name !== f.name))
+      }
+    }
+    reload()
+  }
+
+  const download = (name: string) => {
+    if (!scope) return
+    const a = document.createElement('a')
+    a.href = `/api/files/download?${new URLSearchParams({ site: String(scope.site), path: join(path, name) })}`
+    a.download = name
+    a.click()
+  }
+
+  const entries = useMemo(() => {
+    const f = filter.toLowerCase()
+    return (listing.data?.entries ?? []).filter((e) => (showHidden || !e.name.startsWith('.')) && (!f || e.name.toLowerCase().includes(f)))
+  }, [listing.data, showHidden, filter])
+
+  const toggle = (n: string) => setSelected((s) => (s.includes(n) ? s.filter((x) => x !== n) : [...s, n]))
+  const open = (e: FileEntry) => (e.type === 'dir' ? go(join(path, e.name)) : e.type === 'file' ? setEditing(join(path, e.name)) : undefined)
+
+  const cols: Column<FileEntry>[] = [
+    {
+      key: 'sel',
+      header: (
+        <input
+          type="checkbox"
+          aria-label={t('Select all')}
+          className="size-4 align-middle accent-[var(--kp-primary)]"
+          checked={entries.length > 0 && selected.length === entries.length}
+          onChange={(e) => setSelected(e.target.checked ? entries.map((x) => x.name) : [])}
+        />
+      ),
+      hideMobile: true,
+      className: 'w-10',
+      cell: (e) => <input type="checkbox" aria-label={t('Select {name}', { name: e.name })} className="size-4 align-middle accent-[var(--kp-primary)]" checked={selected.includes(e.name)} onChange={() => toggle(e.name)} onClick={(ev) => ev.stopPropagation()} />,
+    },
+    {
+      key: 'name',
+      header: 'Name',
+      primary: true,
+      className: 'max-w-[26rem]',
+      cell: (e) => (
+        <button type="button" className="flex max-w-full min-w-0 items-center gap-2.5 text-left hover:text-primary-text" onClick={() => open(e)}>
+          {e.type === 'dir' ? <Folder className="size-4 shrink-0 fill-primary-soft text-primary" aria-hidden /> : e.type === 'link' ? <Link2 className="size-4 shrink-0 text-muted" aria-hidden /> : <FileIcon className="size-4 shrink-0 text-muted" aria-hidden />}
+          <span className="truncate">{e.name}</span>
+          {e.target && <span className="truncate font-mono text-xs text-subtle">{e.target.startsWith('→') ? e.target : `→ ${e.target}`}</span>}
+        </button>
+      ),
+    },
+    { key: 'size', header: 'Size', align: 'right', cell: (e) => <span className="text-muted tabular-nums">{e.type === 'dir' ? '—' : bytes(e.size)}</span> },
+    { key: 'mode', header: 'Mode', cell: (e) => <span className="font-mono text-xs text-muted">{e.mode}</span> },
+    { key: 'owner', header: 'Owner', hideMobile: true, cell: (e) => <span className="text-muted">{e.owner}:{e.group}</span> },
+    { key: 'mtime', header: 'Modified', hideMobile: true, cell: (e) => <span className="text-muted tabular-nums">{dateTime(e.mtime)}</span> },
+    {
+      key: 'actions',
+      header: <span className="sr-only">{t('Actions')}</span>,
+      align: 'right',
+      cell: (e) => (
+        <ActionMenu
+          items={[
+            { label: t('Edit'), icon: <Pencil />, onClick: () => open(e), hidden: e.type !== 'file' },
+            { label: t('Download'), icon: <Download />, onClick: () => download(e.name), hidden: e.type !== 'file' },
+            { label: t('Extract here'), icon: <PackageOpen />, onClick: () => run(() => queue('/files/extract', { path, name: e.name })), hidden: e.type !== 'file' || !isArchive(e.name) },
+            { label: t('Rename'), icon: <Pencil />, onClick: () => setDialog({ kind: 'rename', entry: e }) },
+            { label: t('Copy'), icon: <Copy />, onClick: () => setDialog({ kind: 'copy', entry: e }) },
+            { label: t('Compress'), icon: <Archive />, onClick: () => setDialog({ kind: 'compress', names: [e.name] }) },
+            { label: t('Permissions'), icon: <KeyRound />, onClick: () => setDialog({ kind: 'chmod', entry: e }) },
+            { label: t('Owner'), icon: <UserCog />, onClick: () => setDialog({ kind: 'chown', entry: e }), hidden: !scope?.server },
+            { label: t('Delete'), icon: <Trash2 />, danger: true, onClick: () => setDialog({ kind: 'delete', names: [e.name] }) },
+          ]}
+        />
+      ),
+    },
+  ]
+
+  if (scopes.loading && !scopes.data) return null
+  if (!scope)
+    return (
+      <>
+        <PageHeader title={t('Files')} />
+        <Card>
+          <EmptyState icon={<Folder className="size-5" />} title={t('No folders to show')} description={t('You have no websites assigned yet.')} />
+        </Card>
+      </>
+    )
+
+  return (
+    <>
+      <PageHeader
+        title={t('Files')}
+        description={scope.server ? t('Browse and edit the whole server as root. System folders are protected from deletion.') : t('Files of {label}. Changes are made as the website\'s own user.', { label: scope.label })}
+      />
+      <Card
+        className="relative"
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => {
+          e.preventDefault()
+          if (e.dataTransfer.files.length) uploadFiles(e.dataTransfer.files)
+        }}
+      >
+        <div className="flex flex-col gap-3 border-b border-border p-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <Select aria-label={t('Location')} className="w-full sm:w-60" value={String(scope.site)} onChange={(e) => go('/', e.target.value)}>
+              {scopes.data!.map((s) => (
+                <option key={s.site} value={s.site}>
+                  {s.server ? t('Whole server (/)') : s.label}
+                </option>
+              ))}
+            </Select>
+            <div className="flex flex-wrap gap-2 sm:ml-auto">
+              <Button size="sm" variant="secondary" icon={<Upload className="size-3.5" />} onClick={() => fileInput.current?.click()}>
+                {t('Upload')}
+              </Button>
+              <Button size="sm" variant="secondary" icon={<FilePlus className="size-3.5" />} onClick={() => setDialog({ kind: 'new-file' })}>
+                {t('New file')}
+              </Button>
+              <Button size="sm" variant="secondary" icon={<FolderPlus className="size-3.5" />} onClick={() => setDialog({ kind: 'new-folder' })}>
+                {t('New folder')}
+              </Button>
+              {can('terminal') && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  icon={<SquareTerminal className="size-3.5" />}
+                  title={t('Open a terminal in this folder')}
+                  onClick={() =>
+                    navigate(
+                      scope.server
+                        ? `/terminal?${new URLSearchParams({ path })}`
+                        : `/terminal?${new URLSearchParams({ site: String(scope.site), as: 'site', sub: path })}`,
+                    )
+                  }
+                >
+                  {t('Terminal')}
+                </Button>
+              )}
+            </div>
+            <input ref={fileInput} type="file" multiple hidden onChange={(e) => e.target.files && uploadFiles(e.target.files).finally(() => (e.target.value = ''))} />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <IconButton label={t('Up one folder')} disabled={path === '/'} onClick={() => go(parent(path))}>
+              <ArrowUp className="size-4" />
+            </IconButton>
+            <div className="min-w-0 flex-1">
+              <Breadcrumbs scope={scope} path={path} onGo={go} />
+            </div>
+            <IconButton label={t('Refresh')} onClick={reload}>
+              <RefreshCw className={cx('size-4', listing.loading && 'animate-spin')} />
+            </IconButton>
+            <Input aria-label={t('Filter this folder')} className="h-8 w-full text-[13px] sm:w-48" placeholder={t('Filter')} value={filter} onChange={(e) => setFilter(e.target.value)} />
+            <label className="flex items-center gap-2 text-[13px] text-muted">
+              <input type="checkbox" className="size-4 accent-[var(--kp-primary)]" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} />
+              {t('Hidden files')}
+            </label>
+          </div>
+        </div>
+        {selected.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 border-b border-border bg-primary-soft/40 px-5 py-2 text-[13px]">
+            <span className="font-medium">{selected.length} selected</span>
+            <Button size="sm" variant="secondary" icon={<Archive className="size-3.5" />} onClick={() => setDialog({ kind: 'compress', names: selected })}>
+              {t('Compress')}
+            </Button>
+            <Button size="sm" variant="danger" icon={<Trash2 className="size-3.5" />} onClick={() => setDialog({ kind: 'delete', names: selected })}>
+              {t('Delete')}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setSelected([])}>
+              {t('Clear')}
+            </Button>
+          </div>
+        )}
+        {uploads.map((u) => (
+          <div key={u.name} className="flex items-center gap-3 border-b border-border px-5 py-2 text-[13px]">
+            <Upload className="size-4 text-primary" aria-hidden />
+            <span className="min-w-0 flex-1 truncate">{u.name}</span>
+            <div className="h-1.5 w-32 overflow-hidden rounded-full bg-surface-2" role="progressbar" aria-valuenow={u.pct} aria-valuemin={0} aria-valuemax={100} aria-label={t('Uploading {name}', { name: u.name })}>
+              <div className="h-full bg-primary transition-[width]" style={{ width: `${u.pct}%` }} />
+            </div>
+            <span className="w-10 text-right text-muted tabular-nums">{u.pct}%</span>
+          </div>
+        ))}
+        {listing.error && (
+          <div className="p-4">
+            <Alert>{listing.error}</Alert>
+          </div>
+        )}
+        <DataTable rows={entries} columns={cols} rowKey={(e) => e.name} loading={listing.loading} dense empty={filter ? t('Nothing matches the filter.') : t('This folder is empty. Drop files here to upload.')} />
+        {listing.data?.truncated && <p className="border-t border-border px-5 py-2 text-xs text-muted">{t('Showing the first 5,000 entries.')}</p>}
+      </Card>
+
+      {editing && <Editor scope={scope} path={editing} onClose={() => setEditing(null)} onSaved={reload} />}
+      {dialog?.kind === 'new-file' && (
+        <PromptDialog
+          title={t('New file')}
+          fields={[{ key: 'name', label: t('File name'), initial: '' }]}
+          submitLabel={t('Create')}
+          onClose={() => setDialog(null)}
+          onSubmit={async (v) => {
+            const p = join(path, v.name.trim())
+            await api.put('/files/write', body({ path: p, content: '', create_new: true }))
+            reload()
+            setEditing(p)
+          }}
+        />
+      )}
+      {dialog?.kind === 'new-folder' && (
+        <PromptDialog
+          title={t('New folder')}
+          fields={[{ key: 'name', label: t('Folder name'), initial: '' }]}
+          submitLabel={t('Create')}
+          onClose={() => setDialog(null)}
+          onSubmit={async (v) => {
+            await api.post('/files/mkdir', body({ path: join(path, v.name.trim()) }))
+            reload()
+          }}
+        />
+      )}
+      {(dialog?.kind === 'rename' || dialog?.kind === 'copy') && (
+        <PromptDialog
+          title={dialog.kind === 'rename' ? t('Rename {name}', { name: dialog.entry.name }) : t('Copy {name}', { name: dialog.entry.name })}
+          description={dialog.kind === 'copy' ? t('Give a name, or a path starting with / to copy into another folder.') : undefined}
+          fields={[{ key: 'to', label: dialog.kind === 'rename' ? t('New name') : t('Copy to'), initial: dialog.kind === 'rename' ? dialog.entry.name : `${dialog.entry.name} copy` }]}
+          submitLabel={dialog.kind === 'rename' ? t('Rename') : t('Copy')}
+          onClose={() => setDialog(null)}
+          onSubmit={async (v) => {
+            const to = v.to.trim().startsWith('/') ? v.to.trim() : join(path, v.to.trim())
+            await api.post(`/files/${dialog.kind}`, body({ path: join(path, dialog.entry.name), to }))
+            reload()
+          }}
+        />
+      )}
+      {dialog?.kind === 'chmod' && (
+        <ModeDialog
+          entry={dialog.entry}
+          onClose={() => setDialog(null)}
+          onSubmit={async (mode, recursive) => {
+            await api.post('/files/chmod', body({ path: join(path, dialog.entry.name), mode, recursive }))
+            reload()
+          }}
+        />
+      )}
+      {dialog?.kind === 'chown' && (
+        <PromptDialog
+          title={t('Owner of {name}', { name: dialog.entry.name })}
+          fields={[
+            { key: 'owner', label: t('User'), initial: dialog.entry.owner, mono: true },
+            { key: 'group', label: t('Group'), initial: dialog.entry.group, mono: true, hint: t('Leave empty for the user’s own group.') },
+          ]}
+          submitLabel={t('Apply')}
+          onClose={() => setDialog(null)}
+          onSubmit={async (v) => {
+            await api.post('/files/chown', body({ path: join(path, dialog.entry.name), owner: v.owner.trim(), group: v.group.trim() }))
+            reload()
+          }}
+        />
+      )}
+      {dialog?.kind === 'compress' && (
+        <PromptDialog
+          title={t('Compress {v0}', { v0: dialog.names.length === 1 ? dialog.names[0] : `${dialog.names.length} items` })}
+          fields={[{ key: 'name', label: t('Archive name'), initial: `${dialog.names.length === 1 ? dialog.names[0] : 'archive'}.zip`, hint: t('Ends in .zip or .tar.gz') }]}
+          submitLabel={t('Compress')}
+          onClose={() => setDialog(null)}
+          onSubmit={async (v) => {
+            const name = v.name.trim()
+            await queue('/files/compress', { path, paths: dialog.names, name, format: name.endsWith('.tar.gz') || name.endsWith('.tgz') ? 'tar.gz' : 'zip' })
+            setSelected([])
+          }}
+        />
+      )}
+      <ConfirmModal
+        open={dialog?.kind === 'delete'}
+        title={dialog?.kind === 'delete' ? t('Delete {v0}?', { v0: dialog.names.length === 1 ? dialog.names[0] : `${dialog.names.length} items` }) : ''}
+        message={t('Folders are deleted with everything inside. This cannot be undone.')}
+        confirmLabel={t('Delete')}
+        danger
+        onClose={() => setDialog(null)}
+        onConfirm={() =>
+          dialog?.kind === 'delete'
+            ? run(async () => {
+                await api.post('/files/delete', body({ paths: dialog.names.map((n) => join(path, n)) }))
+                setSelected([])
+              }, 'Deleted')
+            : undefined
+        }
+      />
+    </>
+  )
+}

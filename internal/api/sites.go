@@ -1,0 +1,639 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/kitepanel/kitepanel/internal/auth"
+	"github.com/kitepanel/kitepanel/internal/hub"
+	"github.com/kitepanel/kitepanel/internal/protocol"
+	"github.com/kitepanel/kitepanel/internal/spec"
+	"github.com/kitepanel/kitepanel/internal/store"
+)
+
+// errConflict marks queueJob failures that are the user's to fix (HTTP 409).
+type errConflict struct{ msg string }
+
+func (e errConflict) Error() string { return e.msg }
+
+func conflict(msg string) error { return errConflict{msg} }
+
+// onlineHost returns the managed host when its agent is connected.
+func (s *Server) onlineHost(ctx context.Context) (*store.Server, error) {
+	sv, ok := s.local(ctx)
+	if !ok {
+		return nil, conflict("no server agent is enrolled: run the installer first")
+	}
+	if !sv.Online {
+		return nil, conflict("the server agent is offline")
+	}
+	return sv, nil
+}
+
+func hasApp(sv *store.Server, id, version string) bool {
+	return slices.ContainsFunc(sv.Apps, func(a store.InstalledApp) bool {
+		return a.ID == id && (version == "" || a.Version == version)
+	})
+}
+
+// queueJob records a job and sends it to the agent. title is what Activity shows;
+// ref is the id of the record the job acts on (databases), 0 if none.
+func (s *Server) queueJob(ctx context.Context, userID, siteID *string, action, title string, ref string, payload any) (*store.Job, error) {
+	sv, err := s.onlineHost(ctx)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	meta := map[string]any{"title": title}
+	if ref != "" {
+		meta["id"] = ref
+	}
+	params, _ := json.Marshal(meta)
+	job := &store.Job{ServerID: sv.ID, SiteID: siteID, UserID: userID, Action: action, Params: string(params)}
+	if err := s.store.CreateJob(ctx, job); err != nil {
+		return nil, err
+	}
+	if err := s.hub.Dispatch(sv.ID, job.ID, protocol.Job{Action: action, Payload: raw}); err != nil {
+		_ = s.store.FinishJob(ctx, job.ID, false, err.Error())
+		return nil, conflict(err.Error())
+	}
+	s.hub.Broadcast(hub.JobEvent("job.created", job, job))
+	return job, nil
+}
+
+// jobErr writes the right status for a queueJob error.
+func jobErr(w http.ResponseWriter, r *http.Request, err error) {
+	var c errConflict
+	if errors.As(err, &c) {
+		writeErr(w, 409, c.msg)
+		return
+	}
+	internalErr(w, r, err)
+}
+
+func actorID(r *http.Request) *string { return &userFrom(r.Context()).ID }
+
+// Websites
+
+type siteInput struct {
+	Domain     string   `json:"domain"`
+	Aliases    []string `json:"aliases"`
+	Type       string   `json:"type"`
+	Preset     string   `json:"preset"`
+	PHPVersion string   `json:"php_version"`
+	ProxyURL   string   `json:"proxy_url"`
+	// App websites
+	RuntimeVersion string            `json:"runtime_version"`
+	AppPort        int               `json:"app_port"`
+	AppCommand     string            `json:"app_command"`
+	AppBuild       string            `json:"app_build"`
+	Env            map[string]string `json:"env"`
+	SSL            bool              `json:"ssl"`
+	ForceHTTPS     bool              `json:"force_https"`
+	Enabled        bool              `json:"enabled"`
+	UploadMB       int               `json:"upload_mb"`
+	CategoryID     *string           `json:"category_id"`
+	Note           string            `json:"note"`
+}
+
+func siteSpec(x *store.Site) spec.Site {
+	return spec.Site{ID: x.ID, Domain: x.Domain, Aliases: x.Aliases, Type: x.Type, Preset: x.Preset, PHPVersion: x.PHPVersion,
+		ProxyURL: x.ProxyURL, SSL: x.SSL, ForceHTTPS: x.ForceHTTPS, Enabled: x.Enabled, UploadMB: x.UploadMB,
+		RuntimeVersion: x.RuntimeVersion, AppPort: x.AppPort, AppCommand: x.AppCommand, AppBuild: x.AppBuild, Env: x.Env, Wildcard: x.Wildcard, User: x.SysUser}
+}
+
+// App environment variables may hold secrets, so they are encrypted at rest.
+func (s *Server) sealEnv(x *store.Site) {
+	x.AppEnvSealed = ""
+	if len(x.Env) > 0 {
+		b, _ := json.Marshal(x.Env)
+		x.AppEnvSealed = s.sealer.Seal(string(b))
+	}
+}
+
+func (s *Server) openEnv(x *store.Site) {
+	x.Env = map[string]string{}
+	if x.AppEnvSealed == "" {
+		return
+	}
+	if plain, err := s.sealer.Open(x.AppEnvSealed); err == nil {
+		_ = json.Unmarshal([]byte(plain), &x.Env)
+	} else {
+		slog.Error("cannot decrypt app environment", "site", x.ID)
+	}
+}
+
+// checkSite validates input against the spec and the software installed on the host.
+func (s *Server) checkSite(ctx context.Context, x *store.Site) (int, error) {
+	sp := siteSpec(x)
+	sp.Normalize()
+	if sp.ID == "" {
+		sp.ID, sp.User = store.NewID(), "kp0" // not assigned yet; only for validation
+	}
+	if err := sp.Validate(); err != nil {
+		return 422, err
+	}
+	x.Domain, x.Aliases, x.Preset, x.PHPVersion, x.ProxyURL, x.ForceHTTPS = sp.Domain, sp.Aliases, sp.Preset, sp.PHPVersion, sp.ProxyURL, sp.ForceHTTPS
+	x.RuntimeVersion, x.AppPort, x.AppCommand, x.AppBuild, x.Env = sp.RuntimeVersion, sp.AppPort, sp.AppCommand, sp.AppBuild, sp.Env
+	if len(x.Note) > 500 {
+		return 422, errors.New("note is too long")
+	}
+	sv, err := s.onlineHost(ctx)
+	if err != nil {
+		return 409, err
+	}
+	if !hasApp(sv, "nginx", "") {
+		return 409, errors.New("websites need Nginx: install it from the App Store first")
+	}
+	if x.Type == "php" && !hasApp(sv, "php", x.PHPVersion) {
+		return 409, errors.New("PHP " + x.PHPVersion + " is not installed: install it from the App Store first")
+	}
+	if sp.IsApp() {
+		if app := spec.RuntimeApp[x.Type]; !hasApp(sv, app, x.RuntimeVersion) {
+			return 409, errors.New(runtimeName[x.Type] + " " + x.RuntimeVersion + " is not installed: install it from the App Store first")
+		}
+		if x.AppPort == s.panelPort() {
+			return 422, errors.New("that port is used by KitePanel")
+		}
+		if d, err := s.store.PortTaken(ctx, x.AppPort, x.ID); err != nil {
+			return 500, err
+		} else if d != "" {
+			return 409, errors.New("port " + strconv.Itoa(x.AppPort) + " is already used by " + d)
+		}
+	}
+	if taken, err := s.store.DomainTaken(ctx, sp.Names(), x.ID); err != nil {
+		return 500, err
+	} else if taken != "" {
+		return 409, errors.New(taken + " is already used by another website")
+	}
+	return 0, nil
+}
+
+var runtimeName = map[string]string{"node": "Node.js", "python": "Python", "go": "Go"}
+
+// panelPort is the TCP port KitePanel listens on.
+func (s *Server) panelPort() int {
+	n, _ := strconv.Atoi(s.cfg.Addr[strings.LastIndex(s.cfg.Addr, ":")+1:])
+	return n
+}
+
+func (s *Server) listSites(w http.ResponseWriter, r *http.Request) {
+	ids, err := s.allowedSites(r.Context(), userFrom(r.Context()))
+	if err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	list, err := s.store.ListSites(r.Context(), ids)
+	if err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	writeJSON(w, 200, list)
+}
+
+// loadSite fetches a website the current user may see (404 otherwise, to avoid leaking ids).
+func (s *Server) loadSite(w http.ResponseWriter, r *http.Request) (*store.Site, bool) {
+	id, ok := pathID(r)
+	if !ok || !s.canAccessSite(r.Context(), userFrom(r.Context()), id) {
+		writeErr(w, 404, "website not found")
+		return nil, false
+	}
+	x, err := s.store.SiteByID(r.Context(), id)
+	if err != nil {
+		if isNotFound(err) {
+			writeErr(w, 404, "website not found")
+		} else {
+			internalErr(w, r, err)
+		}
+		return nil, false
+	}
+	s.openEnv(x)
+	return x, true
+}
+
+func (s *Server) getSite(w http.ResponseWriter, r *http.Request) {
+	if x, ok := s.loadSite(w, r); ok {
+		writeJSON(w, 200, x)
+	}
+}
+
+func (s *Server) createSite(w http.ResponseWriter, r *http.Request) {
+	var in siteInput
+	if !readJSON(w, r, &in) {
+		return
+	}
+	x := &store.Site{Domain: in.Domain, Aliases: in.Aliases, Type: in.Type, Preset: in.Preset, PHPVersion: in.PHPVersion, ProxyURL: in.ProxyURL,
+		RuntimeVersion: in.RuntimeVersion, AppPort: in.AppPort, AppCommand: in.AppCommand, AppBuild: in.AppBuild, Env: in.Env,
+		Enabled: true, UploadMB: in.UploadMB, CategoryID: in.CategoryID, Note: strings.TrimSpace(in.Note)}
+	if x.UploadMB == 0 {
+		x.UploadMB = 64
+	}
+	if code, err := s.checkSite(r.Context(), x); err != nil {
+		if code == 500 {
+			internalErr(w, r, err)
+		} else {
+			writeErr(w, code, err.Error())
+		}
+		return
+	}
+	s.sealEnv(x)
+	if err := s.store.CreateSite(r.Context(), x); err != nil {
+		switch {
+		case errors.Is(err, store.ErrConflict):
+			writeErr(w, 409, "a website with this domain already exists")
+		case strings.Contains(err.Error(), "FOREIGN KEY"):
+			writeErr(w, 422, "category does not exist")
+		default:
+			internalErr(w, r, err)
+		}
+		return
+	}
+	job, err := s.queueJob(r.Context(), actorID(r), &x.ID, spec.ActionSiteApply, "Create website "+x.Domain, "", siteSpec(x))
+	if err != nil {
+		_ = s.store.DeleteSite(r.Context(), x.ID)
+		jobErr(w, r, err)
+		return
+	}
+	s.audit(r, "site.created", x.Domain)
+	writeJSON(w, 201, map[string]any{"site": x, "job": job})
+}
+
+func (s *Server) updateSite(w http.ResponseWriter, r *http.Request) {
+	var in siteInput
+	if !readJSON(w, r, &in) {
+		return
+	}
+	x, ok := s.loadSite(w, r)
+	if !ok {
+		return
+	}
+	if in.Domain != "" && spec.NormalizeDomain(in.Domain) != x.Domain {
+		writeErr(w, 422, "the primary domain cannot be changed; add an alias or create a new website")
+		return
+	}
+	if in.SSL && !x.SSL && x.SSLExpiresAt == nil {
+		writeErr(w, 422, "issue a certificate first (SSL tab)")
+		return
+	}
+	if !userCanCreateSites(r) && in.CategoryID != nil && (x.CategoryID == nil || *in.CategoryID != *x.CategoryID) {
+		in.CategoryID = x.CategoryID // only admins organize categories
+	}
+	x.Aliases, x.Type, x.Preset, x.PHPVersion, x.ProxyURL = in.Aliases, in.Type, in.Preset, in.PHPVersion, in.ProxyURL
+	x.SSL, x.ForceHTTPS, x.Enabled, x.UploadMB, x.CategoryID, x.Note = in.SSL, in.ForceHTTPS, in.Enabled, in.UploadMB, in.CategoryID, strings.TrimSpace(in.Note)
+	x.RuntimeVersion, x.AppPort, x.AppCommand, x.AppBuild, x.Env = in.RuntimeVersion, in.AppPort, in.AppCommand, in.AppBuild, in.Env
+	if code, err := s.checkSite(r.Context(), x); err != nil {
+		if code == 500 {
+			internalErr(w, r, err)
+		} else {
+			writeErr(w, code, err.Error())
+		}
+		return
+	}
+	s.sealEnv(x)
+	if err := s.store.UpdateSite(r.Context(), x); err != nil {
+		if strings.Contains(err.Error(), "FOREIGN KEY") {
+			writeErr(w, 422, "category does not exist")
+			return
+		}
+		internalErr(w, r, err)
+		return
+	}
+	job, err := s.queueJob(r.Context(), actorID(r), &x.ID, spec.ActionSiteApply, "Update website "+x.Domain, "", siteSpec(x))
+	if err != nil {
+		_ = s.store.SetSiteStatus(r.Context(), x.ID, "error")
+		jobErr(w, r, err)
+		return
+	}
+	s.audit(r, "site.updated", x.Domain)
+	x.Status = "pending"
+	writeJSON(w, 200, map[string]any{"site": x, "job": job})
+}
+
+func userCanCreateSites(r *http.Request) bool {
+	return auth.Can(userFrom(r.Context()).Role, auth.PermSitesCreate)
+}
+
+func (s *Server) issueSSL(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Email    string `json:"email"`
+		Method   string `json:"method"` // http | dns
+		DNS      string `json:"dns_account"`
+		Wildcard bool   `json:"wildcard"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	x, ok := s.loadSite(w, r)
+	if !ok {
+		return
+	}
+	sv, err := s.onlineHost(r.Context())
+	if err != nil {
+		jobErr(w, r, err)
+		return
+	}
+	if !hasApp(sv, "certbot", "") {
+		writeErr(w, 409, "SSL needs Certbot: install it from the App Store (Security) first")
+		return
+	}
+	sp := siteSpec(x)
+	sp.Email = strings.TrimSpace(in.Email)
+	mode := certMode{}
+	if in.Method == "dns" {
+		auth, err := s.dnsAuth(r.Context(), in.DNS)
+		if err != nil || auth == nil {
+			writeErr(w, 422, "choose a DNS account")
+			return
+		}
+		sp.DNS, sp.Wildcard = auth, in.Wildcard
+		mode = certMode{Wildcard: in.Wildcard, DNS: in.DNS}
+	} else {
+		sp.Wildcard = false
+	}
+	sp.Normalize()
+	if err := sp.Validate(); err != nil {
+		writeErr(w, 422, err.Error())
+		return
+	}
+	title := "Issue SSL for " + x.Domain
+	if sp.Wildcard {
+		title = "Issue wildcard SSL for " + x.Domain
+	}
+	job, err := s.queueJob(r.Context(), actorID(r), &x.ID, spec.ActionSiteSSL, title, "", sp)
+	if err != nil {
+		jobErr(w, r, err)
+		return
+	}
+	pendingCerts.Store(job.ID, mode)
+	s.audit(r, "site.ssl_requested", x.Domain)
+	writeJSON(w, 202, job)
+}
+
+func (s *Server) deleteSite(w http.ResponseWriter, r *http.Request) {
+	x, ok := s.loadSite(w, r)
+	if !ok {
+		return
+	}
+	if acc, err := s.store.ListFTP(r.Context(), []string{x.ID}); err == nil && len(acc) > 0 {
+		writeErr(w, 409, "delete the website's FTP/SFTP accounts first")
+		return
+	}
+	files := r.URL.Query().Get("delete_files") == "1"
+	job, err := s.queueJob(r.Context(), actorID(r), &x.ID, spec.ActionSiteDelete, "Delete website "+x.Domain, "",
+		spec.SiteDelete{Site: siteSpec(x), DeleteFiles: files})
+	if err != nil {
+		jobErr(w, r, err)
+		return
+	}
+	_ = s.store.SetSiteStatus(r.Context(), x.ID, "deleting")
+	s.audit(r, "site.delete_requested", x.Domain+map[bool]string{true: " (with files)", false: ""}[files])
+	writeJSON(w, 202, job)
+}
+
+func (s *Server) siteLog(w http.ResponseWriter, r *http.Request) {
+	x, ok := s.loadSite(w, r)
+	if !ok {
+		return
+	}
+	kind := r.URL.Query().Get("log")
+	if kind != "error" && kind != "app" {
+		kind = "access"
+	}
+	sv, err := s.onlineHost(r.Context())
+	if err != nil {
+		jobErr(w, r, err)
+		return
+	}
+	res, err := s.hub.Request(r.Context(), sv.ID, protocol.Request{Kind: protocol.ReqSiteLog, Domain: x.Domain, Log: kind, Lines: 300})
+	if err != nil || res.Error != "" {
+		writeErr(w, 502, "could not read the log from the server agent")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Write(res.Data)
+}
+
+// appStatus reports whether an app website's process is running.
+func (s *Server) appStatus(w http.ResponseWriter, r *http.Request) {
+	x, ok := s.loadSite(w, r)
+	if !ok {
+		return
+	}
+	if !siteSpecIsApp(x) {
+		writeErr(w, 404, "this website does not run an app")
+		return
+	}
+	sv, err := s.onlineHost(r.Context())
+	if err != nil {
+		jobErr(w, r, err)
+		return
+	}
+	res, err := s.hub.Request(r.Context(), sv.ID, protocol.Request{Kind: protocol.ReqSiteAppStatus, Domain: x.Domain})
+	if err != nil || res.Error != "" {
+		writeErr(w, 502, "could not read the app status from the server agent")
+		return
+	}
+	writeRaw(w, res.Data)
+}
+
+func siteSpecIsApp(x *store.Site) bool { return spec.RuntimeApp[x.Type] != "" }
+
+// appControl starts, stops or restarts an app website.
+func (s *Server) appControl(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Op string `json:"op"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	x, ok := s.loadSite(w, r)
+	if !ok {
+		return
+	}
+	a := spec.AppAction{Site: siteSpec(x), Op: in.Op}
+	if err := a.Validate(); err != nil {
+		writeErr(w, 422, err.Error())
+		return
+	}
+	title := map[string]string{"start": "Start", "stop": "Stop", "restart": "Restart"}[in.Op] + " app " + x.Domain
+	job, err := s.queueJob(r.Context(), actorID(r), &x.ID, spec.ActionSiteApp, title, "", a)
+	if err != nil {
+		jobErr(w, r, err)
+		return
+	}
+	s.audit(r, "site.app_"+in.Op, x.Domain)
+	writeJSON(w, 202, job)
+}
+
+// buildApp runs the website's build command (npm ci, go build, pip install …) as the site user.
+func (s *Server) buildApp(w http.ResponseWriter, r *http.Request) {
+	x, ok := s.loadSite(w, r)
+	if !ok {
+		return
+	}
+	if !siteSpecIsApp(x) || x.AppBuild == "" {
+		writeErr(w, 422, "set a build command first")
+		return
+	}
+	job, err := s.queueJob(r.Context(), actorID(r), &x.ID, spec.ActionSiteBuild, "Build app "+x.Domain, "", siteSpec(x))
+	if err != nil {
+		jobErr(w, r, err)
+		return
+	}
+	s.audit(r, "site.app_build", x.Domain)
+	writeJSON(w, 202, job)
+}
+
+func writeRaw(w http.ResponseWriter, data []byte) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Write(data)
+}
+
+// certMode is applied to the site once its certificate job succeeds.
+type certMode struct {
+	Wildcard bool
+	DNS      string
+}
+
+var pendingCerts sync.Map // job id -> certMode
+
+// onJobDone updates records once the agent has finished a job.
+func (s *Server) onJobDone(ctx context.Context, j *store.Job, res protocol.JobResult) {
+	var siteID string
+	if j.SiteID != nil {
+		siteID = *j.SiteID
+	}
+	switch j.Action {
+	case spec.ActionSiteApply:
+		_ = s.store.SetSiteStatus(ctx, siteID, map[bool]string{true: "active", false: "error"}[res.OK])
+	case spec.ActionSiteSSL:
+		if m, ok := pendingCerts.LoadAndDelete(j.ID); ok && res.OK {
+			mode := m.(certMode)
+			_ = s.store.SetSiteCertMode(ctx, siteID, mode.Wildcard, mode.DNS)
+		}
+		if res.OK {
+			var out struct {
+				Expires int64 `json:"ssl_expires_at"`
+			}
+			_ = json.Unmarshal(res.Data, &out)
+			var exp *int64
+			if out.Expires > 0 {
+				exp = &out.Expires
+			}
+			_ = s.store.SetSiteSSL(ctx, siteID, true, exp)
+		}
+		_ = s.store.SetSiteStatus(ctx, siteID, "active")
+	case spec.ActionSiteDelete:
+		if !res.OK {
+			_ = s.store.SetSiteStatus(ctx, siteID, "error")
+			return
+		}
+		hadCron := false
+		if crons, err := s.store.ListCrons(ctx, []string{siteID}); err == nil {
+			hadCron = len(crons) > 0
+		}
+		_ = s.store.DeleteBackupSchedulesFor(ctx, "site", siteID)
+		if err := s.store.DeleteSite(ctx, siteID); err != nil {
+			slog.Error("delete site", "id", siteID, "err", err)
+		}
+		if hadCron {
+			s.syncCron(ctx, nil)
+		}
+	case spec.ActionDBTools:
+		s.dbToolsDone(ctx, res)
+	case spec.ActionFTP:
+		var p struct {
+			ID string `json:"id"`
+		}
+		_ = json.Unmarshal([]byte(j.Params), &p)
+		s.ftpDone(ctx, p.ID, res.OK)
+	case spec.ActionRepair:
+		s.repairDone(ctx, j, res)
+	case spec.ActionBackup, spec.ActionRestore, spec.ActionFullBackup, spec.ActionFullRestore:
+		s.backupDone(ctx, j, res)
+	case spec.ActionDBCreate, spec.ActionDBDelete:
+		var p struct {
+			ID string `json:"id"`
+		}
+		_ = json.Unmarshal([]byte(j.Params), &p)
+		if p.ID == "" {
+			return
+		}
+		switch {
+		case j.Action == spec.ActionDBCreate && res.OK:
+			_ = s.store.SetDatabaseStatus(ctx, p.ID, "active")
+		case j.Action == spec.ActionDBCreate:
+			_ = s.store.DeleteDatabase(ctx, p.ID) // nothing was created; allow retrying the name
+		case res.OK:
+			_ = s.store.DeleteBackupSchedulesFor(ctx, "database", p.ID)
+			_ = s.store.DeleteDatabase(ctx, p.ID)
+		default:
+			_ = s.store.SetDatabaseStatus(ctx, p.ID, "error")
+		}
+	}
+}
+
+func idString(id string) string { return id }
+
+// siteStats returns request statistics from the website's access log.
+func (s *Server) siteStats(w http.ResponseWriter, r *http.Request) {
+	x, ok := s.loadSite(w, r)
+	if !ok {
+		return
+	}
+	hours, _ := strconv.Atoi(r.URL.Query().Get("hours"))
+	if data, ok := s.fileCall(w, r, protocol.ReqSiteStats, map[string]any{"domain": x.Domain, "hours": hours}); ok {
+		writeRaw(w, data)
+	}
+}
+
+// sitesTraffic returns the last 24 hours of requests for every website the user can see,
+// keyed by website id, in one agent call.
+func (s *Server) sitesTraffic(w http.ResponseWriter, r *http.Request) {
+	ids, err := s.allowedSites(r.Context(), userFrom(r.Context()))
+	if err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	sites, err := s.store.ListSites(r.Context(), ids)
+	if err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	out := map[string]json.RawMessage{}
+	if len(sites) == 0 {
+		writeJSON(w, 200, out)
+		return
+	}
+	domains := make([]string, len(sites))
+	for i, x := range sites {
+		domains[i] = x.Domain
+	}
+	data, ok := s.fileCall(w, r, protocol.ReqSiteTraffic, map[string]any{"domains": domains})
+	if !ok {
+		return
+	}
+	var byDomain map[string]json.RawMessage
+	if err := json.Unmarshal(data, &byDomain); err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	for _, x := range sites {
+		if t, ok := byDomain[x.Domain]; ok {
+			out[x.ID] = t
+		}
+	}
+	writeJSON(w, 200, out)
+}

@@ -1,0 +1,458 @@
+package agent
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/user"
+	"strings"
+	"time"
+
+	"github.com/kitepanel/kitepanel/internal/catalog"
+	"github.com/kitepanel/kitepanel/internal/protocol"
+	"github.com/kitepanel/kitepanel/internal/spec"
+)
+
+// Do executes any job; app.* recipes go through Run, everything else is a typed payload
+// re-validated here so the agent never trusts the controller blindly.
+func (e *Executor) Do(ctx context.Context, job protocol.Job) (json.RawMessage, error) {
+	decode := func(v any) error {
+		if err := json.Unmarshal(job.Payload, v); err != nil {
+			return errors.New("invalid payload")
+		}
+		return nil
+	}
+	if e.DryRun && !strings.HasPrefix(job.Action, "app.") {
+		e.Log("[dry-run] no changes will be made on this host")
+	}
+	switch job.Action {
+	case catalog.ActionInstall, catalog.ActionUpdate, catalog.ActionRemove:
+		return nil, e.Run(ctx, job)
+	case spec.ActionSiteApply, spec.ActionSiteSSL:
+		var s spec.Site
+		if err := decode(&s); err != nil {
+			return nil, err
+		}
+		return e.SiteApply(ctx, s, job.Action == spec.ActionSiteSSL)
+	case spec.ActionSiteDelete:
+		var d spec.SiteDelete
+		if err := decode(&d); err != nil {
+			return nil, err
+		}
+		return nil, e.SiteDelete(ctx, d)
+	case spec.ActionSiteApp:
+		var a spec.AppAction
+		if err := decode(&a); err != nil {
+			return nil, err
+		}
+		return nil, e.AppControl(ctx, a)
+	case spec.ActionSiteBuild:
+		var s spec.Site
+		if err := decode(&s); err != nil {
+			return nil, err
+		}
+		return nil, e.AppBuild(ctx, s)
+	case spec.ActionWAF:
+		var j spec.WAFJob
+		if err := decode(&j); err != nil {
+			return nil, err
+		}
+		return nil, e.WAFRun(ctx, j)
+	case spec.ActionSecurity:
+		var j spec.SecurityJob
+		if err := decode(&j); err != nil {
+			return nil, err
+		}
+		return nil, e.SecurityRun(ctx, j)
+	case spec.ActionDocker:
+		var j spec.DockerJob
+		if err := decode(&j); err != nil {
+			return nil, err
+		}
+		return nil, e.DockerRun(ctx, j)
+	case spec.ActionCompress, spec.ActionExtract:
+		var a spec.FilesArchive
+		if err := decode(&a); err != nil {
+			return nil, err
+		}
+		if job.Action == spec.ActionCompress {
+			return nil, e.FilesCompress(ctx, a)
+		}
+		return nil, e.FilesExtract(ctx, a)
+	case spec.ActionFTP:
+		var j spec.FTPJob
+		if err := decode(&j); err != nil {
+			return nil, err
+		}
+		return nil, e.FTPAccountJob(ctx, j)
+	case spec.ActionFullBackup, spec.ActionFullRestore:
+		var j spec.FullBackupJob
+		if err := decode(&j); err != nil {
+			return nil, err
+		}
+		if job.Action == spec.ActionFullRestore {
+			return e.FullRestore(ctx, j)
+		}
+		return e.FullBackup(ctx, j)
+	case spec.ActionRepair:
+		var j spec.RepairJob
+		if err := decode(&j); err != nil {
+			return nil, err
+		}
+		return e.Repair(ctx, j)
+	case spec.ActionFTPServer:
+		var f spec.FTPServer
+		if err := decode(&f); err != nil {
+			return nil, err
+		}
+		return nil, e.FTPServerSetup(ctx, f)
+	case spec.ActionBackup, spec.ActionRestore:
+		var b spec.BackupJob
+		if err := decode(&b); err != nil {
+			return nil, err
+		}
+		if job.Action == spec.ActionRestore {
+			return nil, e.Restore(ctx, b)
+		}
+		return e.Backup(ctx, b)
+	case spec.ActionDBCreate, spec.ActionDBDelete, spec.ActionDBPassword:
+		var d spec.Database
+		if err := decode(&d); err != nil {
+			return nil, err
+		}
+		return nil, e.Database(ctx, job.Action, d)
+	case spec.ActionCronSync:
+		var c spec.CronSync
+		if err := decode(&c); err != nil {
+			return nil, err
+		}
+		return nil, e.CronSync(ctx, c)
+	case spec.ActionCronRun:
+		var c spec.Cron
+		if err := decode(&c); err != nil {
+			return nil, err
+		}
+		return nil, e.CronRun(ctx, c)
+	case spec.ActionAppConfig:
+		var c spec.AppConfig
+		if err := decode(&c); err != nil {
+			return nil, err
+		}
+		return nil, e.AppConfig(ctx, c)
+	case spec.ActionDBTools:
+		var t spec.DBTools
+		if err := decode(&t); err != nil {
+			return nil, err
+		}
+		return nil, e.DBToolsSync(ctx, t)
+	case spec.ActionAppFile:
+		var f spec.AppFile
+		if err := decode(&f); err != nil {
+			return nil, err
+		}
+		return nil, e.AppFileWrite(ctx, f)
+	case spec.ActionService:
+		var s spec.Service
+		if err := decode(&s); err != nil {
+			return nil, err
+		}
+		return nil, e.ServiceControl(ctx, s)
+	}
+	return nil, fmt.Errorf("unknown action %q", job.Action)
+}
+
+// serviceName resolves an installed app's systemd unit from the catalog.
+func serviceName(appID, version string) (string, error) {
+	app := catalog.Default.App(appID)
+	if app == nil || app.Service == "" {
+		return "", errors.New("this app has no service")
+	}
+	if err := app.Validate(version, nil); err != nil {
+		return "", err
+	}
+	name := catalog.Env{Version: version}.Expand(app.Service)
+	if !serviceRe.MatchString(name) {
+		return "", errors.New("invalid service name")
+	}
+	return name, nil
+}
+
+func (e *Executor) ServiceControl(ctx context.Context, s spec.Service) error {
+	if err := s.Validate(); err != nil {
+		return err
+	}
+	name, err := serviceName(s.App, s.Version)
+	if err != nil {
+		return err
+	}
+	op := s.Op
+	if op == "reload" {
+		op = "reload-or-restart"
+	}
+	if err := e.cmd(ctx, "systemctl", op, name); err != nil {
+		return fmt.Errorf("systemctl %s %s failed", s.Op, name)
+	}
+	if s.Op == "start" {
+		_ = e.cmd(ctx, "systemctl", "enable", name)
+	} else if s.Op == "stop" {
+		_ = e.cmd(ctx, "systemctl", "disable", name)
+	}
+	return nil
+}
+
+// AppConfig writes the app's KitePanel override file, validates it and reloads/restarts the service.
+func (e *Executor) AppConfig(ctx context.Context, c spec.AppConfig) error {
+	app := catalog.Default.App(c.App)
+	if app == nil || app.Config == nil {
+		return errors.New("this app has no settings")
+	}
+	if err := app.Validate(c.Version, nil); err != nil {
+		return err
+	}
+	cfg := app.Config
+	values, err := cfg.Normalize(c.Values)
+	if err != nil {
+		return err
+	}
+	body, err := cfg.Render(values)
+	if err != nil {
+		return err
+	}
+	env := catalog.Env{Version: c.Version}
+	svc, err := serviceName(c.App, c.Version)
+	if err != nil {
+		return err
+	}
+	if cfg.Include != "" {
+		if err := e.ensureInclude(env.Expand(cfg.Include), env.Expand(cfg.File)); err != nil {
+			return err
+		}
+	}
+	for _, f := range cfg.Also {
+		if err := e.writeFile(env.Expand(f), []byte(body), 0o644); err != nil {
+			return err
+		}
+	}
+	var test []string
+	for _, t := range cfg.Test {
+		test = append(test, env.Expand(t))
+	}
+	apply := "reload-or-restart"
+	if cfg.Apply == "restart" {
+		apply = "restart"
+	}
+	return e.withRollback(ctx, env.Expand(cfg.File), []byte(body), 0o644, test, []string{"systemctl", apply, svc})
+}
+
+// ensureInclude appends an include directive (redis) once.
+func (e *Executor) ensureInclude(mainFile, include string) error {
+	line := "include " + include
+	b, err := os.ReadFile(mainFile)
+	if err != nil && !e.DryRun {
+		return fmt.Errorf("%s not found: is the app installed?", mainFile)
+	}
+	for _, l := range strings.Split(string(b), "\n") {
+		if strings.TrimSpace(l) == line {
+			return nil
+		}
+	}
+	e.Log("append \"" + line + "\" to " + mainFile)
+	if e.DryRun {
+		return nil
+	}
+	f, err := os.OpenFile(mainFile, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = f.WriteString("\n# Added by KitePanel\n" + line + "\n")
+	return err
+}
+
+// Database creates, drops or re-passwords a database and its user. SQL goes over stdin so
+// passwords never appear in the process list; spec validation keeps identifiers and
+// passwords free of quotes, so they can be embedded safely.
+func (e *Executor) Database(ctx context.Context, action string, d spec.Database) error {
+	if err := d.Validate(action != spec.ActionDBDelete); err != nil {
+		return err
+	}
+	var sql []string
+	switch d.Engine {
+	case "mysql":
+		u := fmt.Sprintf("'%s'@'localhost'", d.User)
+		switch action {
+		case spec.ActionDBCreate:
+			sql = []string{
+				fmt.Sprintf("CREATE DATABASE `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;", d.Name),
+				fmt.Sprintf("CREATE USER %s IDENTIFIED BY '%s';", u, d.Password),
+				fmt.Sprintf("GRANT ALL PRIVILEGES ON `%s`.* TO %s;", d.Name, u),
+			}
+		case spec.ActionDBPassword:
+			sql = []string{fmt.Sprintf("ALTER USER %s IDENTIFIED BY '%s';", u, d.Password)}
+		case spec.ActionDBDelete:
+			sql = []string{fmt.Sprintf("DROP DATABASE IF EXISTS `%s`;", d.Name), fmt.Sprintf("DROP USER IF EXISTS %s;", u)}
+		}
+		sql = append(sql, "FLUSH PRIVILEGES;")
+		return e.sqlExec(ctx, "mysql", []string{"--protocol=socket", "-uroot"}, sql)
+	case "postgresql":
+		switch action {
+		case spec.ActionDBCreate:
+			sql = []string{
+				fmt.Sprintf(`CREATE ROLE "%s" LOGIN PASSWORD '%s';`, d.User, d.Password),
+				fmt.Sprintf(`CREATE DATABASE "%s" OWNER "%s" ENCODING 'UTF8';`, d.Name, d.User),
+				fmt.Sprintf(`REVOKE ALL ON DATABASE "%s" FROM PUBLIC;`, d.Name),
+			}
+		case spec.ActionDBPassword:
+			sql = []string{fmt.Sprintf(`ALTER ROLE "%s" PASSWORD '%s';`, d.User, d.Password)}
+		case spec.ActionDBDelete:
+			sql = []string{fmt.Sprintf(`DROP DATABASE IF EXISTS "%s" WITH (FORCE);`, d.Name), fmt.Sprintf(`DROP ROLE IF EXISTS "%s";`, d.User)}
+		}
+		return e.sqlExec(ctx, "runuser", []string{"-u", "postgres", "--", "psql", "-v", "ON_ERROR_STOP=1", "-q"}, sql)
+	}
+	return errors.New("unknown engine")
+}
+
+func (e *Executor) sqlExec(ctx context.Context, name string, args, statements []string) error {
+	e.Log("$ " + name + " " + strings.Join(args, " ") + "  (SQL via stdin, secrets hidden)")
+	for _, st := range statements {
+		e.Log("  " + redactPassword(st))
+	}
+	if e.DryRun {
+		return nil
+	}
+	if _, err := exec.LookPath(strings.Fields(name)[0]); err != nil {
+		return errors.New("database client not found: install the database from the App Store")
+	}
+	c := exec.CommandContext(ctx, name, args...)
+	c.Stdin = strings.NewReader(strings.Join(statements, "\n") + "\n")
+	var out bytes.Buffer
+	c.Stdout, c.Stderr = &out, &out
+	err := c.Run()
+	for _, l := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		if l != "" {
+			e.Log(l)
+		}
+	}
+	if err != nil {
+		return errors.New("database command failed (see log)")
+	}
+	return nil
+}
+
+func redactPassword(sql string) string {
+	for _, kw := range []string{"IDENTIFIED BY '", "PASSWORD '"} {
+		if i := strings.Index(sql, kw); i >= 0 {
+			j := strings.Index(sql[i+len(kw):], "'")
+			if j >= 0 {
+				sql = sql[:i+len(kw)] + "********" + sql[i+len(kw)+j:]
+			}
+		}
+	}
+	return sql
+}
+
+const cronFile = "/etc/cron.d/kitepanel"
+
+// RenderCron builds the /etc/cron.d file for validated entries.
+func RenderCron(entries []spec.Cron) string {
+	var b strings.Builder
+	b.WriteString("# Managed by KitePanel (Cron page). Manual changes are overwritten.\n")
+	b.WriteString("SHELL=/bin/sh\nPATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/kitepanel/bin\n\n")
+	for _, c := range entries {
+		if !c.Enabled {
+			continue
+		}
+		dir := "/root"
+		if c.SiteID != "" {
+			dir = spec.SiteBase(c.SiteDomain)
+		}
+		// cron treats % as newline unless escaped.
+		cmd := strings.ReplaceAll(c.Command, "%", `\%`)
+		fmt.Fprintf(&b, "# job %s\n%s %s cd %s && ( %s ) >> %s 2>&1\n", c.ID, c.Schedule, c.RunAs(), dir, cmd, c.LogPath())
+	}
+	return b.String()
+}
+
+func (e *Executor) CronSync(ctx context.Context, cs spec.CronSync) error {
+	if len(cs.Entries) > 500 {
+		return errors.New("too many cron jobs")
+	}
+	for i := range cs.Entries {
+		c := &cs.Entries[i]
+		if err := c.Validate(); err != nil {
+			return fmt.Errorf("job %s: %w", c.ID, err)
+		}
+		if c.SiteID != "" && !e.DryRun {
+			if _, err := user.Lookup(c.RunAs()); err != nil {
+				return fmt.Errorf("job %s: website user missing; re-save the website first", c.ID)
+			}
+		}
+	}
+	if err := e.mkdirOwned(spec.CronLogRoot, 0o750, "root"); err != nil {
+		return err
+	}
+	// cron.d files must not be group/world writable or cron ignores them.
+	if err := e.writeFile(cronFile, []byte(RenderCron(cs.Entries)), 0o644); err != nil {
+		return err
+	}
+	e.Log(fmt.Sprintf("%d job(s) scheduled", countEnabled(cs.Entries)))
+	return nil
+}
+
+func countEnabled(cs []spec.Cron) int {
+	n := 0
+	for _, c := range cs {
+		if c.Enabled {
+			n++
+		}
+	}
+	return n
+}
+
+// CronRun executes a job once, streaming its output into the job log.
+func (e *Executor) CronRun(ctx context.Context, c spec.Cron) error {
+	if err := c.Validate(); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	dir := "/root"
+	if c.SiteID != "" {
+		dir = spec.SiteBase(c.SiteDomain)
+	}
+	script := "cd " + dir + " && " + c.Command
+	if c.SiteID != "" {
+		return e.cmd(ctx, "runuser", "-u", c.RunAs(), "--", "/bin/sh", "-c", script)
+	}
+	return e.cmd(ctx, "/bin/sh", "-c", script)
+}
+
+// tailFile returns the last n lines, reading at most maxBytes from the end.
+func tailFile(path string, n int, maxBytes int64) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	off := max(st.Size()-maxBytes, 0)
+	buf := make([]byte, st.Size()-off)
+	if _, err := f.ReadAt(buf, off); err != nil {
+		return "", err
+	}
+	lines := strings.Split(strings.TrimRight(string(buf), "\n"), "\n")
+	if off > 0 && len(lines) > 0 {
+		lines = lines[1:] // first line is likely partial
+	}
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, "\n"), nil
+}

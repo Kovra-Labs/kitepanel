@@ -1,0 +1,478 @@
+package api
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/kitepanel/kitepanel/internal/protocol"
+	"github.com/kitepanel/kitepanel/internal/spec"
+	"github.com/kitepanel/kitepanel/internal/store"
+)
+
+// Backups of websites and databases are made by the agent into /www/backup (root only).
+// Panel backups (database snapshot + encryption key) are made by the panel itself into
+// <data>/backups, because only the panel's user can read its data directory.
+
+var panelBackupRe = regexp.MustCompile(`^panel_[0-9]{8}-[0-9]{6}\.tar\.gz$`)
+
+func (s *Server) panelBackupDir() string { return filepath.Join(s.cfg.DataDir, "backups") }
+
+type backupEntry struct {
+	Kind     string `json:"kind"`
+	Name     string `json:"name"`
+	File     string `json:"file"`
+	Path     string `json:"path,omitempty"`
+	Size     int64  `json:"size"`
+	Time     int64  `json:"time"`
+	TargetID string `json:"target_id"` // "" when the website/database no longer exists
+}
+
+func (s *Server) listPanelBackups() []backupEntry {
+	ents, _ := os.ReadDir(s.panelBackupDir())
+	out := []backupEntry{}
+	for _, e := range ents {
+		if !e.Type().IsRegular() || !panelBackupRe.MatchString(e.Name()) {
+			continue
+		}
+		if fi, err := e.Info(); err == nil {
+			out = append(out, backupEntry{Kind: "panel", Name: "panel", File: e.Name(), Size: fi.Size(), Time: fi.ModTime().Unix()})
+		}
+	}
+	return out
+}
+
+// backupTargets maps backup folder names to website / database ids.
+func (s *Server) backupTargets(ctx context.Context) (map[string]string, map[string]string, []*store.Site, []*store.Database) {
+	sites, _ := s.store.ListSites(ctx, nil)
+	dbs, _ := s.store.ListDatabases(ctx, nil)
+	siteIDs, dbIDs := map[string]string{}, map[string]string{}
+	for _, x := range sites {
+		siteIDs[x.Domain] = x.ID
+	}
+	for _, d := range dbs {
+		dbIDs[d.Engine+"-"+d.Name] = d.ID
+	}
+	return siteIDs, dbIDs, sites, dbs
+}
+
+func (s *Server) listBackups(w http.ResponseWriter, r *http.Request) {
+	siteIDs, dbIDs, sites, dbs := s.backupTargets(r.Context())
+	out := s.listPanelBackups()
+	agentOK := true
+	if data, code, _ := s.agentFS(r.Context(), protocol.ReqBackupList, map[string]any{}); code == 0 {
+		var list []backupEntry
+		_ = json.Unmarshal(data, &list)
+		for _, b := range list {
+			if b.Kind == "site" {
+				b.TargetID = siteIDs[b.Name]
+			} else {
+				b.TargetID = dbIDs[b.Name]
+			}
+			out = append(out, b)
+		}
+	} else {
+		agentOK = false
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Time > out[j].Time })
+	scheds, err := s.store.ListBackupSchedules(r.Context())
+	if err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	type target struct {
+		ID    string `json:"id"`
+		Label string `json:"label"`
+	}
+	st, dt := []target{}, []target{}
+	for _, x := range sites {
+		st = append(st, target{x.ID, x.Domain})
+	}
+	for _, d := range dbs {
+		if d.Status == "active" {
+			dt = append(dt, target{d.ID, d.Name + " (" + map[string]string{"mysql": "MySQL", "postgresql": "PostgreSQL"}[d.Engine] + ")"})
+		}
+	}
+	writeJSON(w, 200, map[string]any{"backups": out, "schedules": scheds, "sites": st, "databases": dt, "agent": agentOK, "root": spec.BackupRoot})
+}
+
+// backupJobFor builds the agent payload for a website or database id.
+func (s *Server) backupJobFor(ctx context.Context, kind string, id string) (spec.BackupJob, *string, string, error) {
+	switch kind {
+	case "site":
+		x, err := s.store.SiteByID(ctx, id)
+		if err != nil {
+			return spec.BackupJob{}, nil, "", errors.New("website not found")
+		}
+		return spec.BackupJob{Kind: "site", SiteUser: x.SysUser, Domain: x.Domain}, &x.ID, x.Domain, nil
+	case "database":
+		d, err := s.store.DatabaseByID(ctx, id)
+		if err != nil || d.Status != "active" {
+			return spec.BackupJob{}, nil, "", errors.New("database not found")
+		}
+		return spec.BackupJob{Kind: "database", Engine: d.Engine, DBName: d.Name, DBUser: d.Username}, d.SiteID, "database " + d.Name, nil
+	}
+	return spec.BackupJob{}, nil, "", errors.New("invalid backup kind")
+}
+
+// startBackup queues one backup (or makes a panel backup directly). It returns the job, if any.
+func (s *Server) startBackup(ctx context.Context, userID *string, kind string, id string, keep int) (*store.Job, error) {
+	if kind == "panel" {
+		_, err := s.panelBackup(ctx, keep)
+		return nil, err
+	}
+	if kind == "full" {
+		return s.startFullBackup(ctx, userID, keep)
+	}
+	b, site, label, err := s.backupJobFor(ctx, kind, id)
+	if err != nil {
+		return nil, err
+	}
+	b.Keep = keep
+	if err := b.Validate(false); err != nil {
+		return nil, err
+	}
+	return s.queueJob(ctx, userID, site, spec.ActionBackup, "Back up "+label, "", b)
+}
+
+func (s *Server) runBackup(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Kind     string `json:"kind"`
+		TargetID string `json:"target_id"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	job, err := s.startBackup(r.Context(), actorID(r), in.Kind, in.TargetID, 0)
+	if err != nil {
+		var c errConflict
+		if errors.As(err, &c) {
+			jobErr(w, r, err)
+			return
+		}
+		writeErr(w, 422, err.Error())
+		return
+	}
+	s.audit(r, "backup.started", in.Kind+" #"+in.TargetID)
+	if job == nil {
+		writeJSON(w, 201, map[string]bool{"ok": true})
+		return
+	}
+	writeJSON(w, 202, job)
+}
+
+func (s *Server) restoreBackup(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Kind     string   `json:"kind"`
+		TargetID string   `json:"target_id"`
+		File     string   `json:"file"`
+		Parts    []string `json:"parts"` // full backups only
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if in.Kind == "panel" {
+		writeErr(w, 422, "a panel backup is restored from the server's shell: kitepanel restore <file>")
+		return
+	}
+	if in.Kind == "full" {
+		j := spec.FullBackupJob{File: in.File, Parts: in.Parts}
+		if err := j.Validate(true); err != nil {
+			writeErr(w, 422, err.Error())
+			return
+		}
+		job, err := s.queueJob(r.Context(), actorID(r), nil, spec.ActionFullRestore, "Restore full server backup "+in.File, "", j)
+		if err != nil {
+			jobErr(w, r, err)
+			return
+		}
+		s.audit(r, "backup.full_restore_requested", in.File+" "+strings.Join(in.Parts, ","))
+		writeJSON(w, 202, job)
+		return
+	}
+	b, site, label, err := s.backupJobFor(r.Context(), in.Kind, in.TargetID)
+	if err != nil {
+		writeErr(w, 422, err.Error())
+		return
+	}
+	b.File = in.File
+	if err := b.Validate(true); err != nil {
+		writeErr(w, 422, err.Error())
+		return
+	}
+	job, err := s.queueJob(r.Context(), actorID(r), site, spec.ActionRestore, "Restore "+label+" from "+in.File, "", b)
+	if err != nil {
+		jobErr(w, r, err)
+		return
+	}
+	s.audit(r, "backup.restore_requested", label+" from "+in.File)
+	writeJSON(w, 202, job)
+}
+
+func (s *Server) deleteBackup(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Kind string `json:"kind"`
+		Name string `json:"name"`
+		File string `json:"file"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if in.Kind == "panel" {
+		if !panelBackupRe.MatchString(in.File) {
+			writeErr(w, 422, "invalid backup")
+			return
+		}
+		if err := os.Remove(filepath.Join(s.panelBackupDir(), in.File)); err != nil {
+			writeErr(w, 404, "backup not found")
+			return
+		}
+	} else if _, ok := s.fileCall(w, r, protocol.ReqBackupDelete, map[string]any{"kind": in.Kind, "name": in.Name, "file": in.File}); !ok {
+		return
+	}
+	s.audit(r, "backup.deleted", in.Kind+" "+in.File)
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// downloadPanelBackup streams a panel backup. It contains the encryption key: audited.
+func (s *Server) downloadPanelBackup(w http.ResponseWriter, r *http.Request) {
+	f := r.PathValue("file")
+	if !panelBackupRe.MatchString(f) {
+		writeErr(w, 404, "backup not found")
+		return
+	}
+	fh, err := os.Open(filepath.Join(s.panelBackupDir(), f))
+	if err != nil {
+		writeErr(w, 404, "backup not found")
+		return
+	}
+	defer fh.Close()
+	fi, _ := fh.Stat()
+	s.audit(r, "backup.panel_downloaded", f)
+	w.Header().Set("Content-Type", "application/gzip")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+f+`"`)
+	w.Header().Set("Cache-Control", "no-store")
+	http.ServeContent(w, r, f, fi.ModTime(), fh)
+}
+
+// panelBackup writes <data>/backups/panel_<ts>.tar.gz with a database snapshot and the key.
+func (s *Server) panelBackup(ctx context.Context, keep int) (string, error) {
+	dir := s.panelBackupDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	name := "panel_" + time.Now().Format("20060102-150405") + ".tar.gz"
+	snap := filepath.Join(dir, ".snapshot-"+strconv.FormatInt(time.Now().UnixNano(), 36)+".db")
+	defer os.Remove(snap)
+	if err := s.store.Snapshot(ctx, snap); err != nil {
+		return "", err
+	}
+	part := filepath.Join(dir, name+".part")
+	out, err := os.OpenFile(part, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return "", err
+	}
+	err = writePanelArchive(out, map[string]string{"kitepanel.db": snap, "secret.key": filepath.Join(s.cfg.DataDir, "secret.key")})
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(part, filepath.Join(dir, name))
+	}
+	if err != nil {
+		_ = os.Remove(part)
+		return "", err
+	}
+	if keep > 0 {
+		list := s.listPanelBackups()
+		sort.Slice(list, func(i, j int) bool { return list[i].File > list[j].File })
+		for _, b := range list[min(keep, len(list)):] {
+			_ = os.Remove(filepath.Join(dir, b.File))
+		}
+	}
+	return name, nil
+}
+
+func writePanelArchive(w io.Writer, files map[string]string) error {
+	gz := gzip.NewWriter(w)
+	tw := tar.NewWriter(gz)
+	for _, n := range []string{"kitepanel.db", "secret.key"} {
+		f, err := os.Open(files[n])
+		if err != nil {
+			return err
+		}
+		fi, _ := f.Stat()
+		if err := tw.WriteHeader(&tar.Header{Name: n, Mode: 0o600, Size: fi.Size(), ModTime: fi.ModTime(), Typeflag: tar.TypeReg}); err != nil {
+			f.Close()
+			return err
+		}
+		_, err = io.Copy(tw, f)
+		f.Close()
+		if err != nil {
+			return err
+		}
+	}
+	if err := tw.Close(); err != nil {
+		return err
+	}
+	return gz.Close()
+}
+
+// startFullBackup snapshots the panel, then asks the agent to archive everything with it.
+func (s *Server) startFullBackup(ctx context.Context, userID *string, keep int) (*store.Job, error) {
+	if _, err := s.onlineHost(ctx); err != nil {
+		return nil, err
+	}
+	panelName, err := s.panelBackup(ctx, keep) // scheduled runs prune old snapshots too
+	if err != nil {
+		return nil, err
+	}
+	dir, err := filepath.Abs(s.panelBackupDir())
+	if err != nil {
+		return nil, err
+	}
+	j := spec.FullBackupJob{Sites: []spec.FullSite{}, Databases: []spec.FullDB{}, PanelFile: filepath.Join(dir, panelName), Keep: keep}
+	sites, err := s.store.ListSites(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	for _, x := range sites {
+		if x.Status == "active" || x.Status == "error" {
+			j.Sites = append(j.Sites, spec.FullSite{Domain: x.Domain, User: x.SysUser})
+		}
+	}
+	dbs, err := s.store.ListDatabases(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	for _, d := range dbs {
+		if d.Status == "active" {
+			j.Databases = append(j.Databases, spec.FullDB{Engine: d.Engine, Name: d.Name, User: d.Username})
+		}
+	}
+	if err := j.Validate(false); err != nil {
+		return nil, err
+	}
+	return s.queueJob(ctx, userID, nil, spec.ActionFullBackup, fmt.Sprintf("Full server backup (%d websites, %d databases)", len(j.Sites), len(j.Databases)), "", j)
+}
+
+// Schedules
+
+func (s *Server) saveSchedule(w http.ResponseWriter, r *http.Request) {
+	var in store.BackupSchedule
+	if !readJSON(w, r, &in) {
+		return
+	}
+	switch {
+	case in.Kind != "site" && in.Kind != "database" && in.Kind != "panel" && in.Kind != "full":
+		writeErr(w, 422, "invalid backup kind")
+		return
+	case in.Frequency != "daily" && in.Frequency != "weekly":
+		writeErr(w, 422, "frequency must be daily or weekly")
+		return
+	case in.Hour < 0 || in.Hour > 23 || in.Weekday < 0 || in.Weekday > 6:
+		writeErr(w, 422, "invalid time")
+		return
+	case in.Keep < 1 || in.Keep > 100:
+		writeErr(w, 422, "keep between 1 and 100 backups")
+		return
+	}
+	if in.Kind == "panel" || in.Kind == "full" {
+		in.TargetID = ""
+	} else if _, _, _, err := s.backupJobFor(r.Context(), in.Kind, in.TargetID); err != nil {
+		writeErr(w, 422, err.Error())
+		return
+	}
+	if err := s.store.SaveBackupSchedule(r.Context(), &in); err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	s.audit(r, "backup.schedule_saved", in.Kind+" #"+in.TargetID+" "+in.Frequency)
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func (s *Server) deleteSchedule(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		writeErr(w, 404, "schedule not found")
+		return
+	}
+	if err := s.store.DeleteBackupSchedule(r.Context(), id); err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	s.audit(r, "backup.schedule_deleted", id)
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// lastDue is the most recent scheduled time at or before now.
+func lastDue(b *store.BackupSchedule, now time.Time) time.Time {
+	t := time.Date(now.Year(), now.Month(), now.Day(), b.Hour, 0, 0, 0, now.Location())
+	if b.Frequency == "weekly" {
+		t = t.AddDate(0, 0, -((int(now.Weekday()) - b.Weekday + 7) % 7))
+	}
+	for t.After(now) {
+		if b.Frequency == "weekly" {
+			t = t.AddDate(0, 0, -7)
+		} else {
+			t = t.AddDate(0, 0, -1)
+		}
+	}
+	return t
+}
+
+// RunScheduler starts due backups every minute. A run missed by less than 6 hours (panel
+// restart, agent offline) is caught up; older ones wait for the next slot.
+func (s *Server) RunScheduler(ctx context.Context) {
+	tick := time.NewTicker(time.Minute)
+	defer tick.Stop()
+	for {
+		s.runDueBackups(ctx, time.Now())
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+func (s *Server) runDueBackups(ctx context.Context, now time.Time) {
+	list, err := s.store.ListBackupSchedules(ctx)
+	if err != nil {
+		return
+	}
+	for _, b := range list {
+		due := lastDue(b, now)
+		if !b.Enabled || now.Sub(due) > 6*time.Hour || (b.LastRun != nil && *b.LastRun >= due.Unix()) || b.CreatedAt > due.Unix() {
+			continue
+		}
+		if _, err := s.startBackup(ctx, nil, b.Kind, b.TargetID, b.Keep); err != nil {
+			var c errConflict
+			if errors.As(err, &c) {
+				continue // agent offline: retry next minute
+			}
+			slog.Warn("scheduled backup failed", "kind", b.Kind, "target", b.TargetID, "err", err)
+		}
+		_ = s.store.SetBackupLastRun(ctx, b.ID, now.Unix())
+	}
+}
+
+// backupDone logs failed backups; there is no record to update.
+func (s *Server) backupDone(_ context.Context, j *store.Job, res protocol.JobResult) {
+	if !res.OK {
+		slog.Warn("backup job failed", "job", j.ID, "action", j.Action)
+	}
+}

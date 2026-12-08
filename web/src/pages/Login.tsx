@@ -1,0 +1,143 @@
+import { useCallback, useState, type FormEvent } from 'react'
+import { Navigate, useNavigate } from 'react-router'
+import { RefreshCw, ShieldCheck } from 'lucide-react'
+import { api, ApiError, errorMessage } from '../lib/api'
+import { useAuth } from '../lib/auth'
+import { useBranding } from '../lib/branding'
+import { useDocumentTitle } from '../lib/hooks'
+import { languages, useI18n } from '../lib/i18n'
+import { Alert, Button, Field, IconButton, Input } from '../components/ui'
+import { Logo } from '../layout/AppLayout'
+
+export default function Login() {
+  const { me, refresh } = useAuth()
+  const { panelName } = useBranding()
+  const navigate = useNavigate()
+  const { lang, setLang, t } = useI18n()
+  const [step, setStep] = useState<'password' | 'mfa'>('password')
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
+  const [code, setCode] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [captcha, setCaptcha] = useState<{ id: string; image: string } | null>(null)
+  const [captchaCode, setCaptchaCode] = useState('')
+  useDocumentTitle(t('Sign in'), panelName)
+
+  const loadCaptcha = useCallback(async () => {
+    setCaptchaCode('')
+    try {
+      setCaptcha(await api.get<{ id: string; image: string }>('/auth/captcha'))
+    } catch (e) {
+      setError(errorMessage(e))
+    }
+  }, [])
+
+  if (me) return <Navigate to="/" replace />
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    setError('')
+    setBusy(true)
+    try {
+      if (step === 'password') {
+        const r = await api.post<{ mfa: boolean }>('/auth/login', { username, password, captcha_id: captcha?.id ?? '', captcha: captchaCode })
+        if (r.mfa) {
+          setStep('mfa')
+          setPassword('')
+          return
+        }
+      } else {
+        await api.post('/auth/2fa/verify', { code })
+      }
+      await refresh()
+      navigate('/', { replace: true })
+    } catch (err) {
+      setError(errorMessage(err))
+      if (step === 'password' && err instanceof ApiError && err.data?.captcha) await loadCaptcha()
+      else if (step === 'password') setCaptcha(null)
+      if (step === 'mfa' && String(errorMessage(err)).includes('log in again')) setStep('password')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <main className="flex min-h-full items-center justify-center bg-bg p-4">
+      <div className="w-full max-w-[400px]">
+        <div className="mb-8 flex flex-col items-center text-center">
+          <Logo className="mb-4 size-16" />
+          <h1 className="text-2xl font-semibold tracking-tight">{panelName}</h1>
+          <p className="mt-1 text-muted">{t(step === 'password' ? 'Sign in to manage your servers' : 'Two-factor authentication')}</p>
+        </div>
+        <form onSubmit={submit} className="space-y-4 rounded-xl border border-border bg-surface p-6 shadow-sm" noValidate>
+          {error && <Alert>{t(error)}</Alert>}
+          {step === 'password' ? (
+            <>
+              <Field label={t('Username')} htmlFor="username">
+                <Input id="username" autoComplete="username" autoFocus required value={username} onChange={(e) => setUsername(e.target.value)} />
+              </Field>
+              <Field label={t('Password')} htmlFor="password">
+                <Input id="password" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
+              </Field>
+              {captcha && (
+                <Field label={t('Security code')} htmlFor="captcha" hint={t('Too many failed sign-ins: type the 5 digits shown in the image.')}>
+                  <div className="flex items-center gap-2">
+                    <img src={captcha.image} alt={t('Security code image')} width={150} height={50} className="h-10 w-[120px] shrink-0 rounded-md border border-border" />
+                    <IconButton label={t('New code')} onClick={loadCaptcha}>
+                      <RefreshCw className="size-4" />
+                    </IconButton>
+                    <Input
+                      id="captcha"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      maxLength={5}
+                      required
+                      value={captchaCode}
+                      onChange={(e) => setCaptchaCode(e.target.value.replace(/\D/g, ''))}
+                      className="min-w-0 flex-1 text-center font-mono tracking-[0.3em]"
+                    />
+                  </div>
+                </Field>
+              )}
+            </>
+          ) : (
+            <Field label={t('Authentication code')} htmlFor="code" hint={t('Enter the 6-digit code from your authenticator app.')}>
+              <Input
+                id="code"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                pattern="[0-9]{6}"
+                maxLength={6}
+                autoFocus
+                required
+                value={code}
+                onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
+                className="text-center font-mono text-lg tracking-[0.4em]"
+              />
+            </Field>
+          )}
+          <Button type="submit" className="w-full" loading={busy} disabled={step === 'password' ? !username || !password || (!!captcha && captchaCode.length !== 5) : code.length !== 6}>
+            {t(step === 'password' ? 'Sign in' : 'Verify')}
+          </Button>
+        </form>
+        <p className="mt-6 flex items-center justify-center gap-1.5 text-xs text-subtle">
+          <ShieldCheck className="size-3.5" aria-hidden /> {t('Protected connection')} · KitePanel
+        </p>
+        <div className="mt-3 flex justify-center gap-1 text-xs" role="group" aria-label={t('Language')}>
+          {languages.map((l) => (
+            <button
+              key={l.id}
+              type="button"
+              aria-pressed={lang === l.id}
+              onClick={() => setLang(l.id)}
+              className={lang === l.id ? 'rounded-md px-2 py-1 font-medium text-primary-text' : 'rounded-md px-2 py-1 text-subtle hover:text-fg'}
+            >
+              {l.label}
+            </button>
+          ))}
+        </div>
+      </div>
+    </main>
+  )
+}

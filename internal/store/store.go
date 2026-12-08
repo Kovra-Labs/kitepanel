@@ -1,0 +1,137 @@
+// Package store is the SQLite persistence layer of the controller.
+package store
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"embed"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+//go:embed migrations/*.sql
+var migrations embed.FS
+
+var ErrNotFound = errors.New("not found")
+
+type Store struct{ DB *sql.DB }
+
+func Open(dataDir string) (*Store, error) {
+	dsn := "file:" + filepath.Join(dataDir, "kitepanel.db") +
+		"?_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1) // SQLite: one writer avoids SQLITE_BUSY under load
+	s := &Store{DB: db}
+	if err := s.migrate(context.Background()); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *Store) Close() error { return s.DB.Close() }
+
+func (s *Store) migrate(ctx context.Context) error {
+	if _, err := s.DB.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY)`); err != nil {
+		return err
+	}
+	files, err := fs.Glob(migrations, "migrations/*.sql")
+	if err != nil {
+		return err
+	}
+	sort.Strings(files)
+	for _, f := range files {
+		var n int
+		if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE name=?`, f).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			continue
+		}
+		body, _ := migrations.ReadFile(f)
+		if err := s.runMigration(ctx, f, string(body)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// noFKMarker lets a migration rebuild a table: SQLite's DROP TABLE would otherwise
+// cascade into referencing rows. Foreign keys are re-checked before commit.
+const noFKMarker = "-- kitepanel:no-foreign-keys"
+
+func (s *Store) runMigration(ctx context.Context, name, body string) error {
+	noFK := strings.HasPrefix(body, noFKMarker)
+	if noFK {
+		// Only one connection exists (SetMaxOpenConns(1)), so the pragma applies to the tx below.
+		if _, err := s.DB.ExecContext(ctx, `PRAGMA foreign_keys=OFF`); err != nil {
+			return err
+		}
+		defer s.DB.ExecContext(context.WithoutCancel(ctx), `PRAGMA foreign_keys=ON`)
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, body); err != nil {
+		return fmt.Errorf("migration %s: %w", name, err)
+	}
+	if noFK {
+		rows, err := tx.QueryContext(ctx, `PRAGMA foreign_key_check`)
+		if err != nil {
+			return err
+		}
+		bad := rows.Next()
+		rows.Close()
+		if bad {
+			return fmt.Errorf("migration %s: foreign key check failed", name)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations(name) VALUES(?)`, name); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func now() int64 { return time.Now().Unix() }
+
+// NewID returns a UUIDv7: random, but sorted by creation time.
+func NewID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	ms := uint64(time.Now().UnixMilli())
+	b[0], b[1], b[2], b[3], b[4], b[5] = byte(ms>>40), byte(ms>>32), byte(ms>>24), byte(ms>>16), byte(ms>>8), byte(ms)
+	b[6] = b[6]&0x0f | 0x70
+	b[8] = b[8]&0x3f | 0x80
+	h := hex.EncodeToString(b[:])
+	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
+}
+
+var idRe = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// SysUserFor names a new website's Linux user from its id ("kp" + 12 random hex digits).
+func SysUserFor(id string) string { return "kp" + id[len(id)-12:] }
+
+// ValidID reports whether s looks like a record id.
+func ValidID(s string) bool { return idRe.MatchString(s) }
+
+func notFound(err error) error {
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	return err
+}

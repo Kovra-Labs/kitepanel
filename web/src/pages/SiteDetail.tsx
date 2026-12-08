@@ -1,0 +1,646 @@
+import { useCallback, useEffect, useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router'
+import { ArrowLeft, ExternalLink, Hammer, Lock, Play, RefreshCw, RotateCw, Square, SquareTerminal, Trash2 } from 'lucide-react'
+import { LineChart } from '../components/charts'
+import { Ranked, StatTile, type Count } from '../components/stats'
+import { api, errorMessage } from '../lib/api'
+import { useAuth } from '../lib/auth'
+import { useBranding } from '../lib/branding'
+import { useApi, useDocumentTitle } from '../lib/hooks'
+import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
+import { bytes, dateTime } from '../lib/format'
+import type { AppStatus, Category, Job, Server, Site } from '../lib/types'
+import { formToBody, isAppType, SiteFields, siteToForm, type SiteFormValue } from '../components/siteform'
+import { JobLogModal, JobsTable } from '../components/jobs'
+import { Alert, Badge, Button, Card, CardHeader, Checkbox, CopyField, cx, Field, IconButton, Input, Loading, Modal, Segmented, Select, Tabs, useToast } from '../components/ui'
+import { SiteStatus, SSLBadge, siteTypeLabel } from './Websites'
+import { tt, useT } from '../lib/i18n'
+
+type Tab = 'settings' | 'monitoring' | 'app' | 'ssl' | 'logs' | 'activity' | 'danger'
+
+function SettingsTab({ site, server, categories, onJob }: { site: Site; server?: Server; categories: Category[]; onJob: (id: string) => void }) {
+  const t = useT()
+  const { can } = useAuth()
+  const [form, setForm] = useState<SiteFormValue>(() => siteToForm(site))
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => setForm(siteToForm(site)), [site])
+  const readOnly = !can('sites.manage')
+  const save = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      const r = await api.put<{ job: Job }>(`/sites/${site.id}`, formToBody(form))
+      onJob(r.job.id)
+    } catch (e) {
+      setError(errorMessage(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
+      <Card className="xl:col-span-2">
+        <CardHeader title={t('Website settings')} description={t('Saving rewrites the Nginx and PHP-FPM configuration; it is validated first and rolled back on error.')} />
+        <fieldset disabled={readOnly} className="space-y-4 p-5">
+          {error && <Alert>{error}</Alert>}
+          <SiteFields value={form} onChange={setForm} server={server} categories={categories} isNew={false} canCategorize={can('sites.create')} />
+          {!readOnly && (
+            <div className="flex justify-end border-t border-border pt-4">
+              <Button loading={busy} onClick={save}>
+                {t('Save changes')}
+              </Button>
+            </div>
+          )}
+        </fieldset>
+      </Card>
+      <Card className="self-start">
+        <CardHeader title={t('Files & access')} />
+        <div className="space-y-4 p-5 text-[13px]">
+          {site.type !== 'proxy' && (
+            <Field label={isAppType(site.type) ? t('App folder') : t('Document root')} hint={t('Upload your website here with Files, SFTP or the Terminal.')}>
+              <CopyField value={`/www/wwwroot/${site.domain}/${isAppType(site.type) ? 'app' : 'public'}`} />
+            </Field>
+          )}
+          <Field label={t('Linux user')} hint={isAppType(site.type) ? t('The app, its build and this website\'s cron jobs run as this user.') : t('PHP and this website\'s cron jobs run as this user.')}>
+            <CopyField value={`kp${site.id}`} />
+          </Field>
+          <Field label={t('Logs')}>
+            <CopyField value={`/var/log/kitepanel/sites/${site.domain}/`} />
+          </Field>
+          <p className="text-muted">{t('Created')} {dateTime(site.created_at)}</p>
+        </div>
+      </Card>
+    </div>
+  )
+}
+
+interface DNSAccount {
+  id: string
+  name: string
+  provider: string
+  hint: string
+}
+
+/** Adds a DNS provider API token (admins), used for wildcard certificates. */
+function AddDNSAccount({ providers, onClose, onAdded }: { providers: Record<string, string>; onClose: () => void; onAdded: (a: DNSAccount) => void }) {
+  const t = useT()
+  const [f, setF] = useState({ name: '', provider: 'cloudflare', token: '' })
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const help: Record<string, string> = {
+    cloudflare: tt('Cloudflare → My Profile → API Tokens → Create Token → "Edit zone DNS" template, limited to this zone.'),
+    digitalocean: tt('DigitalOcean → API → Generate New Token with write scope for Domains.'),
+  }
+  const submit = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      onAdded(await api.post<DNSAccount>('/dns-accounts', f))
+    } catch (e) {
+      setError(errorMessage(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={t('Add DNS account')}
+      description={t('The token is encrypted on the panel and written only into certbot\'s root-only credentials file.')}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            {t('Cancel')}
+          </Button>
+          <Button loading={busy} disabled={!f.name || f.token.length < 20} onClick={submit}>
+            {t('Add')}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        {error && <Alert>{error}</Alert>}
+        <Field label={t('Name')} htmlFor="dns-name">
+          <Input id="dns-name" maxLength={60} placeholder={t('e.g. Cloudflare main')} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+        </Field>
+        <Field label={t('Provider')} htmlFor="dns-provider">
+          <Select id="dns-provider" value={f.provider} onChange={(e) => setF({ ...f, provider: e.target.value })}>
+            {Object.entries(providers).map(([id, name]) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label={t('API token')} htmlFor="dns-token" hint={help[f.provider]}>
+          <Input id="dns-token" type="password" autoComplete="off" className="font-mono" value={f.token} onChange={(e) => setF({ ...f, token: e.target.value.trim() })} />
+        </Field>
+      </div>
+    </Modal>
+  )
+}
+
+function SSLTab({ site, server, onJob }: { site: Site; server?: Server; onJob: (id: string) => void }) {
+  const t = useT()
+  const { me, can } = useAuth()
+  const toast = useToast()
+  const [email, setEmail] = useState(me?.user.email ?? '')
+  const [method, setMethod] = useState<'http' | 'dns'>(site.ssl_dns ? 'dns' : 'http')
+  const [account, setAccount] = useState(site.ssl_dns ?? '')
+  const [wildcard, setWildcard] = useState(site.ssl_dns ? !!site.wildcard : true)
+  const [adding, setAdding] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const dns = useApi<{ accounts: DNSAccount[]; providers: Record<string, string> }>('/dns-accounts')
+  const hasCertbot = server?.apps.some((a) => a.id === 'certbot')
+  const manage = can('sites.manage')
+  const accounts = dns.data?.accounts ?? []
+  const chosen = account || accounts[0]?.id || ''
+
+  const issue = async () => {
+    setBusy(true)
+    try {
+      const j = await api.post<Job>(`/sites/${site.id}/ssl`, { email: email.trim(), method, dns_account: chosen, wildcard: method === 'dns' && wildcard })
+      onJob(j.id)
+    } catch (e) {
+      toast('danger', errorMessage(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const toggle = async (patch: Partial<SiteFormValue>) => {
+    try {
+      const r = await api.put<{ job: Job }>(`/sites/${site.id}`, formToBody({ ...siteToForm(site), ...patch }))
+      onJob(r.job.id)
+    } catch (e) {
+      toast('danger', errorMessage(e))
+    }
+  }
+  const names = [site.domain, ...site.aliases, ...(method === 'dns' && wildcard ? [`*.${site.domain}`] : [])]
+
+  return (
+    <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+      <Card>
+        <CardHeader title={t('Let\'s Encrypt certificate')} description={t('Free certificate, renewed automatically by certbot.')} />
+        <div className="space-y-4 p-5">
+          <div className="flex flex-wrap items-center gap-3">
+            <SSLBadge site={site} />
+            {site.wildcard && <Badge tone="primary">{t('Wildcard')}</Badge>}
+            {site.ssl_expires_at && <span className="text-[13px] text-muted">expires {dateTime(site.ssl_expires_at)}</span>}
+          </div>
+          {!hasCertbot && <Alert tone="info">{t('Install Certbot from the App Store (Security) to request certificates.')}</Alert>}
+          {manage && (
+            <>
+              <Segmented
+                label={t('Verification')}
+                value={method}
+                onChange={(v) => setMethod(v as 'http' | 'dns')}
+                options={[
+                  { value: 'http', label: t('HTTP (file)') },
+                  { value: 'dns', label: t('DNS (wildcard)') },
+                ]}
+              />
+              {method === 'http' ? (
+                <Alert tone="info">{t('Every name ({v1}) must resolve to this server and port 80 must be open.', { v1: names.join(', ') })}</Alert>
+              ) : (
+                <div className="space-y-3">
+                  <Alert tone="info">{t('Let\'s Encrypt checks a TXT record that certbot creates through your DNS provider\'s API. Works behind firewalls and CDNs, and is required for wildcards.')}</Alert>
+                  <Field label={t('DNS account')} htmlFor="ssl-dns">
+                    <div className="flex gap-2">
+                      <Select id="ssl-dns" className="min-w-0 flex-1" value={chosen} onChange={(e) => setAccount(e.target.value)} disabled={!accounts.length}>
+                        {!accounts.length && <option value="">{t('No DNS account yet')}</option>}
+                        {accounts.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.name} · {dns.data?.providers[a.provider] ?? a.provider} · …{a.hint}
+                          </option>
+                        ))}
+                      </Select>
+                      {can('apps.manage') && (
+                        <Button variant="secondary" onClick={() => setAdding(true)}>
+                          {t('Add')}
+                        </Button>
+                      )}
+                    </div>
+                  </Field>
+                  <Checkbox label={t('Wildcard: also *.{domain}', { domain: site.domain })} description={t('Serves and secures every subdomain with this website.')} checked={wildcard} onChange={(e) => setWildcard(e.target.checked)} />
+                  <p className="text-xs text-muted">{t('Certificate for:')} {names.join(', ')}</p>
+                </div>
+              )}
+              <Field label={t('Email for expiry notices')} htmlFor="ssl-email" hint={t('Optional, sent to Let\'s Encrypt only.')}>
+                <Input id="ssl-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+              </Field>
+              <Button loading={busy} disabled={!hasCertbot || (method === 'dns' && !chosen)} icon={site.ssl ? <RefreshCw className="size-4" /> : <Lock className="size-4" />} onClick={issue}>
+                {site.ssl ? t('Renew / re-issue now') : t('Issue certificate')}
+              </Button>
+            </>
+          )}
+        </div>
+      </Card>
+      <Card className="self-start">
+        <CardHeader title={t('HTTPS options')} />
+        <div className="space-y-3 p-5">
+          <Checkbox label={t('Serve over HTTPS')} description={t('Turn off to serve plain HTTP only (the certificate is kept).')} checked={site.ssl} disabled={!manage || (!site.ssl && !site.ssl_expires_at)} onChange={(e) => toggle({ ssl: e.target.checked, force_https: e.target.checked && site.force_https })} />
+          <Checkbox label={t('Force HTTPS')} description={t('Redirect every HTTP request to HTTPS and send HSTS.')} checked={site.force_https} disabled={!manage || !site.ssl} onChange={(e) => toggle({ force_https: e.target.checked })} />
+        </div>
+      </Card>
+      {adding && dns.data && (
+        <AddDNSAccount
+          providers={dns.data.providers}
+          onClose={() => setAdding(false)}
+          onAdded={(a) => {
+            setAdding(false)
+            setAccount(a.id)
+            dns.reload()
+          }}
+        />
+      )}
+    </div>
+  )
+}
+
+function LogsTab({ site }: { site: Site }) {
+  const t = useT()
+  const [log, setLog] = useState<'access' | 'error' | 'app'>('access')
+  const res = useApi<{ text: string }>(`/sites/${site.id}/log?log=${log}`)
+  return (
+    <Card>
+      <CardHeader
+        title={t('Logs')}
+        description={t('Last 300 lines from Nginx.')}
+        actions={
+          <>
+            <Segmented
+              label={t('Log file')}
+              value={log}
+              onChange={setLog}
+              options={[
+                { value: 'access', label: t('Access') },
+                { value: 'error', label: t('Error') },
+                ...(isAppType(site.type) ? [{ value: 'app' as const, label: t('App') }] : []),
+              ]}
+            />
+            <Button size="sm" variant="secondary" icon={<RefreshCw className="size-3.5" />} loading={res.loading} onClick={res.reload}>
+              {t('Refresh')}
+            </Button>
+          </>
+        }
+      />
+      <div className="p-4">
+        {res.error ? (
+          <Alert>{res.error}</Alert>
+        ) : (
+          <pre className="h-[420px] overflow-auto rounded-lg bg-[#0f1020] p-3 font-mono text-xs leading-relaxed whitespace-pre text-[#d6d7ec]">{res.data?.text || (res.loading ? 'Loading…' : 'The log is empty.')}</pre>
+        )}
+      </div>
+    </Card>
+  )
+}
+
+function AppTab({ site, onJob }: { site: Site; onJob: (id: string) => void }) {
+  const t = useT()
+  const { can } = useAuth()
+  const toast = useToast()
+  const status = useApi<AppStatus>(`/sites/${site.id}/app`)
+  const log = useApi<{ text: string }>(`/sites/${site.id}/log?log=app`)
+  const [busy, setBusy] = useState('')
+  const manage = can('sites.manage')
+  const run = async (key: string, fn: () => Promise<Job>) => {
+    setBusy(key)
+    try {
+      onJob((await fn()).id)
+    } catch (e) {
+      toast('danger', errorMessage(e))
+    } finally {
+      setBusy('')
+    }
+  }
+  const st = status.data
+  const running = st?.state === 'active'
+  const tone = running ? 'ok' : st?.state === 'failed' ? 'danger' : 'neutral'
+  return (
+    <div className="space-y-6">
+      <Card>
+        <CardHeader
+          title={t('App process')}
+          description={<>{t('Runs')} <code className="font-mono text-xs">{site.app_command}</code> in <code className="font-mono text-xs">app/</code> {t('as kp{id} on 127.0.0.1:{app_port}.', { id: site.id, app_port: site.app_port })}</>}
+          actions={
+            <Button size="sm" variant="ghost" icon={<RefreshCw className="size-3.5" />} loading={status.loading} onClick={status.reload}>
+              {t('Refresh')}
+            </Button>
+          }
+        />
+        <div className="flex flex-wrap items-center gap-x-8 gap-y-3 p-5 text-[13px]">
+          <div>
+            <div className="text-xs text-muted">{t('Status')}</div>
+            <Badge tone={tone}>{st ? `${st.state ?? 'unknown'}${st.sub && st.sub !== st.state ? ` (${st.sub})` : ''}` : '…'}</Badge>
+          </div>
+          {!!st?.pid && (
+            <div>
+              <div className="text-xs text-muted">PID</div>
+              <div className="font-mono">{st.pid}</div>
+            </div>
+          )}
+          {st?.memory != null && (
+            <div>
+              <div className="text-xs text-muted">{t('Memory')}</div>
+              <div>{bytes(st.memory)}</div>
+            </div>
+          )}
+          {st?.restarts != null && (
+            <div>
+              <div className="text-xs text-muted">{t('Restarts')}</div>
+              <div>{st.restarts}</div>
+            </div>
+          )}
+          {manage && (
+            <div className="ml-auto flex flex-wrap gap-2">
+              {running ? (
+                <Button size="sm" variant="secondary" icon={<Square className="size-3.5" />} loading={busy === 'stop'} onClick={() => run('stop', () => api.post<Job>(`/sites/${site.id}/app`, { op: 'stop' }))}>
+                  {t('Stop')}
+                </Button>
+              ) : (
+                <Button size="sm" variant="secondary" icon={<Play className="size-3.5" />} loading={busy === 'start'} onClick={() => run('start', () => api.post<Job>(`/sites/${site.id}/app`, { op: 'start' }))}>
+                  {t('Start')}
+                </Button>
+              )}
+              <Button size="sm" variant="secondary" icon={<RotateCw className="size-3.5" />} loading={busy === 'restart'} onClick={() => run('restart', () => api.post<Job>(`/sites/${site.id}/app`, { op: 'restart' }))}>
+                {t('Restart')}
+              </Button>
+              <Button size="sm" icon={<Hammer className="size-3.5" />} disabled={!site.app_build} title={site.app_build ? undefined : t('Set a build command in Settings')} loading={busy === 'build'} onClick={() => run('build', () => api.post<Job>(`/sites/${site.id}/build`, {}))}>
+                {t('Build')}
+              </Button>
+            </div>
+          )}
+        </div>
+        {site.app_build && (
+          <p className="border-t border-border px-5 py-3 text-xs text-muted">
+            {t('Build runs')} <code className="font-mono">{site.app_build}</code>{t(', then restart the app to load the new code.')}
+          </p>
+        )}
+      </Card>
+      <Card>
+        <CardHeader
+          title={t('App output')}
+          description={t('Last 300 lines written by the app (stdout and stderr).')}
+          actions={
+            <Button size="sm" variant="secondary" icon={<RefreshCw className="size-3.5" />} loading={log.loading} onClick={log.reload}>
+              {t('Refresh')}
+            </Button>
+          }
+        />
+        <div className="p-4">
+          <pre className="h-[360px] overflow-auto rounded-lg bg-[#0f1020] p-3 font-mono text-xs leading-relaxed whitespace-pre text-[#d6d7ec]">{log.data?.text || (log.loading ? 'Loading…' : 'No output yet.')}</pre>
+        </div>
+      </Card>
+    </div>
+  )
+}
+
+function DangerTab({ site }: { site: Site }) {
+  const t = useT()
+  const navigate = useNavigate()
+  const toast = useToast()
+  const [open, setOpen] = useState(false)
+  const [files, setFiles] = useState(false)
+  const [confirm, setConfirm] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [jobId, setJobId] = useState<string | null>(null)
+  return (
+    <Card className="border-danger/40">
+      <CardHeader title={t('Delete website')} description={t('Removes the Nginx site and PHP pool. Databases are kept and must be deleted separately.')} />
+      <div className="p-5">
+        <Button variant="danger" icon={<Trash2 className="size-4" />} onClick={() => setOpen(true)}>
+          {t('Delete {domain}', { domain: site.domain })}
+        </Button>
+      </div>
+      <Modal
+        open={open}
+        onClose={() => setOpen(false)}
+        title={t('Delete {domain}?', { domain: site.domain })}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setOpen(false)}>
+              {t('Cancel')}
+            </Button>
+            <Button
+              variant="danger"
+              loading={busy}
+              disabled={confirm !== site.domain}
+              onClick={async () => {
+                setBusy(true)
+                try {
+                  const j = await api.del<Job>(`/sites/${site.id}${files ? '?delete_files=1' : ''}`)
+                  setOpen(false)
+                  setJobId(j.id)
+                } catch (e) {
+                  toast('danger', errorMessage(e))
+                } finally {
+                  setBusy(false)
+                }
+              }}
+            >
+              {t('Delete website')}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <Checkbox label={t('Also delete all files and logs')} description={t('Permanently removes /www/wwwroot/{domain} and its Linux user. This cannot be undone.', { domain: site.domain })} checked={files} onChange={(e) => setFiles(e.target.checked)} />
+          <Field label={t('Type {domain} to confirm', { domain: site.domain })} htmlFor="del-confirm">
+            <Input id="del-confirm" value={confirm} autoComplete="off" onChange={(e) => setConfirm(e.target.value)} />
+          </Field>
+        </div>
+      </Modal>
+      <JobLogModal
+        jobId={jobId}
+        onClose={() => {
+          setJobId(null)
+          navigate('/websites')
+        }}
+      />
+    </Card>
+  )
+}
+
+interface SiteStats {
+  since: number
+  bucket: number
+  series: { t: number; requests: number; bytes: number; errors: number }[]
+  requests: number
+  bytes: number
+  visitors: number
+  status: number[]
+  paths: Count[]
+  ips: Count[]
+  referers: Count[]
+  codes: Count[]
+  approx?: boolean
+}
+
+const ranges = [
+  { value: '1', label: '1h' },
+  { value: '24', label: '24h' },
+  { value: '168', label: '7d' },
+  { value: '720', label: '30d' },
+]
+
+/** Requests, bandwidth and errors from the website's Nginx access log. */
+function MonitoringTab({ site }: { site: Site }) {
+  const tr = useT()
+  const [hours, setHours] = useState('24')
+  const res = useApi<SiteStats>(`/sites/${site.id}/stats?hours=${hours}`)
+  const st = res.data
+  const fmtX = (t: number) => {
+    const d = new Date(t * 1000)
+    return Number(hours) <= 24 ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString([], { month: 'short', day: 'numeric' })
+  }
+  const pct = (n: number) => (st?.requests ? `${((n / st.requests) * 100).toFixed(1)}%` : '0%')
+  const classes: Count[] = st ? [2, 3, 4, 5].map((d) => ({ key: `${d}xx`, count: st.status[d] ?? 0 })) : []
+  const classLabel: Record<string, string> = { '2xx': '2xx · Success', '3xx': '3xx · Redirect', '4xx': '4xx · Client error', '5xx': '5xx · Server error' }
+  return (
+    <>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <Segmented label={tr('Time range')} value={hours} onChange={setHours} options={ranges} />
+        <div className="flex items-center gap-3 text-xs text-muted">
+          {st?.approx && <span>{tr('Very busy log: totals are approximate.')}</span>}
+          <IconButton label={tr('Refresh')} onClick={res.reload}>
+            <RefreshCw className={cx('size-4', res.loading && 'animate-spin')} />
+          </IconButton>
+        </div>
+      </div>
+      {res.error && <Alert>{res.error}</Alert>}
+      {!st ? (
+        !res.error && <Loading />
+      ) : (
+        <>
+          <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
+            <StatTile label={tr('Requests')} value={st.requests.toLocaleString()} sub={tt('{n} per minute', { n: (st.requests / (Number(hours) * 60)).toFixed(st.requests / (Number(hours) * 60) < 10 ? 1 : 0) })} />
+            <StatTile label={tr('Visitors')} value={st.visitors.toLocaleString()} sub={tt("unique IP addresses")} />
+            <StatTile label={tr('Bandwidth')} value={bytes(st.bytes)} sub={tt("sent to visitors")} />
+            <StatTile label={tr('Server errors')} value={(st.status[5] ?? 0).toLocaleString()} sub={`${pct(st.status[5] ?? 0)} of requests (5xx)`} />
+          </div>
+          <div className="mb-6 grid grid-cols-1 gap-6 xl:grid-cols-2">
+            <Card className="p-5">
+              <h2 className="mb-3 text-sm font-semibold">{tr('Requests')}</h2>
+              <LineChart title={tr('Requests')} series={[{ name: 'Requests', color: 'var(--kp-series-1)' }]} points={st.series.map((b) => ({ t: b.t, v: [b.requests] }))} yFormat={(v) => Math.round(v).toLocaleString()} xFormat={fmtX} height={180} />
+            </Card>
+            <Card className="p-5">
+              <h2 className="mb-3 text-sm font-semibold">{tr('Bandwidth')}</h2>
+              <LineChart title={tr('Bandwidth')} series={[{ name: 'Bandwidth', color: 'var(--kp-series-1)' }]} points={st.series.map((b) => ({ t: b.t, v: [b.bytes] }))} yFormat={(v) => bytes(v)} xFormat={fmtX} height={180} />
+            </Card>
+          </div>
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 xl:grid-cols-3">
+            <Card>
+              <CardHeader title={tr('Top pages')} />
+              <Ranked items={st.paths.slice(0, 10)} label={(c) => <span className="font-mono text-xs">{c.key}</span>} />
+            </Card>
+            <Card>
+              <CardHeader title={tr('Top visitors')} />
+              <Ranked items={st.ips.slice(0, 10)} label={(c) => <span className="font-mono text-xs">{c.key}</span>} />
+            </Card>
+            <Card>
+              <CardHeader title={tr('Responses')} />
+              <Ranked items={classes} label={(c) => `${classLabel[c.key]} · ${pct(c.count)}`} />
+            </Card>
+            <Card>
+              <CardHeader title={tr('Status codes')} />
+              <Ranked items={st.codes.slice(0, 8)} label={(c) => <span className="font-mono text-xs">{c.key}</span>} />
+            </Card>
+            <Card className="lg:col-span-2 xl:col-span-2">
+              <CardHeader title={tr('Referrers')} />
+              <Ranked items={st.referers.slice(0, 8)} label={(c) => <span className="text-xs">{c.key}</span>} empty={tr('No referrers in this period.')} />
+            </Card>
+          </div>
+          <p className="mt-4 text-xs text-subtle">{tr('From the Nginx access log of this website. Visitors are counted by IP address.')}</p>
+        </>
+      )}
+    </>
+  )
+}
+
+export default function SiteDetail() {
+  const t = useT()
+  const { id } = useParams()
+  const { panelName } = useBranding()
+  const { can } = useAuth()
+  const site = useApi<Site>(`/sites/${id}`)
+  const server = useApi<Server>('/server')
+  const cats = useApi<Category[]>('/categories')
+  const [tab, setTab] = useState<Tab>('settings')
+  const [jobId, setJobId] = useState<string | null>(null)
+  useDocumentTitle(site.data?.domain ?? t('Website'), panelName)
+  const reload = site.reload
+  useRealtimeEvent(useCallback((e: RtEvent) => e.type === 'job.done' && (e.data as Job).site_id === id && reload(), [id, reload]))
+
+  if (site.loading && !site.data) return <Loading />
+  if (site.error || !site.data) return <Alert>{site.error ?? t('Website not found')}</Alert>
+  const s = site.data
+  const url = `${s.ssl ? 'https' : 'http'}://${s.domain}`
+
+  return (
+    <>
+      <Link to="/websites" className="mb-4 inline-flex items-center gap-1.5 text-[13px] text-muted hover:text-fg">
+        <ArrowLeft className="size-4" aria-hidden /> {t('Websites')}
+      </Link>
+      <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="truncate text-[22px] font-semibold tracking-tight">{s.domain}</h1>
+            <SiteStatus site={s} />
+          </div>
+          <p className="mt-1 text-muted">
+            {siteTypeLabel(s)}
+            {s.aliases.length > 0 && ` · ${s.aliases.join(', ')}`}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {can('terminal') && (
+            <Link
+              to={`/terminal?site=${s.id}&as=site`}
+              title={t('Open a shell in /www/wwwroot/{domain}', { domain: s.domain })}
+              className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-surface px-4 text-sm font-medium hover:bg-surface-2"
+            >
+              <SquareTerminal className="size-4" aria-hidden /> {t('Terminal')}
+            </Link>
+          )}
+          <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-surface px-4 text-sm font-medium hover:bg-surface-2">
+            {t('Visit')} <ExternalLink className="size-4" aria-hidden />
+          </a>
+        </div>
+      </div>
+      {s.status === 'error' && (
+        <div className="mb-5">
+          <Alert>{t('The last change failed and the previous configuration was kept. Open the Activity tab for the log.')}</Alert>
+        </div>
+      )}
+      <div className="mb-6">
+        <Tabs
+          value={tab}
+          onChange={setTab}
+          tabs={[
+            { value: 'settings', label: t('Settings') },
+            { value: 'monitoring', label: t('Monitoring') },
+            ...(isAppType(s.type) ? [{ value: 'app' as const, label: t('App') }] : []),
+            { value: 'ssl', label: 'SSL' },
+            { value: 'logs', label: t('Logs') },
+            { value: 'activity', label: t('Activity') },
+            ...(can('sites.create') ? [{ value: 'danger' as const, label: t('Delete') }] : []),
+          ]}
+        />
+      </div>
+      {tab === 'settings' && <SettingsTab site={s} server={server.data ?? undefined} categories={cats.data ?? []} onJob={setJobId} />}
+      {tab === 'monitoring' && <MonitoringTab site={s} />}
+      {tab === 'app' && <AppTab site={s} onJob={setJobId} />}
+      {tab === 'ssl' && <SSLTab site={s} server={server.data ?? undefined} onJob={setJobId} />}
+      {tab === 'logs' && <LogsTab site={s} />}
+      {tab === 'activity' && (
+        <Card>
+          <JobsTable siteId={s.id} />
+        </Card>
+      )}
+      {tab === 'danger' && <DangerTab site={s} />}
+      <JobLogModal jobId={jobId} onClose={() => setJobId(null)} />
+    </>
+  )
+}

@@ -1,0 +1,51 @@
+# MAJOR.MINOR.PATCH lives in the VERSION file; CHANGELOG.md lists what changed.
+VERSION ?= $(shell cat VERSION)
+LDFLAGS := -s -w -X main.Version=$(VERSION)
+# Release builds embed the ed25519 update key: make release PUBKEY=<base64>
+ifdef PUBKEY
+LDFLAGS += -X github.com/kitepanel/kitepanel/internal/updater.PublicKey=$(PUBKEY)
+endif
+GOFLAGS := -trimpath
+export CGO_ENABLED=0
+
+.PHONY: all web build agent test dev-panel dev-agent dev-web release clean
+
+all: build
+
+web:
+	cd web && npm ci && npm run build
+
+build: web
+	go build $(GOFLAGS) -ldflags "$(LDFLAGS)" -o bin/kitepanel ./cmd/kitepanel
+	go build $(GOFLAGS) -ldflags "$(LDFLAGS)" -o bin/kite-agent-linux-amd64 ./cmd/kite-agent
+
+agent:
+	GOARCH=amd64 go build $(GOFLAGS) -ldflags "$(LDFLAGS)" -o bin/kite-agent-linux-amd64 ./cmd/kite-agent
+	GOARCH=arm64 go build $(GOFLAGS) -ldflags "$(LDFLAGS)" -o bin/kite-agent-linux-arm64 ./cmd/kite-agent
+
+test:
+	go vet ./...
+	go test ./...
+	cd web && npx tsc -b
+
+# Development: controller on https://localhost:7800, Vite on http://localhost:5173
+dev-panel:
+	go run ./cmd/kitepanel serve -data ./.dev-data -addr 127.0.0.1:7800 -dev-origin localhost:5173
+
+dev-agent:
+	KITE_AGENT_FS_SANDBOX=$(CURDIR)/.dev-data/fs go run ./cmd/kite-agent run --dry-run --config ./.dev-data/agent.json
+
+dev-web:
+	cd web && npm run dev
+
+# Release tarballs for amd64/arm64 (sign each with scripts/sign-release.sh)
+release: web
+	@for arch in amd64 arm64; do \
+		mkdir -p dist/$$arch; \
+		GOARCH=$$arch go build $(GOFLAGS) -ldflags "$(LDFLAGS)" -o dist/$$arch/kitepanel ./cmd/kitepanel; \
+		GOARCH=$$arch go build $(GOFLAGS) -ldflags "$(LDFLAGS)" -o dist/$$arch/kite-agent-linux-$$arch ./cmd/kite-agent; \
+		tar -C dist/$$arch -czf dist/kitepanel_linux_$$arch.tar.gz kitepanel kite-agent-linux-$$arch; \
+	done
+
+clean:
+	rm -rf bin dist web/dist .dev-data

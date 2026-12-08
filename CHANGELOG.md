@@ -1,0 +1,107 @@
+# Changelog
+
+All notable changes to KitePanel. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
+and versions follow `MAJOR.MINOR.PATCH`:
+
+- **MAJOR**: big updates that may need manual steps (read the notes before updating).
+- **MINOR**: new features, backwards compatible.
+- **PATCH**: bug and security fixes only.
+
+The single source of the version number is the `VERSION` file.
+
+## [0.6.0] - 2026-12-08
+
+### Added
+- **Repair** (wrench in the top bar, admins): one click checks the panel database, data-folder permissions and (optionally) re-downloads the signed panel program; restarts crashed web servers, PHP-FPM, databases and app websites after a config test, with their last log lines; rebuilds missing or broken Nginx / PHP-FPM website configs from the panel; finishes interrupted package installs and warns about full disks. Results are shown as a report and kept for the next visit.
+- **Full server backup**: one archive with every website, every database (with its users and their password hashes), the panel data and the managed server configs (Nginx, PHP-FPM, SSL certificates, cron, app services, SSH/FTP/Fail2ban/firewall rules). Run now or on a schedule; restore all of it or only websites, databases or configs. `kitepanel restore` accepts the full archive to bring the panel back on a new server.
+- **Requests chart per website**: the Websites list shows requests over the last 24 hours as a sparkline with the total and server errors, refreshed every minute.
+- **English / Bahasa Indonesia**: choose the language from the account menu or the sign-in page (English by default, remembered per browser). Every screen is translated, including server error messages, job titles, App Store descriptions and dates. The Indonesian dictionary only loads when it is chosen.
+
+### Changed
+- **UUID identifiers**: every panel record (servers, websites, users, jobs, backups, …) now uses a UUIDv7 instead of a number. Existing data is migrated automatically on start and existing websites keep their Linux user. API clients that stored numeric ids must re-read them. Older agents keep working until they are updated.
+- Pages use the full width of the window.
+
+### Security
+- The panel now creates every file with umask 077 (data folder, database, backups); Repair fixes the modes of existing files.
+
+## [0.5.0] - 2026-12-08
+
+### Added
+- **FTP / SFTP accounts** (new FTP page): logins locked to one website's folder that act as the website's own user. SFTP works through OpenSSH (chroot, no shell, no forwarding); FTP/FTPS through Pure-FTPd, new in the App Store (virtual users only, TLS, passive ports 39000-39999). Developers can create accounts for their own websites. Passwords are shown once and never stored.
+- **Backups** (new Backups page, admins): website files, databases (mysqldump / pg_dump while online) and panel data (database snapshot + encryption key). Run now or on a daily/weekly schedule with "keep the newest N"; download, restore and delete. A website restore first backs up the current files and swaps files in as the website user. Panel data is restored with `kitepanel restore <file>`.
+- **Wildcard SSL with DNS verification**: add a Cloudflare or DigitalOcean API token (encrypted on the panel) and issue a certificate for `domain` + `*.domain`; renewals keep working through certbot.
+- **Terminal in a folder**: open a terminal from a website (in `/www/wwwroot/<domain>`, as the website user or root) or from any folder in Files. The audit log records the folder and user.
+
+### Fixed
+- Row action menus (…) are no longer cut off by cards and tables: they open above when there is no room below.
+- Backups and FTP tables fit on phones.
+
+## [0.4.0] - 2026-12-08
+
+### Added
+- **Config files**: edit the main configuration files of Nginx, Apache, OpenLiteSpeed, Caddy, PHP (FPM, CLI, php-fpm.conf), MariaDB, MySQL, PostgreSQL (incl. `pg_hba.conf`), Redis, Memcached, Docker, Supervisor and Fail2ban from App Store → Manage. Each save is backed up, validated (`nginx -t`, `php-fpm -t`, …) and rolled back if the test or the reload fails.
+- **Reload** next to Start / Stop / Restart for every service.
+- **Website monitoring**: a Monitoring tab per website with requests, visitors, bandwidth, server errors, top pages, visitors, responses, status codes and referrers (1 h – 30 days, rotated logs included).
+- **phpMyAdmin and pgAdmin** buttons in Databases. Both are served by Nginx on their own HTTPS port (default 888) under a random secret path; phpMyAdmin runs in its own PHP-FPM pool and user, pgAdmin 4 (new in the App Store, from PyPI) in its own Python environment.
+- **Login captcha**: after 3 failed sign-ins (per IP or username) the login form also asks for a 5-digit image code.
+- **Unique access** on new installs: random panel port, random security entrance path, random owner username and password, all printed at the end of the installer as one URL.
+- App logos in the App Store, Dashboard cards for installed software and websites, and a footer.
+
+### Changed
+- Websites now live in `/www/wwwroot/<domain>`.
+- The panel name is fixed to KitePanel and no longer configurable.
+- Dashboard charts are more compact.
+
+### Fixed
+- Tab bars no longer show a vertical scrollbar (e.g. on the website page).
+
+## [0.3.0] - 2026-12-08
+
+### Added
+- **Logs**: one place for panel activity, website logs (access, error, app output, WAF blocks), SSH logins, system audit logs (journal, syslog, auth, kernel, packages, firewall) and software logs. Filters, "load older" paging and CSV export.
+- **Logs API**: read-only `/api/v1/logs/...` endpoints with scoped API keys (per log type and website, IP allow-list, expiry, rate limit). Keys are shown once and stored hashed.
+- **Files**: file manager with editor, chunked upload, download, copy/rename, permissions, owner, zip/tar.gz compress and extract. Admins browse the whole server; developers only the folders of their websites, acting as the website user.
+- **Docker**: containers (start, stop, restart, pause, logs, remove), Compose projects with an editor, images (pull, remove, clean up), volumes and networks.
+- **Security**: security score with fixes, UFW firewall rules and default policy, SSH hardening (port, root login, passwords, auth tries) checked with `sshd -t`, Fail2ban SSH jail, bans and unbans, listening ports.
+- **WAF**: native-nginx web application firewall per website: SQL injection, XSS, path traversal, scanner probes, malicious bots, custom URL/user-agent rules, per-IP rate limiting (CC), block/allow lists, country blocking (DB-IP Lite), auto-ban, log-only mode, traffic overview, attack map and event list.
+- Websites can run **Node.js, Python and Go** apps as systemd services behind Nginx, with runtime versions from the App Store, encrypted environment variables, build command and app logs.
+- Go runtime in the App Store.
+- Panel version, update check and "What's new" in the top bar.
+- `VERSION` file and this changelog.
+
+### Changed
+- The Audit log page moved into Logs → Panel (`/audit` redirects there).
+- Panel updates moved from Settings to the top bar.
+- Tables become card lists on phones and tablets; all pages were checked for horizontal overflow and double scrollbars at phone, tablet and desktop sizes.
+
+### Fixed
+- The dashboard could scroll twice (page and content) because hidden chart tables escaped their container.
+
+### Security
+- File operations go through `os.Root`: no `..` or symlink can leave the allowed folder; hard-linked files, setuid bits and archive entries that escape the target are refused.
+- Firewall and SSH changes always keep the SSH and panel ports reachable, and SSH changes are rolled back if `sshd -t` fails.
+- Docker container details never send environment variable values to the browser.
+
+## [0.2.0]
+
+### Added
+- Websites on Nginx: static, PHP (per-site PHP version, FPM pool, Linux user, `open_basedir`) and reverse proxy with WebSockets; aliases; WordPress/Laravel presets; categories.
+- Let's Encrypt certificates with auto-renewal, force HTTPS and HSTS.
+- Databases and users for MariaDB/MySQL and PostgreSQL, with password reset.
+- Cron jobs per website or system-wide, run now, logs.
+- Web terminal (admins only, audited).
+- Per-website access for developers and viewers.
+
+### Changed
+- Single-server focus: the dashboard monitors this server; remote servers were removed.
+- The installer installs nothing else; every service comes from the App Store.
+
+## [0.1.0]
+
+### Added
+- Panel and root agent with pinned TLS between them.
+- Realtime monitoring with history.
+- App Store with official-source recipes, upstream version and end-of-life checks, daily patch auto-update.
+- Users with roles, two-factor authentication and an audit log.
+- Settings: name, theme colour, security entrance, IP allow-list, sessions, data retention.
+- Signed panel self-update with rollback; installer for Ubuntu and Debian.

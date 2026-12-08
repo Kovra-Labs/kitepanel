@@ -1,0 +1,400 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/kitepanel/kitepanel/internal/auth"
+	"github.com/kitepanel/kitepanel/internal/secure"
+	"github.com/kitepanel/kitepanel/internal/store"
+)
+
+const sessionCookie = "kp_session"
+
+type ctxKey int
+
+const (
+	ctxUser ctxKey = iota
+	ctxSessionHash
+)
+
+func userFrom(ctx context.Context) *store.User {
+	u, _ := ctx.Value(ctxUser).(*store.User)
+	return u
+}
+
+func (s *Server) sessionHours() int {
+	n, err := strconv.Atoi(s.settings.Get("session_hours"))
+	if err != nil || n < 1 {
+		return 12
+	}
+	return n
+}
+
+func (s *Server) setSessionCookie(w http.ResponseWriter, r *http.Request, token string, maxAge int) {
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: token, Path: "/", MaxAge: maxAge,
+		HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode})
+}
+
+// requireAuth loads the session, rejects MFA-pending sessions and checks CSRF on writes.
+func (s *Server) requireAuth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := r.Cookie(sessionCookie)
+		if err != nil {
+			writeErr(w, 401, "authentication required")
+			return
+		}
+		hash := secure.Hash(c.Value)
+		sess, err := s.store.SessionByHash(r.Context(), hash)
+		if err != nil || sess.MFAPending {
+			writeErr(w, 401, "authentication required")
+			return
+		}
+		u, err := s.store.UserByID(r.Context(), sess.UserID)
+		if err != nil || u.Disabled {
+			writeErr(w, 401, "authentication required")
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && !secure.Equal(r.Header.Get("X-CSRF-Token"), sess.CSRF) {
+			writeErr(w, 403, "invalid CSRF token")
+			return
+		}
+		ctx := context.WithValue(r.Context(), ctxUser, u)
+		ctx = context.WithValue(ctx, ctxSessionHash, hash)
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+func (s *Server) requirePerm(p auth.Perm, next http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !auth.Can(userFrom(r.Context()).Role, p) {
+			writeErr(w, 403, "permission denied")
+			return
+		}
+		next(w, r)
+	})
+}
+
+// allowedSites returns nil for "all websites" or the explicit list for restricted roles.
+func (s *Server) allowedSites(ctx context.Context, u *store.User) ([]string, error) {
+	if auth.AllSites(u.Role) {
+		return nil, nil
+	}
+	return s.store.UserSiteIDs(ctx, u.ID)
+}
+
+func (s *Server) canAccessSite(ctx context.Context, u *store.User, id string) bool {
+	ids, err := s.allowedSites(ctx, u)
+	if err != nil {
+		return false
+	}
+	return ids == nil || slices.Contains(ids, id)
+}
+
+func (s *Server) newSession(w http.ResponseWriter, r *http.Request, u *store.User, mfaPending bool) (string, error) {
+	token := secure.Token(32)
+	csrf := secure.Token(24)
+	ttl := time.Duration(s.sessionHours()) * time.Hour
+	if mfaPending {
+		ttl = 5 * time.Minute
+	}
+	err := s.store.CreateSession(r.Context(), secure.Hash(token), store.Session{UserID: u.ID, CSRF: csrf, MFAPending: mfaPending,
+		ExpiresAt: time.Now().Add(ttl).Unix()}, s.clientIP(r), truncate(r.UserAgent(), 255))
+	if err != nil {
+		return "", err
+	}
+	s.setSessionCookie(w, r, token, int(ttl.Seconds()))
+	return csrf, nil
+}
+
+func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Username  string `json:"username"`
+		Password  string `json:"password"`
+		CaptchaID string `json:"captcha_id"`
+		Captcha   string `json:"captcha"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	ip := s.clientIP(r)
+	in.Username = strings.TrimSpace(in.Username)
+	userKey := "u:" + strings.ToLower(in.Username)
+	if ok, wait := s.loginIP.Allowed(ip); !ok {
+		writeErr(w, 429, "too many attempts, try again in "+wait.Round(time.Second).String())
+		return
+	}
+	if ok, wait := s.loginUser.Allowed(userKey); !ok {
+		writeErr(w, 429, "too many attempts, try again in "+wait.Round(time.Second).String())
+		return
+	}
+	if len(in.Username) > 64 || len(in.Password) > 128 {
+		writeErr(w, 401, "invalid username or password")
+		return
+	}
+	needCaptcha := func() bool {
+		okIP, _ := s.captchaIP.Allowed(ip)
+		okUser, _ := s.captchaUser.Allowed(userKey)
+		return !okIP || !okUser
+	}
+	if needCaptcha() && !s.captchas.Verify(in.CaptchaID, in.Captcha) {
+		s.loginIP.Fail(ip)
+		msg := "enter the code shown in the image"
+		if in.Captcha != "" {
+			msg = "the code is wrong, try the new one"
+		}
+		writeJSON(w, 401, map[string]any{"error": msg, "captcha": true})
+		return
+	}
+	u, err := s.store.UserByName(r.Context(), in.Username)
+	if err != nil {
+		auth.VerifyDummy(in.Password)
+	}
+	if err != nil || u.Disabled || !auth.VerifyPassword(in.Password, u.PasswordHash) {
+		s.loginIP.Fail(ip)
+		s.loginUser.Fail(userKey)
+		s.captchaIP.Fail(ip)
+		s.captchaUser.Fail(userKey)
+		s.store.Audit(r.Context(), nil, truncate(in.Username, 64), "auth.login_failed", "", ip)
+		writeJSON(w, 401, map[string]any{"error": "invalid username or password", "captcha": needCaptcha()})
+		return
+	}
+	s.loginUser.Reset(userKey)
+	s.captchaUser.Reset(userKey)
+	if u.TOTPEnabled {
+		if _, err := s.newSession(w, r, u, true); err != nil {
+			internalErr(w, r, err)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"mfa": true})
+		return
+	}
+	s.finishLogin(w, r, u)
+}
+
+// newCaptcha issues a login image code (rate limited per IP).
+func (s *Server) newCaptcha(w http.ResponseWriter, r *http.Request) {
+	ip := s.clientIP(r)
+	if ok, _ := s.captchaGen.Allowed(ip); !ok {
+		writeErr(w, 429, "too many requests")
+		return
+	}
+	s.captchaGen.Fail(ip)
+	id, img, ok := s.captchas.New()
+	if !ok {
+		writeErr(w, 429, "too many requests")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, map[string]string{"id": id, "image": img})
+}
+
+func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, u *store.User) {
+	if _, err := s.newSession(w, r, u, false); err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	_ = s.store.TouchLogin(r.Context(), u.ID)
+	s.store.Audit(r.Context(), &u.ID, u.Username, "auth.login", "", s.clientIP(r))
+	writeJSON(w, 200, map[string]any{"mfa": false})
+}
+
+func (s *Server) verify2FA(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Code string `json:"code"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	ip := s.clientIP(r)
+	if ok, _ := s.loginIP.Allowed(ip); !ok {
+		writeErr(w, 429, "too many attempts")
+		return
+	}
+	c, err := r.Cookie(sessionCookie)
+	if err != nil {
+		writeErr(w, 401, "session expired, log in again")
+		return
+	}
+	hash := secure.Hash(c.Value)
+	sess, err := s.store.SessionByHash(r.Context(), hash)
+	if err != nil || !sess.MFAPending {
+		writeErr(w, 401, "session expired, log in again")
+		return
+	}
+	u, err := s.store.UserByID(r.Context(), sess.UserID)
+	if err != nil || u.Disabled {
+		writeErr(w, 401, "session expired, log in again")
+		return
+	}
+	secret, err := s.sealer.Open(u.TOTPSecret)
+	step, ok := auth.VerifyTOTPStep(secret, in.Code)
+	if err != nil || !ok || !s.useTOTPStep(u.ID, step) {
+		s.loginIP.Fail(ip)
+		s.store.Audit(r.Context(), &u.ID, u.Username, "auth.2fa_failed", "", ip)
+		writeErr(w, 401, "invalid code")
+		return
+	}
+	_ = s.store.DeleteSession(r.Context(), hash)
+	s.loginIP.Reset(ip)
+	s.finishLogin(w, r, u)
+}
+
+func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie(sessionCookie); err == nil {
+		_ = s.store.DeleteSession(r.Context(), secure.Hash(c.Value))
+	}
+	s.setSessionCookie(w, r, "", -1)
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func (s *Server) me(w http.ResponseWriter, r *http.Request) {
+	u := userFrom(r.Context())
+	c, _ := r.Cookie(sessionCookie)
+	sess, err := s.store.SessionByHash(r.Context(), secure.Hash(c.Value))
+	if err != nil {
+		writeErr(w, 401, "authentication required")
+		return
+	}
+	ids, err := s.allowedSites(r.Context(), u)
+	if err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	u.SiteIDs = ids
+	writeJSON(w, 200, map[string]any{"user": u, "permissions": auth.Permissions(u.Role), "csrf": sess.CSRF})
+}
+
+func (s *Server) updateMe(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Email string `json:"email"`
+		Theme string `json:"theme"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if !validEmail(in.Email) || (in.Theme != "light" && in.Theme != "dark" && in.Theme != "system") {
+		writeErr(w, 422, "invalid email or theme")
+		return
+	}
+	u := userFrom(r.Context())
+	u.Email, u.Theme = in.Email, in.Theme
+	if err := s.store.UpdateUser(r.Context(), u); err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	writeJSON(w, 200, u)
+}
+
+func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Current string `json:"current"`
+		New     string `json:"new"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	u := userFrom(r.Context())
+	if !auth.VerifyPassword(in.Current, u.PasswordHash) {
+		writeErr(w, 422, "current password is wrong")
+		return
+	}
+	if err := auth.ValidatePassword(in.New); err != nil {
+		writeErr(w, 422, err.Error())
+		return
+	}
+	hash, err := auth.HashPassword(in.New)
+	if err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	if err := s.store.SetPassword(r.Context(), u.ID, hash); err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	// Sign out other devices.
+	_ = s.store.DeleteUserSessions(r.Context(), u.ID, r.Context().Value(ctxSessionHash).(string))
+	s.audit(r, "auth.password_changed", "")
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func (s *Server) setup2FA(w http.ResponseWriter, r *http.Request) {
+	u := userFrom(r.Context())
+	if u.TOTPEnabled {
+		writeErr(w, 409, "two-factor authentication is already enabled")
+		return
+	}
+	secret := auth.NewTOTPSecret()
+	if err := s.store.SetTOTP(r.Context(), u.ID, s.sealer.Seal(secret), false); err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	writeJSON(w, 200, map[string]string{"secret": secret, "url": auth.TOTPURL(PanelName, u.Username, secret)})
+}
+
+func (s *Server) enable2FA(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Code string `json:"code"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	u := userFrom(r.Context())
+	secret, err := s.sealer.Open(u.TOTPSecret)
+	if u.TOTPSecret == "" || err != nil {
+		writeErr(w, 409, "start the setup first")
+		return
+	}
+	if !auth.VerifyTOTP(secret, in.Code) {
+		writeErr(w, 422, "invalid code")
+		return
+	}
+	if err := s.store.SetTOTP(r.Context(), u.ID, u.TOTPSecret, true); err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	s.audit(r, "auth.2fa_enabled", "")
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func (s *Server) disable2FA(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Password string `json:"password"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	u := userFrom(r.Context())
+	if !auth.VerifyPassword(in.Password, u.PasswordHash) {
+		writeErr(w, 422, "password is wrong")
+		return
+	}
+	if err := s.store.SetTOTP(r.Context(), u.ID, "", false); err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	s.audit(r, "auth.2fa_disabled", "")
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func truncate(s string, n int) string {
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
+}
+
+// useTOTPStep rejects a code whose time step was already used by this user (replay).
+func (s *Server) useTOTPStep(userID string, step int64) bool {
+	s.totpMu.Lock()
+	defer s.totpMu.Unlock()
+	if s.totpLast[userID] >= step {
+		return false
+	}
+	s.totpLast[userID] = step
+	return true
+}

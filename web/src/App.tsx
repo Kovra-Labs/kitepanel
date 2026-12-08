@@ -1,0 +1,92 @@
+import { lazy, Suspense, type ReactNode } from 'react'
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router'
+import { AuthProvider, useAuth } from './lib/auth'
+import { BrandingProvider } from './lib/branding'
+import { I18nProvider } from './lib/i18n'
+import { Loading, ToastProvider } from './components/ui'
+import { AppLayout } from './layout/AppLayout'
+import Login from './pages/Login'
+import Dashboard from './pages/Dashboard'
+
+// Secondary pages are split into their own chunks to keep the first load small.
+const Websites = lazy(() => import('./pages/Websites'))
+const SiteDetail = lazy(() => import('./pages/SiteDetail'))
+const Databases = lazy(() => import('./pages/Databases'))
+const Ftp = lazy(() => import('./pages/Ftp'))
+const Backups = lazy(() => import('./pages/Backups'))
+const Cron = lazy(() => import('./pages/Cron'))
+const Terminal = lazy(() => import('./pages/Terminal'))
+const AppStore = lazy(() => import('./pages/AppStore'))
+const Jobs = lazy(() => import('./pages/Jobs'))
+const Categories = lazy(() => import('./pages/Categories'))
+const Users = lazy(() => import('./pages/Users'))
+const Settings = lazy(() => import('./pages/Settings'))
+const Profile = lazy(() => import('./pages/Profile'))
+const Logs = lazy(() => import('./pages/Logs'))
+const Files = lazy(() => import('./pages/Files'))
+const Docker = lazy(() => import('./pages/Docker'))
+const Security = lazy(() => import('./pages/Security'))
+const Waf = lazy(() => import('./pages/Waf'))
+const NotFound = lazy(() => import('./pages/NotFound'))
+
+function RequireAuth({ children }: { children: ReactNode }) {
+  const { me, loading } = useAuth()
+  const loc = useLocation()
+  if (loading) return <Loading />
+  if (!me) return <Navigate to="/login" replace state={{ from: loc.pathname }} />
+  return children
+}
+
+function RequirePerm({ perm, children }: { perm: string; children: ReactNode }) {
+  const { can } = useAuth()
+  return can(perm) ? children : <NotFound />
+}
+
+export default function App() {
+  return (
+    <BrowserRouter>
+      <I18nProvider>
+      <BrandingProvider>
+        <AuthProvider>
+          <ToastProvider>
+            <Suspense fallback={<Loading />}>
+              <Routes>
+                <Route path="/login" element={<Login />} />
+                <Route
+                  element={
+                    <RequireAuth>
+                      <AppLayout />
+                    </RequireAuth>
+                  }
+                >
+                  <Route index element={<Dashboard />} />
+                  <Route path="websites" element={<Websites />} />
+                  <Route path="websites/categories" element={<RequirePerm perm="sites.create"><Categories /></RequirePerm>} />
+                  <Route path="websites/:id" element={<SiteDetail />} />
+                  <Route path="databases" element={<Databases />} />
+                  <Route path="ftp" element={<Ftp />} />
+                  <Route path="backups" element={<RequirePerm perm="backups.manage"><Backups /></RequirePerm>} />
+                  <Route path="cron" element={<Cron />} />
+                  <Route path="terminal" element={<RequirePerm perm="terminal"><Terminal /></RequirePerm>} />
+                  <Route path="apps" element={<AppStore />} />
+                  <Route path="jobs" element={<Jobs />} />
+                  <Route path="profile" element={<Profile />} />
+                  <Route path="users" element={<RequirePerm perm="users.manage"><Users /></RequirePerm>} />
+                  <Route path="settings" element={<RequirePerm perm="settings.manage"><Settings /></RequirePerm>} />
+                  <Route path="logs" element={<Logs />} />
+                  <Route path="files" element={<RequirePerm perm="files"><Files /></RequirePerm>} />
+                  <Route path="docker" element={<RequirePerm perm="docker.manage"><Docker /></RequirePerm>} />
+                  <Route path="security" element={<RequirePerm perm="security.manage"><Security /></RequirePerm>} />
+                  <Route path="waf" element={<RequirePerm perm="waf.manage"><Waf /></RequirePerm>} />
+                  <Route path="audit" element={<Navigate to="/logs?tab=panel" replace />} />
+                  <Route path="*" element={<NotFound />} />
+                </Route>
+              </Routes>
+            </Suspense>
+          </ToastProvider>
+        </AuthProvider>
+      </BrandingProvider>
+      </I18nProvider>
+    </BrowserRouter>
+  )
+}
