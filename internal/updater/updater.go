@@ -45,6 +45,7 @@ type Updater struct {
 	Current string
 	BinPath string
 	Member  string // file in the release tarball that replaces BinPath
+	APIBase string // GitHub API root; tests point it elsewhere
 	client  *http.Client
 }
 
@@ -57,7 +58,7 @@ func New(repo, current string) *Updater {
 func ForMember(repo, current, member string) *Updater {
 	bin, _ := os.Executable()
 	bin, _ = filepath.EvalSymlinks(bin)
-	return &Updater{Repo: repo, Current: current, BinPath: bin, Member: member, client: &http.Client{Timeout: 5 * time.Minute}}
+	return &Updater{Repo: repo, Current: current, BinPath: bin, Member: member, APIBase: "https://api.github.com", client: &http.Client{Timeout: 5 * time.Minute}}
 }
 
 // AgentMember is the agent's file name in the release tarball.
@@ -92,7 +93,7 @@ type ghRelease struct {
 
 // Latest returns the newest release for the channel ("stable" or "beta").
 func (u *Updater) Latest(ctx context.Context, channel string) (*Release, error) {
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/repos/"+u.Repo+"/releases?per_page=20", nil)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u.APIBase+"/repos/"+u.Repo+"/releases?per_page=20", nil)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "KitePanel")
 	res, err := u.client.Do(req)
@@ -168,7 +169,7 @@ func (u *Updater) Reinstall(ctx context.Context) (bool, error) {
 var ErrUnsigned = errors.New("this build has no release public key; self-update is disabled")
 
 func (u *Updater) byTag(ctx context.Context, tag string) (*Release, error) {
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/repos/"+u.Repo+"/releases/tags/"+tag, nil)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u.APIBase+"/repos/"+u.Repo+"/releases/tags/"+tag, nil)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "KitePanel")
 	res, err := u.client.Do(req)

@@ -1,4 +1,4 @@
-import { UpdateMenu } from '../components/panelupdate'
+import { UpdateBanner, UpdateMenu } from '../components/panelupdate'
 import { RepairMenu } from '../components/repair'
 import { DownloadsMenu } from '../components/downloads'
 import { useEffect, useRef, useState } from 'react'
@@ -327,6 +327,7 @@ export function AppLayout() {
         </header>
         <main id="main" className="relative flex flex-1 flex-col overflow-y-auto">
           <div className="w-full min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
+            <UpdateBanner />
             <Outlet />
           </div>
           <Footer />

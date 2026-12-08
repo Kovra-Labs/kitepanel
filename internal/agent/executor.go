@@ -74,9 +74,15 @@ func (e *Executor) Run(ctx context.Context, job protocol.Job) error {
 		e.Log("[dry-run] no changes will be made on this host")
 	}
 	needUpdate := true
-	return e.runSteps(steps, job.Action == catalog.ActionInstall, func(st catalog.Step) error {
+	if err := e.runSteps(steps, job.Action == catalog.ActionInstall, func(st catalog.Step) error {
 		return e.step(ctx, app, env, st, &needUpdate)
-	})
+	}); err != nil {
+		return err
+	}
+	if app.ID == "mysql" && job.Action == catalog.ActionInstall {
+		e.secureMySQLRoot(ctx)
+	}
+	return nil
 }
 
 // runSteps runs a recipe. A failed install takes back the repositories it added, unless its

@@ -1,28 +1,51 @@
-import { useEffect, useState } from 'react'
-import { ArrowUpCircle, Download, Info, RefreshCw, RotateCcw } from 'lucide-react'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import { ArrowUpCircle, Download, Info, PartyPopper, RefreshCw, RotateCcw, X } from 'lucide-react'
 import { api, errorMessage } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { useApi } from '../lib/hooks'
+import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import { duration } from '../lib/format'
-import { Alert, Button, ConfirmModal, CopyField, Modal, cx, useToast } from './ui'
+import { Alert, Button, ConfirmModal, CopyField, IconButton, Modal, cx, useToast } from './ui'
 import { useT } from '../lib/i18n'
 
-const CACHE_KEY = 'kp-update-check'
-const CACHE_MS = 6 * 3600_000
+// One shared update check for the top-bar button and the banner. The panel caches it and
+// pushes "update.available" as soon as a release appears, so nothing is kept in the browser.
+let updateState: UpdateInfo | null = null
+const updateSubs = new Set<() => void>()
 
-async function fetchUpdate(): Promise<UpdateInfo> {
-  const r = await api.get<UpdateInfo>('/system/update')
-  sessionStorage.setItem(CACHE_KEY, JSON.stringify({ at: Date.now(), r }))
+function setUpdate(u: UpdateInfo) {
+  updateState = u
+  updateSubs.forEach((f) => f())
+}
+
+function useUpdateCheck() {
+  return useSyncExternalStore(
+    (cb) => {
+      updateSubs.add(cb)
+      return () => updateSubs.delete(cb)
+    },
+    () => updateState,
+  )
+}
+
+async function fetchUpdate(force = false): Promise<UpdateInfo> {
+  const r = await api.get<UpdateInfo>(force ? '/system/update?force=1' : '/system/update')
+  setUpdate(r)
   return r
 }
 
-function cachedUpdate(): UpdateInfo | null {
-  try {
-    const c = JSON.parse(sessionStorage.getItem(CACHE_KEY) ?? 'null') as { at: number; r: UpdateInfo } | null
-    return c && Date.now() - c.at < CACHE_MS ? c.r : null
-  } catch {
-    return null
-  }
+/** Loads the update state once and follows the panel's update announcements. */
+function useUpdateFeed(allowed: boolean) {
+  const check = useUpdateCheck()
+  useEffect(() => {
+    if (allowed && !updateState) fetchUpdate().catch(() => {})
+  }, [allowed])
+  useRealtimeEvent(
+    useCallback((e: RtEvent) => {
+      if (e.type === 'update.available') setUpdate(e.data as UpdateInfo)
+    }, []),
+  )
+  return check
 }
 
 /** Version button in the top bar: checks for panel updates in the background and opens the update dialog. */
@@ -30,11 +53,8 @@ export function UpdateMenu() {
   const t = useT()
   const { can } = useAuth()
   const allowed = can('panel.update')
-  const [check, setCheck] = useState<UpdateInfo | null>(cachedUpdate)
+  const check = useUpdateFeed(allowed)
   const [open, setOpen] = useState(false)
-  useEffect(() => {
-    if (allowed && !check) fetchUpdate().then(setCheck, () => {})
-  }, [allowed, check])
   if (!allowed) return null
   const available = !!check?.available
   return (
@@ -52,7 +72,7 @@ export function UpdateMenu() {
         <span className={available ? undefined : 'hidden sm:inline'}>{available ? t('Update {version}', { version: check?.release?.version }) : check?.current ? `v${check.current.replace(/^v/, '')}` : t('Updates')}</span>
       </button>
       <Modal open={open} onClose={() => setOpen(false)} title={t('KitePanel updates')} description={t('Signed releases from GitHub. The panel restarts for a few seconds; websites keep running.')}>
-        <UpdatesPanel check={check} setCheck={setCheck} />
+        <UpdatesPanel check={check} />
       </Modal>
     </>
   )
@@ -215,7 +235,7 @@ function AgentStatus({ info, reload }: { info: SystemInfo; reload: () => void })
   )
 }
 
-function UpdatesPanel({ check, setCheck }: { check: UpdateInfo | null; setCheck: (c: UpdateInfo) => void }) {
+function UpdatesPanel({ check }: { check: UpdateInfo | null }) {
   const t = useT()
   const toast = useToast()
   const info = useApi<SystemInfo>('/system/info')
@@ -225,7 +245,7 @@ function UpdatesPanel({ check, setCheck }: { check: UpdateInfo | null; setCheck:
   const runCheck = async () => {
     setChecking(true)
     try {
-      setCheck(await fetchUpdate())
+      await fetchUpdate(true)
     } catch (e) {
       toast('danger', errorMessage(e))
     } finally {
@@ -315,3 +335,131 @@ function UpdatesPanel({ check, setCheck }: { check: UpdateInfo | null; setCheck:
   )
 }
 
+
+type NoteSection = { title: string; items: string[] }
+
+/** Reads release notes in changelog form ("### Fixed" headings with "- item" lines). */
+export function parseNotes(md: string): NoteSection[] {
+  const out: NoteSection[] = []
+  for (const raw of md.split('\n')) {
+    const line = raw.trim()
+    if (line.startsWith('### ')) out.push({ title: line.slice(4).trim(), items: [] })
+    else if (line.startsWith('- ')) {
+      if (!out.length) out.push({ title: '', items: [] })
+      out[out.length - 1].items.push(line.slice(2))
+    }
+  }
+  return out.filter((s) => s.items.length)
+}
+
+function NoteList({ sections, max = 6 }: { sections: NoteSection[]; max?: number }) {
+  let left = max
+  return (
+    <div className="mt-2 space-y-2">
+      {sections.map((sec) => {
+        if (left <= 0) return null
+        const items = sec.items.slice(0, left)
+        left -= items.length
+        return (
+          <div key={sec.title}>
+            {sec.title && <div className={`text-[11px] font-semibold tracking-wide uppercase ${sectionTone[sec.title] ?? 'text-muted'}`}>{sec.title}</div>}
+            <ul className="mt-0.5 list-disc space-y-0.5 pl-5 text-[13px] text-muted">
+              {items.map((it, i) => (
+                <li key={i}>
+                  <Inline text={it} />
+                </li>
+              ))}
+            </ul>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+const DISMISSED_KEY = 'kp-update-dismissed'
+const SEEN_KEY = 'kp-version-seen'
+
+/** Banner above every page: a new release with what is new in it, or what changed after an update. */
+export function UpdateBanner() {
+  const t = useT()
+  const { can } = useAuth()
+  const allowed = can('panel.update')
+  const check = useUpdateFeed(allowed)
+  const changelog = useApi<{ current: string; releases: Release[] }>(allowed ? '/changelog' : null)
+  const [open, setOpen] = useState(false)
+  const [dismissed, setDismissed] = useState(() => localStorage.getItem(DISMISSED_KEY) ?? '')
+  const [seen, setSeen] = useState(() => localStorage.getItem(SEEN_KEY))
+  const current = changelog.data?.current
+
+  useEffect(() => {
+    if (current && seen === null) {
+      localStorage.setItem(SEEN_KEY, current) // first visit: nothing to announce
+      setSeen(current)
+    }
+  }, [current, seen])
+
+  if (!allowed) return null
+  const rel = check?.available ? check.release : undefined
+
+  if (rel && dismissed !== rel.version) {
+    const later = () => {
+      localStorage.setItem(DISMISSED_KEY, rel.version)
+      setDismissed(rel.version)
+    }
+    return (
+      <div role="status" className="mb-6 rounded-xl border border-primary-soft-2 bg-primary-soft p-4">
+        <div className="flex items-start gap-3">
+          <ArrowUpCircle className="mt-0.5 size-5 shrink-0 text-primary-text" aria-hidden />
+          <div className="min-w-0 flex-1">
+            <div className="font-semibold">{t('KitePanel {version} is available', { version: rel.version })}</div>
+            <NoteList sections={parseNotes(rel.notes ?? '')} />
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button size="sm" icon={<Download className="size-3.5" />} onClick={() => setOpen(true)}>
+                {t('Update now')}
+              </Button>
+              <Button size="sm" variant="secondary" onClick={later}>
+                {t('Later')}
+              </Button>
+              <a href={rel.url} target="_blank" rel="noopener noreferrer" className="self-center text-[13px] text-primary-text underline">
+                {t('Release notes')}
+              </a>
+            </div>
+          </div>
+          <IconButton label={t('Close')} onClick={later} className="-mt-1 -mr-1">
+            <X className="size-4" />
+          </IconButton>
+        </div>
+        <Modal open={open} onClose={() => setOpen(false)} title={t('KitePanel updates')} description={t('Signed releases from GitHub. The panel restarts for a few seconds; websites keep running.')}>
+          <UpdatesPanel check={check} />
+        </Modal>
+      </div>
+    )
+  }
+
+  if (current && seen && seen !== current) {
+    const notes = changelog.data?.releases.find((r) => r.version === current)
+    const ok = () => {
+      localStorage.setItem(SEEN_KEY, current)
+      setSeen(current)
+    }
+    return (
+      <div role="status" className="mb-6 rounded-xl border border-border bg-surface p-4">
+        <div className="flex items-start gap-3">
+          <PartyPopper className="mt-0.5 size-5 shrink-0 text-ok-text" aria-hidden />
+          <div className="min-w-0 flex-1">
+            <div className="font-semibold">{t('KitePanel was updated to {version}', { version: current })}</div>
+            {notes && <NoteList sections={notes.sections} />}
+            <Button size="sm" variant="secondary" className="mt-3" onClick={ok}>
+              {t('Got it')}
+            </Button>
+          </div>
+          <IconButton label={t('Close')} onClick={ok} className="-mt-1 -mr-1">
+            <X className="size-4" />
+          </IconButton>
+        </div>
+      </div>
+    )
+  }
+  return null
+}

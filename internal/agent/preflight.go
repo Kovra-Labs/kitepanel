@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -34,6 +35,9 @@ func preflight(ctx context.Context, app *catalog.App) error {
 	if app.ID != "mariadb" && app.ID != "mysql" {
 		return nil
 	}
+	if err := foreignDataDir(app.ID); err != nil {
+		return err
+	}
 	f, err := os.Open(foreignMyCnf)
 	if err != nil {
 		return nil
@@ -50,4 +54,22 @@ func preflight(ctx context.Context, app *catalog.App) error {
 	}
 	return fmt.Errorf("%s from another control panel%s would override the database settings and stop the server from starting. "+
 		"Move it away first: sudo mv %s %s.bak — existing data is not touched", foreignMyCnf, detail, foreignMyCnf, foreignMyCnf)
+}
+
+// mysqlDataDir is where the Debian and Ubuntu packages of MariaDB and MySQL keep their data.
+var mysqlDataDir = "/var/lib/mysql"
+
+// foreignDataDir refuses to install over the other engine's data: MySQL cannot open MariaDB
+// files and the reverse, so the new server would not start. A removed server keeps its data.
+func foreignDataDir(appID string) error {
+	marker, owner := "aria_log_control", "MariaDB" // only MariaDB writes Aria logs
+	if appID == "mariadb" {
+		marker, owner = "mysql.ibd", "MySQL" // MySQL 8+ data dictionary
+	}
+	if _, err := os.Stat(filepath.Join(mysqlDataDir, marker)); err != nil {
+		return nil
+	}
+	return fmt.Errorf("%s still holds %s data, which cannot be opened after the switch, so the database server would not start. "+
+		"Back it up and start empty: sudo mv %s %s.%s.bak && sudo install -d -o mysql -g mysql -m 750 %s",
+		mysqlDataDir, owner, mysqlDataDir, mysqlDataDir, strings.ToLower(owner), mysqlDataDir)
 }

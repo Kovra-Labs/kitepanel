@@ -1,0 +1,75 @@
+package api
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/kitepanel/kitepanel/internal/hub"
+	"github.com/kitepanel/kitepanel/internal/updater"
+)
+
+// updateCheckEvery is how often the panel asks GitHub for a new release.
+const updateCheckEvery = 15 * time.Minute
+
+// updateCache keeps the latest release per process, so a restarted panel checks again at once
+// and never shows an update it has just installed.
+type updateCache struct {
+	mu        sync.Mutex
+	channel   string
+	rel       *updater.Release
+	err       error
+	checkedAt time.Time
+	announced string // newest version already broadcast to the browsers
+}
+
+// latestRelease asks GitHub at most every updateCheckEvery unless forced, and tells open
+// browsers as soon as a newer release appears.
+func (s *Server) latestRelease(ctx context.Context, force bool) (*updater.Release, error) {
+	c := &s.updates
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	channel := s.settings.Get("update_channel")
+	if !force && channel == c.channel && !c.checkedAt.IsZero() && time.Since(c.checkedAt) < updateCheckEvery {
+		return c.rel, c.err
+	}
+	rel, err := s.updater.Latest(ctx, channel)
+	c.channel, c.rel, c.err, c.checkedAt = channel, rel, err, time.Now()
+	if err == nil && s.updater.Newer(rel.Version) && c.announced != rel.Version {
+		c.announced = rel.Version
+		s.hub.Broadcast(hub.Event{Type: "update.available", AdminOnly: true, Data: s.updateInfo(rel)})
+	}
+	return rel, err
+}
+
+func (s *Server) updateInfo(rel *updater.Release) map[string]any {
+	return map[string]any{"current": s.version, "available": s.updater.Newer(rel.Version), "release": rel, "signed": s.updater.Signed()}
+}
+
+func (s *Server) checkUpdate(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	rel, err := s.latestRelease(ctx, r.URL.Query().Get("force") == "1")
+	if err != nil {
+		slog.Warn("update check", "err", err)
+		writeJSON(w, 200, map[string]any{"current": s.version, "available": false, "error": "could not reach the release server"})
+		return
+	}
+	writeJSON(w, 200, s.updateInfo(rel))
+}
+
+// watchUpdates checks for a new release shortly after start and then every updateCheckEvery.
+func (s *Server) watchUpdates(ctx context.Context) {
+	for wait := 20 * time.Second; ; wait = updateCheckEvery {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		cctx, cancel := context.WithTimeout(ctx, time.Minute)
+		_, _ = s.latestRelease(cctx, true)
+		cancel()
+	}
+}

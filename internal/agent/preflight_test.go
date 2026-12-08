@@ -15,10 +15,11 @@ import (
 func noApps(context.Context) []protocol.InstalledApp { return nil }
 
 func TestPreflightForeignMyCnf(t *testing.T) {
-	oldCnf, oldApps := foreignMyCnf, installedApps
-	defer func() { foreignMyCnf, installedApps = oldCnf, oldApps }()
+	oldCnf, oldApps, oldData := foreignMyCnf, installedApps, mysqlDataDir
+	defer func() { foreignMyCnf, installedApps, mysqlDataDir = oldCnf, oldApps, oldData }()
 	foreignMyCnf = filepath.Join(t.TempDir(), "my.cnf")
 	installedApps = noApps
+	mysqlDataDir = t.TempDir()
 	ctx := context.Background()
 	app := catalog.Default.App
 
@@ -118,6 +119,57 @@ func TestRunStepsKeepsSourcesAfterPackagesInstalled(t *testing.T) {
 		}
 		if _, statErr := os.Stat(src); (statErr == nil) != c.kept {
 			t.Errorf("fail at %s: source kept = %v, want %v", c.failAt, statErr == nil, c.kept)
+		}
+	}
+}
+
+func TestForeignDataDir(t *testing.T) {
+	old := mysqlDataDir
+	defer func() { mysqlDataDir = old }()
+	mysqlDataDir = t.TempDir()
+	if foreignDataDir("mysql") != nil || foreignDataDir("mariadb") != nil {
+		t.Fatal("empty data folder must pass")
+	}
+	os.WriteFile(filepath.Join(mysqlDataDir, "aria_log_control"), nil, 0o600)
+	if err := foreignDataDir("mysql"); err == nil || !strings.Contains(err.Error(), "MariaDB") {
+		t.Fatalf("mysql over mariadb data: %v", err)
+	}
+	if err := foreignDataDir("mariadb"); err != nil {
+		t.Fatalf("mariadb reinstall over its own data must pass: %v", err)
+	}
+	os.Remove(filepath.Join(mysqlDataDir, "aria_log_control"))
+	os.WriteFile(filepath.Join(mysqlDataDir, "mysql.ibd"), nil, 0o600)
+	if err := foreignDataDir("mariadb"); err == nil || !strings.Contains(err.Error(), "MySQL") {
+		t.Fatalf("mariadb over mysql data: %v", err)
+	}
+	if err := foreignDataDir("mysql"); err != nil {
+		t.Fatalf("mysql reinstall over its own data must pass: %v", err)
+	}
+}
+
+func TestSecureMySQLRoot(t *testing.T) {
+	old := mysqlRoot
+	defer func() { mysqlRoot = old }()
+	for _, c := range []struct {
+		login string
+		alter bool
+	}{
+		{"auth_socket\t0\n", false},           // already socket
+		{"caching_sha2_password\t0\n", false}, // has a password: leave it
+		{"caching_sha2_password\t1\n", true},  // no password: lock it
+	} {
+		var queries []string
+		mysqlRoot = func(_ context.Context, q string) (string, error) {
+			queries = append(queries, q)
+			if q == rootLoginQuery {
+				return c.login, nil
+			}
+			return "", nil
+		}
+		(&Executor{Log: func(string) {}}).secureMySQLRoot(context.Background())
+		altered := strings.Contains(strings.Join(queries, ";"), "IDENTIFIED WITH auth_socket")
+		if altered != c.alter {
+			t.Errorf("%q: altered = %v", c.login, altered)
 		}
 	}
 }

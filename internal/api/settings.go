@@ -193,18 +193,6 @@ func (s *Server) localAgentVersion(ctx context.Context) string {
 	return ""
 }
 
-func (s *Server) checkUpdate(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-	defer cancel()
-	rel, err := s.updater.Latest(ctx, s.settings.Get("update_channel"))
-	if err != nil {
-		slog.Warn("update check", "err", err)
-		writeJSON(w, 200, map[string]any{"current": s.version, "available": false, "error": "could not reach the release server"})
-		return
-	}
-	writeJSON(w, 200, map[string]any{"current": s.version, "available": s.updater.Newer(rel.Version), "release": rel, "signed": s.updater.Signed()})
-}
-
 func (s *Server) applyUpdate(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
 	defer cancel()
@@ -264,6 +252,7 @@ func (s *Server) restartSoon() {
 
 // StartWorkers runs periodic jobs: upstream version checks, auto-updates and housekeeping.
 func (s *Server) StartWorkers(ctx context.Context) {
+	go s.watchUpdates(ctx)
 	go func() {
 		time.Sleep(10 * time.Second)
 		for {

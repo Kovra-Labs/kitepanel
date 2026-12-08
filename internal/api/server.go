@@ -48,6 +48,7 @@ type Server struct {
 	totpMu      sync.Mutex
 	totpLast    map[string]int64
 	repair      repairTracker
+	updates     updateCache
 	cronDirty   atomic.Bool // a cron change could not reach the agent yet
 	web         fs.FS
 	// Shutdown is called after a successful self-update so systemd restarts the new binary.

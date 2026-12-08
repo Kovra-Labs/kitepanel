@@ -1506,6 +1506,11 @@ const id: Record<string, string> = {
   'this job cannot be retried': 'job ini tidak bisa diulang',
   'an App Store job is still running: wait for it or stop it first': 'masih ada job App Store yang berjalan: tunggu atau hentikan dulu',
   'the agent is older than 0.6.4 and must be updated once by hand': 'agent lebih lama dari 0.6.4 dan harus diperbarui manual sekali',
+  // Update banner
+  'KitePanel {version} is available': 'KitePanel {version} sudah tersedia',
+  'KitePanel was updated to {version}': 'KitePanel sudah diperbarui ke {version}',
+  Later: 'Nanti',
+  'Got it': 'Mengerti',
 }
 
 export default id

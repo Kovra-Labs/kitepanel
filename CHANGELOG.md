@@ -9,6 +9,16 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.6.8] - 2026-12-08
+
+### Added
+- **Update banner**: when a new release is published, every open panel shows it within 15 minutes, without a reload, with what is new in it and *Update now* / *Later*. After an update the banner shows what changed in the new version once.
+
+### Fixed
+- After updating and restarting, the top bar could keep offering the update that had just been installed (the browser kept an old check for hours). The check is now kept by the panel itself, so a restarted panel only offers newer versions.
+- Installing MySQL or MariaDB stops with a clear message when `/var/lib/mysql` still holds the other server's data, which it cannot open; the message shows how to back it up and start empty.
+- After installing MySQL, a root user without a password is switched to socket login (`auth_socket`), so only the server's root user can log in as the database root.
+
 ## [0.6.7] - 2026-12-08
 
 ### Fixed
