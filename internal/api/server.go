@@ -185,6 +185,8 @@ func (s *Server) Handler() http.Handler {
 	p("PUT /api/apps/{app}/{version}/file", auth.PermAppsManage, s.putAppFile)
 	a("GET /api/jobs", s.listJobs)
 	a("GET /api/jobs/{id}", s.getJob)
+	p("GET /api/downloads", auth.PermAppsManage, s.listDownloads)
+	p("POST /api/jobs/{id}/control", auth.PermAppsManage, s.controlJob)
 
 	p("GET /api/users", auth.PermUsersManage, s.listUsers)
 	p("POST /api/users", auth.PermUsersManage, s.createUser)
@@ -199,6 +201,7 @@ func (s *Server) Handler() http.Handler {
 	p("GET /api/system/update", auth.PermPanelUpdate, s.checkUpdate)
 	p("POST /api/system/update", auth.PermPanelUpdate, s.applyUpdate)
 	p("POST /api/system/rollback", auth.PermPanelUpdate, s.rollback)
+	p("POST /api/system/agent-update", auth.PermPanelUpdate, s.agentUpdate)
 
 	// Logs: the same handlers serve the panel (session) and the public API (read-only API keys).
 	logRoutes := map[string]http.HandlerFunc{

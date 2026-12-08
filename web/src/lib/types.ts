@@ -121,7 +121,7 @@ export interface Catalog {
   checked_at: number
 }
 
-export type JobStatus = 'queued' | 'running' | 'success' | 'failed'
+export type JobStatus = 'queued' | 'running' | 'paused' | 'success' | 'failed' | 'stopped'
 
 export interface Job {
   id: string
@@ -135,6 +135,8 @@ export interface Job {
   error: string
   created_at: number
   finished_at: number | null
+  /** Current "[i/n] step" of an open App Store job. */
+  step?: string
 }
 
 export interface MetricPoint {

@@ -1,5 +1,6 @@
 import { UpdateMenu } from '../components/panelupdate'
 import { RepairMenu } from '../components/repair'
+import { DownloadsMenu } from '../components/downloads'
 import { useEffect, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import {
@@ -319,6 +320,7 @@ export function AppLayout() {
           <div className="flex-1" />
           <LiveIndicator />
           <UpdateMenu />
+          <DownloadsMenu />
           <RepairMenu />
           <ThemeMenu />
           <UserMenu />

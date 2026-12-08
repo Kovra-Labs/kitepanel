@@ -1071,3 +1071,26 @@ func (j *FullBackupJob) Validate(restore bool) error {
 	}
 	return nil
 }
+
+// ActionAgentUpdate replaces the agent binary with a signed release; the agent then restarts.
+const ActionAgentUpdate = "agent.update"
+
+var (
+	repoRe   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$`)
+	semverRe = regexp.MustCompile(`^\d{1,4}\.\d{1,4}\.\d{1,4}$`)
+)
+
+type AgentUpdate struct {
+	Repo    string `json:"repo"`    // GitHub owner/repo
+	Version string `json:"version"` // MAJOR.MINOR.PATCH, without "v"
+}
+
+func (u *AgentUpdate) Validate() error {
+	if !repoRe.MatchString(u.Repo) || strings.Contains(u.Repo, "..") {
+		return errors.New("invalid repository")
+	}
+	if !semverRe.MatchString(u.Version) {
+		return errors.New("invalid version")
+	}
+	return nil
+}

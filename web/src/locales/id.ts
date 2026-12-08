@@ -1473,6 +1473,39 @@ const id: Record<string, string> = {
   'Enable firewall': 'Aktifkan firewall',
   'Disable firewall': 'Matikan firewall',
   '{n} per minute': '{n} per menit',
+  // Downloads, job control and agent updates
+  Downloads: 'Unduhan',
+  'Downloads ({n} active)': 'Unduhan ({n} aktif)',
+  'Installs, updates and removals from the App Store.': 'Instalasi, update, dan penghapusan dari App Store.',
+  'No downloads yet': 'Belum ada unduhan',
+  'Software you install from the App Store appears here.': 'Software yang kamu pasang dari App Store muncul di sini.',
+  'A paused job keeps the package manager locked: other installs wait until you resume or stop it.': 'Job yang dijeda tetap mengunci package manager: instalasi lain menunggu sampai kamu melanjutkan atau menghentikannya.',
+  Pause: 'Jeda',
+  Uninstall: 'Uninstall',
+  'Show log': 'Lihat log',
+  'Stop this job?': 'Hentikan job ini?',
+  'Uninstall {name}?': 'Uninstall {name}?',
+  'The running command is ended. Packages that were half installed are finished with their existing config, so the package manager keeps working. You can start the job again later.':
+    'Perintah yang berjalan dihentikan. Paket yang setengah terpasang diselesaikan dengan konfigurasi yang ada, sehingga package manager tetap berfungsi. Kamu bisa memulai job ini lagi nanti.',
+  'The software is removed from the server, the same as Remove in the App Store. Databases and website files are not deleted.':
+    'Software dihapus dari server, sama seperti Hapus di App Store. Database dan file website tidak dihapus.',
+  'Update kite-agent to': 'Update kite-agent ke',
+  'Update agent': 'Update agent',
+  'Server agent {version}': 'Agent server {version}',
+  'The server agent is offline.': 'Agent server sedang offline.',
+  'The server agent runs {agent}, the panel {panel}.': 'Agent server versi {agent}, panel versi {panel}.',
+  'Server agent updated to {version}': 'Agent server diperbarui ke {version}',
+  'The server agent ({agent}) is too old to update itself. Run this once on the server; later updates happen from the panel.':
+    'Agent server ({agent}) terlalu lama untuk memperbarui dirinya sendiri. Jalankan ini sekali di server; update berikutnya cukup dari panel.',
+  'The server agent is updated first, then the panel restarts for a few seconds. Websites keep running.':
+    'Agent server diperbarui lebih dulu, lalu panel restart beberapa detik. Website tetap berjalan.',
+  'the job cannot be paused now': 'job tidak bisa dijeda sekarang',
+  'the job cannot be resumed now': 'job tidak bisa dilanjutkan sekarang',
+  'the job cannot be stopped now': 'job tidak bisa dihentikan sekarang',
+  'the job is still running': 'job masih berjalan',
+  'this job cannot be retried': 'job ini tidak bisa diulang',
+  'an App Store job is still running: wait for it or stop it first': 'masih ada job App Store yang berjalan: tunggu atau hentikan dulu',
+  'the agent is older than 0.6.4 and must be updated once by hand': 'agent lebih lama dari 0.6.4 dan harus diperbarui manual sekali',
 }
 
 export default id

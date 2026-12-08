@@ -4,7 +4,7 @@ import { api, errorMessage } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { useApi } from '../lib/hooks'
 import { duration } from '../lib/format'
-import { Alert, Button, ConfirmModal, Modal, cx, useToast } from './ui'
+import { Alert, Button, ConfirmModal, CopyField, Modal, cx, useToast } from './ui'
 import { useT } from '../lib/i18n'
 
 const CACHE_KEY = 'kp-update-check'
@@ -139,10 +139,86 @@ function WhatsNew() {
 
 const major = (v: string) => Number(v.replace(/^v/, '').split('.')[0])
 
+/** Compares "1.2.3" style versions; a "-suffix" sorts before the release (like the server). */
+export function compareVersions(a: string, b: string) {
+  const [an, ap = ''] = a.replace(/^v/, '').split('-')
+  const [bn, bp = ''] = b.replace(/^v/, '').split('-')
+  const x = an.split('.').map(Number)
+  const y = bn.split('.').map(Number)
+  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0) ? 1 : -1
+  if (ap === bp) return 0
+  return ap === '' ? 1 : bp === '' ? -1 : ap > bp ? 1 : -1
+}
+
+interface SystemInfo {
+  version: string
+  uptime: number
+  signed_updates: boolean
+  update_repo: string
+  go: string
+  arch: string
+  agent_version: string
+  agent_self_update: string
+}
+
+/** Shows the agent version and brings an older agent up to the panel's version. */
+function AgentStatus({ info, reload }: { info: SystemInfo; reload: () => void }) {
+  const t = useT()
+  const toast = useToast()
+  const [busy, setBusy] = useState(false)
+  const panel = info.version.replace(/-dev$/, '')
+  if (!info.agent_version) return <Alert tone="warn">{t('The server agent is offline.')}</Alert>
+  if (compareVersions(info.agent_version, panel) >= 0) return null
+  if (compareVersions(info.agent_version, info.agent_self_update) < 0) {
+    const base = `https://github.com/${info.update_repo}/releases/download/v${panel}/kitepanel_linux_${info.arch}.tar.gz`
+    const cmd = [
+      `cd /tmp && curl -fsSLO ${base} \\`,
+      `  && curl -fsSL ${base}.sha256 | sed 's/$/  kitepanel_linux_${info.arch}.tar.gz/' | sha256sum -c - \\`,
+      `  && tar -xzf kitepanel_linux_${info.arch}.tar.gz kite-agent-linux-${info.arch} \\`,
+      `  && sudo install -o root -g root -m 0755 kite-agent-linux-${info.arch} /opt/kitepanel/bin/kite-agent \\`,
+      `  && sudo systemctl restart kite-agent`,
+    ].join('\n')
+    return (
+      <Alert tone="warn">
+        <div className="space-y-2">
+          <p>{t('The server agent ({agent}) is too old to update itself. Run this once on the server; later updates happen from the panel.', { agent: info.agent_version })}</p>
+          <CopyField value={cmd} multiline />
+        </div>
+      </Alert>
+    )
+  }
+  return (
+    <Alert tone="info">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <span>{t('The server agent runs {agent}, the panel {panel}.', { agent: info.agent_version, panel })}</span>
+        <Button
+          size="sm"
+          loading={busy}
+          disabled={!info.signed_updates}
+          onClick={async () => {
+            setBusy(true)
+            try {
+              await api.post('/system/agent-update')
+              toast('ok', t('Server agent updated to {version}', { version: panel }))
+              reload()
+            } catch (e) {
+              toast('danger', errorMessage(e))
+            } finally {
+              setBusy(false)
+            }
+          }}
+        >
+          {t('Update agent')}
+        </Button>
+      </div>
+    </Alert>
+  )
+}
+
 function UpdatesPanel({ check, setCheck }: { check: UpdateInfo | null; setCheck: (c: UpdateInfo) => void }) {
   const t = useT()
   const toast = useToast()
-  const info = useApi<{ version: string; uptime: number; signed_updates: boolean; update_repo: string; go: string; arch: string }>('/system/info')
+  const info = useApi<SystemInfo>('/system/info')
   const [checking, setChecking] = useState(false)
   const [confirm, setConfirm] = useState<'update' | 'rollback' | null>(null)
 
@@ -182,6 +258,7 @@ function UpdatesPanel({ check, setCheck }: { check: UpdateInfo | null; setCheck:
               {t('{go} · {arch} · up {duration} · source github.com/{update_repo}', { go: info.data.go, arch: info.data.arch, duration: duration(info.data.uptime), update_repo: info.data.update_repo })}
             </div>
           )}
+          {info.data?.agent_version && <div className="text-xs text-subtle">{t('Server agent {version}', { version: info.data.agent_version })}</div>}
         </div>
         <div className="flex gap-2">
           <Button variant="secondary" icon={<RotateCcw className="size-4" />} onClick={() => setConfirm('rollback')}>
@@ -192,6 +269,7 @@ function UpdatesPanel({ check, setCheck }: { check: UpdateInfo | null; setCheck:
           </Button>
         </div>
       </div>
+      {info.data && <AgentStatus info={info.data} reload={info.reload} />}
       {info.data && !info.data.signed_updates && <Alert tone="warn">{t('This is an unsigned development build, so self-update is disabled. Official release builds verify every update with an ed25519 signature.')}</Alert>}
       {check?.error && <Alert tone="warn">{check.error}</Alert>}
       {check && !check.error && !check.available && <Alert tone="ok">{t('You are on the latest version.')}</Alert>}
@@ -218,7 +296,11 @@ function UpdatesPanel({ check, setCheck }: { check: UpdateInfo | null; setCheck:
         open={!!confirm}
         title={confirm === 'update' ? t('Update KitePanel?') : t('Roll back to the previous version?')}
         confirmLabel={confirm === 'update' ? t('Update & restart') : t('Roll back & restart')}
-        message={t('The panel restarts for a few seconds. Agents reconnect automatically and running servers are not affected.')}
+        message={
+          confirm === 'update'
+            ? t('The server agent is updated first, then the panel restarts for a few seconds. Websites keep running.')
+            : t('The panel restarts for a few seconds. Agents reconnect automatically and running servers are not affected.')
+        }
         onClose={() => setConfirm(null)}
         onConfirm={async () => {
           try {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { CheckCircle2, CircleDashed, Loader2, XCircle } from 'lucide-react'
+import { CheckCircle2, CircleDashed, CirclePause, CircleStop, Loader2, XCircle } from 'lucide-react'
 import { api } from '../lib/api'
 import { useApi } from '../lib/hooks'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
@@ -8,11 +8,13 @@ import type { Job, JobStatus } from '../lib/types'
 import { Badge, EmptyState, Loading, Modal, Table } from './ui'
 import { tt, useT } from '../lib/i18n'
 
-const statusMap: Record<JobStatus, { tone: 'neutral' | 'primary' | 'ok' | 'danger'; icon: typeof CheckCircle2; label: string }> = {
+const statusMap: Record<JobStatus, { tone: 'neutral' | 'primary' | 'ok' | 'danger' | 'warn'; icon: typeof CheckCircle2; label: string }> = {
   queued: { tone: 'neutral', icon: CircleDashed, label: 'Queued' },
   running: { tone: 'primary', icon: Loader2, label: 'Running' },
+  paused: { tone: 'warn', icon: CirclePause, label: 'Paused' },
   success: { tone: 'ok', icon: CheckCircle2, label: 'Success' },
   failed: { tone: 'danger', icon: XCircle, label: 'Failed' },
+  stopped: { tone: 'neutral', icon: CircleStop, label: 'Stopped' },
 }
 
 export function JobStatusBadge({ status }: { status: JobStatus }) {
@@ -26,7 +28,7 @@ export function JobStatusBadge({ status }: { status: JobStatus }) {
 }
 
 // Server job titles are "<action> <target>": translate the action part.
-const titlePrefixes = ['Reset password of FTP account', 'Restore full server backup', 'Publish database tools on port', 'Issue wildcard SSL for', 'Reset password of', 'Create FTP account', 'Delete FTP account', 'Create database', 'Delete database', 'Create website', 'Delete website', 'Update website', 'Issue SSL for', 'Pull images for', 'Run cron job', 'Restart app', 'Start app', 'Stop app', 'Build app', 'Back up', 'Configure', 'Restore', 'Edit', 'Pull']
+const titlePrefixes = ['Update kite-agent to', 'Reset password of FTP account', 'Restore full server backup', 'Publish database tools on port', 'Issue wildcard SSL for', 'Reset password of', 'Create FTP account', 'Delete FTP account', 'Create database', 'Delete database', 'Create website', 'Delete website', 'Update website', 'Issue SSL for', 'Pull images for', 'Run cron job', 'Restart app', 'Start app', 'Stop app', 'Build app', 'Back up', 'Configure', 'Restore', 'Edit', 'Pull']
 function translateTitle(s: string) {
   if (tt(s) !== s) return tt(s)
   const full = /^Full server backup \((\d+) websites, (\d+) databases\)$/.exec(s)
@@ -69,7 +71,7 @@ export function JobLogModal({ jobId, onClose }: { jobId: string | null; onClose:
         setLines((l) => [...l.slice(-4000), d.line!])
         setJob((j) => (j && j.status === 'queued' ? { ...j, status: 'running' } : j))
       }
-      if (e.type === 'job.done' && d.id === jobId) setJob((j) => (j ? { ...j, ...(d as Job), output: j.output } : j))
+      if ((e.type === 'job.done' || e.type === 'job.state') && d.id === jobId) setJob((j) => (j ? { ...j, ...(d as Job), output: j.output } : j))
     },
     [jobId],
   )
@@ -105,7 +107,7 @@ export function JobsTable({ siteId }: { siteId?: string }) {
   const [open, setOpen] = useState<string | null>(null)
   const onEvent = useCallback(
     (e: RtEvent) => {
-      if ((e.type === 'job.created' || e.type === 'job.done') && (!siteId || (e.data as Job).site_id === siteId)) reload()
+      if ((e.type === 'job.created' || e.type === 'job.done' || e.type === 'job.state') && (!siteId || (e.data as Job).site_id === siteId)) reload()
     },
     [siteId, reload],
   )

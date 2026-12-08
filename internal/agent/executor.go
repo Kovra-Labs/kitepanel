@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/kitepanel/kitepanel/internal/catalog"
@@ -220,6 +221,9 @@ func dpkgInstalled(ctx context.Context, pkg string) bool {
 // or leftover config makes apt fail with "end of file on stdin at conffile prompt".
 var dpkgKeepConfig = []string{"-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"}
 
+// outputGrace is how long output is still read after a command has exited.
+var outputGrace = 15 * time.Second
+
 func (e *Executor) cmd(ctx context.Context, name string, args ...string) error {
 	if name == "apt-get" {
 		args = append(slices.Clone(dpkgKeepConfig), args...)
@@ -236,25 +240,61 @@ func (e *Executor) cmdEnv(ctx context.Context, env []string, name string, args .
 	if e.DryRun {
 		return nil
 	}
+	ctl := jobCtlFrom(ctx)
+	if ctl != nil {
+		if err := ctl.waitResumed(ctx); err != nil {
+			return err
+		}
+	}
 	c := exec.CommandContext(ctx, name, args...)
 	c.Env = env
-	pr, pw := io.Pipe()
-	c.Stdout, c.Stderr = pw, pw
-	if err := c.Start(); err != nil {
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	var force *time.Timer
+	c.Cancel = func() error {
+		force = killGroup(c.Process.Pid)
+		return nil
+	}
+	// A real pipe (not io.Pipe): Wait returns when the command exits, even if a daemon started
+	// by a package script inherited the pipe. The pipe stays open and drained, so that daemon
+	// never gets SIGPIPE; only waiting for its output stops after outputGrace.
+	pr, pw, err := os.Pipe()
+	if err != nil {
 		return err
+	}
+	c.Stdout, c.Stderr = pw, pw
+	err = c.Start()
+	pw.Close() // the child holds its own copy
+	if err != nil {
+		pr.Close()
+		return err
+	}
+	if ctl != nil {
+		ctl.add(c.Process.Pid)
+		defer ctl.remove(c.Process.Pid)
 	}
 	done := make(chan struct{})
 	go func() {
+		defer pr.Close()
 		sc := bufio.NewScanner(pr)
 		sc.Buffer(make([]byte, 64*1024), 1024*1024)
 		for sc.Scan() {
 			e.Log(sc.Text())
 		}
 		close(done)
+		_, _ = io.Copy(io.Discard, pr) // after an over-long line: keep draining so writers never block
 	}()
-	err := c.Wait()
-	pw.Close()
-	<-done
+	err = c.Wait()
+	if force != nil {
+		force.Stop()
+	}
+	select {
+	case <-done:
+	case <-time.After(outputGrace):
+		e.Log("(a background process keeps the output open; not waiting for it)")
+	}
+	if ctl != nil && ctl.Stopped() {
+		return errStopped
+	}
 	return err
 }
 

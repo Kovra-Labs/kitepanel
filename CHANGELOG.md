@@ -9,6 +9,15 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.6.4] - 2026-12-08
+
+### Added
+- **Downloads** (download icon in the top bar, admins): every App Store install, update and removal with its current step. **Pause** freezes the running install, **Start** resumes it or runs a failed or stopped one again, **Stop** ends it and finishes half-installed packages so apt keeps working, **Uninstall** removes software that was installed. A paused install keeps the package manager locked, so other installs wait.
+- **The server agent updates itself**: *Update now* first updates the agent to the same signed release (checked with the same ed25519 key, downgrades refused), then the panel. The update dialog shows the agent version and offers *Update agent* when it is behind. Agents older than 0.6.4 must be updated by hand once; the dialog shows the command.
+
+### Fixed
+- Some App Store installs (for example MariaDB) never finished: a service started by the package kept the install's output open, and the agent waited for it forever. The agent now stops waiting once the command has exited, without disturbing the service.
+
 ## [0.6.3] - 2026-12-08
 
 ### Fixed

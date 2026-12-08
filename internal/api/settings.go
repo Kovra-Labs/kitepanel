@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"github.com/kitepanel/kitepanel"
 	"log/slog"
 	"net"
@@ -181,7 +182,15 @@ func (s *Server) listAudit(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) systemInfo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"version": s.version, "go": runtime.Version(), "os": runtime.GOOS, "arch": runtime.GOARCH,
-		"uptime": int64(time.Since(s.started).Seconds()), "signed_updates": updater.PublicKey != "", "update_repo": s.cfg.UpdateRepo})
+		"uptime": int64(time.Since(s.started).Seconds()), "signed_updates": updater.PublicKey != "", "update_repo": s.cfg.UpdateRepo,
+		"agent_version": s.localAgentVersion(r.Context()), "agent_self_update": minSelfUpdateAgent})
+}
+
+func (s *Server) localAgentVersion(ctx context.Context) string {
+	if sv, ok := s.local(ctx); ok {
+		return s.hub.AgentVersion(sv.ID)
+	}
+	return ""
 }
 
 func (s *Server) checkUpdate(w http.ResponseWriter, r *http.Request) {
@@ -197,7 +206,7 @@ func (s *Server) checkUpdate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) applyUpdate(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
 	defer cancel()
 	rel, err := s.updater.Latest(ctx, s.settings.Get("update_channel"))
 	if err != nil {
@@ -208,13 +217,28 @@ func (s *Server) applyUpdate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 409, "already on the latest version")
 		return
 	}
+	// The agent goes first: if it cannot update, the panel stays on the version that matches it.
+	agentManual := false
+	if err := s.updateAgent(ctx, actorID(r), rel.Version); err != nil {
+		var c errConflict
+		switch {
+		case errors.Is(err, errAgentBusy):
+			writeAgentErr(w, err)
+			return
+		case errors.Is(err, errAgentTooOld), errors.As(err, &c): // too old, offline or not enrolled
+			agentManual = true
+		default:
+			writeAgentErr(w, err)
+			return
+		}
+	}
 	if err := s.updater.Apply(ctx, rel); err != nil {
 		slog.Error("update failed", "err", err)
 		writeErr(w, 500, "update failed, the current version was kept (see panel log)")
 		return
 	}
 	s.audit(r, "panel.updated", s.version+" -> "+rel.Version)
-	writeJSON(w, 200, map[string]any{"ok": true, "version": rel.Version, "restarting": true})
+	writeJSON(w, 200, map[string]any{"ok": true, "version": rel.Version, "restarting": true, "agent_manual": agentManual})
 	s.restartSoon()
 }
 

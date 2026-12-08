@@ -54,6 +54,22 @@ type Job struct {
 	Error      string  `json:"error"`
 	CreatedAt  int64   `json:"created_at"`
 	FinishedAt *int64  `json:"finished_at"`
+	Step       string  `json:"step,omitempty"` // last "==> [i/n] ..." line of an open job
+}
+
+// Job states: queued, running and paused are open; success, failed and stopped are final.
+const (
+	JobQueued  = "queued"
+	JobRunning = "running"
+	JobPaused  = "paused"
+	JobSuccess = "success"
+	JobFailed  = "failed"
+	JobStopped = "stopped"
+)
+
+// JobOpen reports whether a job can still change.
+func JobOpen(status string) bool {
+	return status == JobQueued || status == JobRunning || status == JobPaused
 }
 
 func (s *Store) CreateJob(ctx context.Context, j *Job) error {
@@ -79,17 +95,21 @@ func (s *Store) AppendJobOutput(ctx context.Context, id string, line string) err
 }
 
 func (s *Store) FinishJob(ctx context.Context, id string, ok bool, errMsg string) error {
-	status := "success"
+	status := JobSuccess
 	if !ok {
-		status = "failed"
+		status = JobFailed
 	}
+	return s.FinishJobAs(ctx, id, status, errMsg)
+}
+
+func (s *Store) FinishJobAs(ctx context.Context, id, status, errMsg string) error {
 	_, err := s.DB.ExecContext(ctx, `UPDATE jobs SET status=?, error=?, finished_at=? WHERE id=?`, status, errMsg, now(), id)
 	return err
 }
 
 // FailRunningJobs marks jobs of a disconnected server as failed.
 func (s *Store) FailRunningJobs(ctx context.Context, serverID string, reason string) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE jobs SET status='failed', error=?, finished_at=? WHERE server_id=? AND status IN ('queued','running')`, reason, now(), serverID)
+	_, err := s.DB.ExecContext(ctx, `UPDATE jobs SET status='failed', error=?, finished_at=? WHERE server_id=? AND status IN ('queued','running','paused')`, reason, now(), serverID)
 	return err
 }
 
@@ -132,6 +152,47 @@ func (s *Store) ListJobs(ctx context.Context, allowSites []string, siteID string
 		out = append(out, j)
 	}
 	return out, rows.Err()
+}
+
+// ListAppJobs returns the latest App Store and agent update jobs, with the current step of open ones.
+func (s *Store) ListAppJobs(ctx context.Context, limit int) ([]*Job, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT id, server_id, user_id, action, params, status, error, created_at, finished_at,
+		CASE WHEN status IN ('queued','running','paused') THEN substr(output, -8192) ELSE '' END
+		FROM jobs WHERE action LIKE 'app.%' OR action = 'agent.update' ORDER BY created_at DESC, id DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []*Job{}
+	for rows.Next() {
+		j := &Job{}
+		var uid sql.NullString
+		var fin sql.NullInt64
+		var tail string
+		if err := rows.Scan(&j.ID, &j.ServerID, &uid, &j.Action, &j.Params, &j.Status, &j.Error, &j.CreatedAt, &fin, &tail); err != nil {
+			return nil, err
+		}
+		if uid.Valid {
+			j.UserID = &uid.String
+		}
+		if fin.Valid {
+			j.FinishedAt = &fin.Int64
+		}
+		j.Step = lastStep(tail)
+		out = append(out, j)
+	}
+	return out, rows.Err()
+}
+
+// lastStep finds the newest "==> [i/n] ..." progress line in a job log.
+func lastStep(log string) string {
+	lines := strings.Split(log, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if l := strings.TrimSpace(lines[i]); strings.HasPrefix(l, "==> [") {
+			return l[len("==> "):]
+		}
+	}
+	return ""
 }
 
 func (s *Store) JobByID(ctx context.Context, id string) (*Job, error) {

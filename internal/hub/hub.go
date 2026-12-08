@@ -131,6 +131,21 @@ func (h *Hub) Dispatch(serverID, jobID string, job protocol.Job) error {
 	return h.send(serverID, protocol.TypeJob, jobID, job)
 }
 
+// Control asks the agent to pause, resume or stop a job.
+func (h *Hub) Control(serverID, jobID, action string) error {
+	return h.send(serverID, protocol.TypeJobCtl, jobID, protocol.JobControl{Action: action})
+}
+
+// AgentVersion is the version the connected agent reported, or "" when offline.
+func (h *Hub) AgentVersion(serverID string) string {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if a := h.agents[serverID]; a != nil {
+		return a.hello.AgentVersion
+	}
+	return ""
+}
+
 func (h *Hub) send(serverID string, typ string, id string, data any) error {
 	msg, err := protocol.Encode(typ, id, data)
 	if err != nil {
@@ -348,11 +363,21 @@ func (h *Hub) handleAgent(ctx context.Context, a *agentConn, ip string, env prot
 			return
 		}
 		line := trunc(l.Line, 4096)
-		if j.Status == "queued" {
-			_ = h.store.SetJobStatus(ctx, env.ID, "running")
+		if j.Status == store.JobQueued {
+			_ = h.store.SetJobStatus(ctx, env.ID, store.JobRunning)
 		}
 		_ = h.store.AppendJobOutput(ctx, env.ID, line)
 		h.Broadcast(JobEvent("job.log", j, map[string]any{"job_id": env.ID, "line": line}))
+	case protocol.TypeJobState:
+		var st protocol.JobState
+		j := h.activeJob(ctx, env.ID, id)
+		if j == nil || json.Unmarshal(env.Data, &st) != nil || !store.JobOpen(st.State) || st.State == j.Status {
+			return
+		}
+		_ = h.store.SetJobStatus(ctx, env.ID, st.State)
+		j.Status = st.State
+		j.Output = ""
+		h.Broadcast(JobEvent("job.state", j, j))
 	case protocol.TypeJobResult:
 		var r protocol.JobResult
 		if h.activeJob(ctx, env.ID, id) == nil || json.Unmarshal(env.Data, &r) != nil {
@@ -361,7 +386,12 @@ func (h *Hub) handleAgent(ctx context.Context, a *agentConn, ip string, env prot
 		if len(r.Data) > 4096 {
 			r.Data = nil
 		}
-		_ = h.store.FinishJob(ctx, env.ID, r.OK, trunc(r.Error, 2048))
+		switch {
+		case r.Stopped:
+			_ = h.store.FinishJobAs(ctx, env.ID, store.JobStopped, trunc(r.Error, 2048))
+		default:
+			_ = h.store.FinishJob(ctx, env.ID, r.OK, trunc(r.Error, 2048))
+		}
 		if j, err := h.store.JobByID(ctx, env.ID); err == nil {
 			if h.OnJobDone != nil {
 				h.OnJobDone(ctx, j, r)
@@ -412,7 +442,7 @@ func (h *Hub) handleAgent(ctx context.Context, a *agentConn, ip string, env prot
 // cannot write to another server's or a finished job.
 func (h *Hub) activeJob(ctx context.Context, jobID, serverID string) *store.Job {
 	j, err := h.store.JobByID(ctx, jobID)
-	if err != nil || j.ServerID != serverID || (j.Status != "queued" && j.Status != "running") {
+	if err != nil || j.ServerID != serverID || !store.JobOpen(j.Status) {
 		return nil
 	}
 	return j

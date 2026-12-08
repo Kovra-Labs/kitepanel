@@ -58,14 +58,16 @@ type Agent struct {
 	dryRun   bool
 	interval time.Duration
 	osInfo   OSInfo
-	jobMu    sync.Mutex // one change at a time: apt holds a global lock anyway
+	jobSem   chan struct{} // one change at a time: apt holds a global lock anyway
+	jobsMu   sync.Mutex
+	jobs     map[string]*jobCtl // running and waiting jobs, for pause / resume / stop
 	terms    *Terminals
 	rpc      *RPC
 }
 
 func New(cfg *Config, version string, dryRun bool) *Agent {
 	return &Agent{cfg: cfg, version: version, dryRun: dryRun, interval: 2 * time.Second, osInfo: ReadOSInfo(), terms: NewTerminals(),
-		rpc: NewRPC(dryRun)}
+		rpc: NewRPC(dryRun), jobSem: make(chan struct{}, 1), jobs: map[string]*jobCtl{}}
 }
 
 // Run connects to the controller and reconnects with backoff until ctx ends.
@@ -192,6 +194,11 @@ func (a *Agent) handle(ctx context.Context, env protocol.Envelope, send func(str
 		if json.Unmarshal(env.Data, &job) == nil {
 			go a.runJob(ctx, env.ID, job, send)
 		}
+	case protocol.TypeJobCtl:
+		var c protocol.JobControl
+		if json.Unmarshal(env.Data, &c) == nil {
+			a.controlJob(env.ID, c.Action, send)
+		}
 	case protocol.TypeRequest:
 		var req protocol.Request
 		if json.Unmarshal(env.Data, &req) == nil {
@@ -237,22 +244,62 @@ func (a *Agent) handle(ctx context.Context, env protocol.Envelope, send func(str
 
 func (a *Agent) runJob(ctx context.Context, id string, job protocol.Job, send func(string, string, any)) {
 	log := func(line string) { send(protocol.TypeJobLog, id, protocol.JobLog{Line: line}) }
-	if job.Action != spec.ActionCronRun { // a manual cron run must not block installs
-		if !a.jobMu.TryLock() {
-			log("waiting for the previous job to finish…")
-			a.jobMu.Lock()
-		}
-		defer a.jobMu.Unlock()
-	}
+	state := func(s string) { send(protocol.TypeJobState, id, protocol.JobState{State: s}) }
 	jctx, cancel := context.WithTimeout(ctx, 45*time.Minute)
 	defer cancel()
-	data, err := NewExecutor(a.osInfo, a.dryRun, log).Do(jctx, job)
-	res := protocol.JobResult{OK: err == nil, Data: data}
+	ctl := newJobCtl(cancel)
+	a.jobsMu.Lock()
+	a.jobs[id] = ctl
+	a.jobsMu.Unlock()
+	defer func() {
+		a.jobsMu.Lock()
+		delete(a.jobs, id)
+		a.jobsMu.Unlock()
+	}()
+
+	if job.Action != spec.ActionCronRun { // a manual cron run must not block installs
+		select {
+		case a.jobSem <- struct{}{}:
+		default:
+			state("queued") // shown as Queued until the previous job finishes
+			select {
+			case a.jobSem <- struct{}{}:
+			case <-jctx.Done():
+				msg := "cancelled before it started"
+				if ctl.Stopped() {
+					msg = errStopped.Error()
+				}
+				log("ERROR: " + msg)
+				send(protocol.TypeJobResult, id, protocol.JobResult{Error: msg, Stopped: ctl.Stopped()})
+				return
+			}
+		}
+		defer func() { <-a.jobSem }()
+	}
+	state("running")
+	var data json.RawMessage
+	var err error
+	if job.Action == spec.ActionAgentUpdate {
+		err = a.selfUpdate(jctx, job, log)
+	} else {
+		data, err = NewExecutor(a.osInfo, a.dryRun, log).Do(withJobCtl(jctx, ctl), job)
+	}
+	stopped := ctl.Stopped()
+	if stopped {
+		err = errStopped
+		if strings.HasPrefix(job.Action, "app.") && !a.dryRun {
+			recoverDpkg(ctx, log)
+		}
+	}
+	res := protocol.JobResult{OK: err == nil, Data: data, Stopped: stopped}
 	if err != nil {
 		res.Error = err.Error()
 		log("ERROR: " + err.Error())
 	}
 	send(protocol.TypeJobResult, id, res)
+	if job.Action == spec.ActionAgentUpdate && err == nil && !a.dryRun {
+		restartAgent() // still holding the job slot, so no new job starts before the exit
+	}
 	if a.dryRun && err == nil {
 		dryRunApply(job)
 	}
@@ -380,3 +427,39 @@ func dryRunApply(job protocol.Job) {
 }
 
 var ErrNotEnrolled = errors.New("agent is not enrolled: run `kite-agent enroll` first")
+
+// controlJob pauses, resumes or stops a job and reports its new state.
+func (a *Agent) controlJob(id, action string, send func(string, string, any)) {
+	a.jobsMu.Lock()
+	ctl := a.jobs[id]
+	a.jobsMu.Unlock()
+	if ctl == nil {
+		return
+	}
+	switch action {
+	case protocol.JobPause:
+		if ctl.Pause() {
+			send(protocol.TypeJobState, id, protocol.JobState{State: "paused"})
+			send(protocol.TypeJobLog, id, protocol.JobLog{Line: "==> paused: the package manager stays locked until the job is resumed or stopped"})
+		}
+	case protocol.JobResume:
+		if ctl.Resume() {
+			send(protocol.TypeJobState, id, protocol.JobState{State: "running"})
+			send(protocol.TypeJobLog, id, protocol.JobLog{Line: "==> resumed"})
+		}
+	case protocol.JobStop:
+		send(protocol.TypeJobLog, id, protocol.JobLog{Line: "==> stopping…"})
+		ctl.Stop()
+	}
+}
+
+// recoverDpkg finishes package setup that a stopped install interrupted, so apt keeps working.
+func recoverDpkg(ctx context.Context, log func(string)) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Minute)
+	defer cancel()
+	log("==> repairing the package manager after the stop")
+	e := NewExecutor(OSInfo{}, false, log)
+	if err := e.cmd(ctx, "dpkg", "--force-confdef", "--force-confold", "--configure", "-a"); err != nil {
+		log("dpkg --configure -a failed: " + err.Error())
+	}
+}

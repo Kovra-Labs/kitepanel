@@ -5,20 +5,22 @@ import "encoding/json"
 
 // Message types.
 const (
-	TypeHello     = "hello"      // agent → controller, on connect
-	TypeMetrics   = "metrics"    // agent → controller, every interval
-	TypeApps      = "apps"       // agent → controller, installed environments
-	TypeJob       = "job"        // controller → agent
-	TypeJobLog    = "job_log"    // agent → controller
-	TypeJobResult = "job_result" // agent → controller
-	TypeRequest   = "request"    // controller → agent, short read-only query
-	TypeResponse  = "response"   // agent → controller
-	TypeTermOpen  = "term_open"  // controller → agent
-	TypeTermInput = "term_input" // controller → agent
-	TypeTermSize  = "term_size"  // controller → agent
-	TypeTermClose = "term_close" // controller → agent
-	TypeTermOut   = "term_out"   // agent → controller
-	TypeTermExit  = "term_exit"  // agent → controller
+	TypeHello     = "hello"       // agent → controller, on connect
+	TypeMetrics   = "metrics"     // agent → controller, every interval
+	TypeApps      = "apps"        // agent → controller, installed environments
+	TypeJob       = "job"         // controller → agent
+	TypeJobLog    = "job_log"     // agent → controller
+	TypeJobResult = "job_result"  // agent → controller
+	TypeJobCtl    = "job_control" // controller → agent: pause, resume or stop a job
+	TypeJobState  = "job_state"   // agent → controller: queued, running or paused
+	TypeRequest   = "request"     // controller → agent, short read-only query
+	TypeResponse  = "response"    // agent → controller
+	TypeTermOpen  = "term_open"   // controller → agent
+	TypeTermInput = "term_input"  // controller → agent
+	TypeTermSize  = "term_size"   // controller → agent
+	TypeTermClose = "term_close"  // controller → agent
+	TypeTermOut   = "term_out"    // agent → controller
+	TypeTermExit  = "term_exit"   // agent → controller
 )
 
 type Envelope struct {
@@ -85,9 +87,25 @@ type JobLog struct {
 }
 
 type JobResult struct {
-	OK    bool            `json:"ok"`
-	Error string          `json:"error,omitempty"`
-	Data  json.RawMessage `json:"data,omitempty"`
+	OK      bool            `json:"ok"`
+	Error   string          `json:"error,omitempty"`
+	Data    json.RawMessage `json:"data,omitempty"`
+	Stopped bool            `json:"stopped,omitempty"` // ended by a stop request
+}
+
+// Job control actions.
+const (
+	JobPause  = "pause"
+	JobResume = "resume"
+	JobStop   = "stop"
+)
+
+type JobControl struct {
+	Action string `json:"action"`
+}
+
+type JobState struct {
+	State string `json:"state"` // queued | running | paused
 }
 
 // Request kinds (short, read-mostly calls answered by the agent's RPC handlers).

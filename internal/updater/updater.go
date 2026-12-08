@@ -1,4 +1,4 @@
-// Package updater updates the panel binary from signed GitHub releases.
+// Package updater updates the panel and agent binaries from signed GitHub releases.
 //
 // A release must carry kitepanel_linux_<arch>.tar.gz and kitepanel_linux_<arch>.tar.gz.sig,
 // where .sig is the base64 ed25519 signature of the tarball made with the release key.
@@ -44,13 +44,35 @@ type Updater struct {
 	Repo    string
 	Current string
 	BinPath string
+	Member  string // file in the release tarball that replaces BinPath
 	client  *http.Client
 }
 
+// New updates the running panel binary.
 func New(repo, current string) *Updater {
+	return ForMember(repo, current, "kitepanel")
+}
+
+// ForMember updates the running program with another file of the tarball (the agent).
+func ForMember(repo, current, member string) *Updater {
 	bin, _ := os.Executable()
 	bin, _ = filepath.EvalSymlinks(bin)
-	return &Updater{Repo: repo, Current: current, BinPath: bin, client: &http.Client{Timeout: 5 * time.Minute}}
+	return &Updater{Repo: repo, Current: current, BinPath: bin, Member: member, client: &http.Client{Timeout: 5 * time.Minute}}
+}
+
+// AgentMember is the agent's file name in the release tarball.
+func AgentMember() string { return "kite-agent-linux-" + runtime.GOARCH }
+
+// ApplyVersion installs exactly the given release version; it refuses downgrades.
+func (u *Updater) ApplyVersion(ctx context.Context, version string) error {
+	if !u.Newer(version) {
+		return fmt.Errorf("version %s is not newer than %s", version, u.Current)
+	}
+	r, err := u.byTag(ctx, "v"+version)
+	if err != nil {
+		return err
+	}
+	return u.Apply(ctx, r)
 }
 
 func (u *Updater) Signed() bool { return PublicKey != "" }
@@ -108,6 +130,9 @@ func (u *Updater) Latest(ctx context.Context, channel string) (*Release, error) 
 
 // Newer reports whether v is a higher semantic version than the running one.
 func (u *Updater) Newer(v string) bool { return compare(v, u.Current) > 0 }
+
+// Compare compares two versions like "1.2.3" or "1.2.3-dev" (a suffix sorts before the release).
+func Compare(a, b string) int { return compare(a, b) }
 
 // Apply downloads, verifies and swaps the binary. The caller restarts the process afterwards.
 func (u *Updater) Apply(ctx context.Context, r *Release) error {
@@ -195,7 +220,7 @@ func (u *Updater) verified(ctx context.Context, r *Release) ([]byte, error) {
 	if err != nil || !ed25519.Verify(pub, tarball, sig) {
 		return nil, errors.New("signature verification failed")
 	}
-	return extract(tarball, "kitepanel")
+	return extract(tarball, u.Member)
 }
 
 func (u *Updater) swap(bin []byte) error {
