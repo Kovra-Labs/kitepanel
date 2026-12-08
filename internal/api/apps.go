@@ -218,6 +218,16 @@ func (s *Server) getAppConfig(w http.ResponseWriter, r *http.Request) {
 		internalErr(w, r, err)
 		return
 	}
+	// The agent may have picked another port at install: show (and so keep) the real one.
+	if _, ok := saved["port"]; !ok && app.Port > 0 {
+		if sv, ok := s.local(r.Context()); ok {
+			for _, a := range sv.Apps {
+				if a.ID == app.ID && a.Version == version && a.Port > 0 {
+					saved["port"] = strconv.Itoa(a.Port)
+				}
+			}
+		}
+	}
 	values, err := app.Config.Normalize(saved)
 	if err != nil { // stale values from an older catalog: fall back to defaults
 		values, _ = app.Config.Normalize(map[string]string{})

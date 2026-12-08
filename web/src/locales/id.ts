@@ -1511,6 +1511,18 @@ const id: Record<string, string> = {
   'KitePanel was updated to {version}': 'KitePanel sudah diperbarui ke {version}',
   Later: 'Nanti',
   'Got it': 'Mengerti',
+  // Databases with websites, folder tabs, terminal dialog
+  'This name is already used.': 'Nama ini sudah dipakai.',
+  'This user is already used.': 'User ini sudah dipakai.',
+  'Also create a database': 'Sekalian buat database',
+  'A database and a user that can only access it, linked to this website. The password is shown once after creation.': 'Database dan user yang hanya bisa mengaksesnya, ditautkan ke website ini. Password ditampilkan sekali setelah dibuat.',
+  'Database and user name': 'Nama database dan user',
+  'The website was created, but not its database: {v0}': 'Website berhasil dibuat, tetapi database-nya gagal: {v0}',
+  'Open folders': 'Folder yang terbuka',
+  'Close tab {name}': 'Tutup tab {name}',
+  'New tab': 'Tab baru',
+  'Open /www/wwwroot/{domain} in Files': 'Buka /www/wwwroot/{domain} di File',
+  'Picked automatically at install when the default port is already in use.': 'Dipilih otomatis saat instalasi jika port bawaan sudah dipakai.',
 }
 
 export default id

@@ -9,6 +9,20 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.7.0] - 2026-12-08
+
+### Added
+- **Create a database with a website**: *Add website* can also create a database and its user, named after the domain and linked to the website; the login is shown once after creation.
+- **Automatic database ports**: when MySQL, MariaDB or Redis is installed and its default port is already used (for example by a Docker container), it is set up on the next free port. The real port of MySQL, MariaDB, PostgreSQL and Redis is shown with database logins and in the app settings, where it can also be changed.
+- **Folder tabs in Files**: open folders in tabs; they are kept when you leave Files and the last one opens again when you come back.
+- **Terminal in a dialog**: the Terminal button in Files and on a website page opens the shell in a dialog, so you stay on the page. A website page also has a *Files* button that opens its folder in a tab.
+- *Generate* button for database names; names already in use are flagged before submitting.
+
+### Fixed
+- Creating a database failed with "database client not found" on MariaDB 11, which only ships the `mariadb` command. The same applied to MySQL root checks and database backups.
+- A database or user that already exists on the database server (created outside KitePanel) is now refused with a clear message; a create that fails half-way no longer leaves a database behind, so the same name can be used again.
+- The terminal text no longer touches the edges of its frame.
+
 ## [0.6.9] - 2026-12-08
 
 ### Fixed

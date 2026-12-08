@@ -761,6 +761,7 @@
         "mysql"
       ],
       "service": "mariadb",
+      "port": 3306,
       "detect": {
         "dpkg": "mariadb-server"
       },
@@ -842,6 +843,15 @@
               "0.0.0.0"
             ],
             "default": "127.0.0.1"
+          },
+          {
+            "key": "port",
+            "label": "Port",
+            "help": "Picked automatically at install when the default port is already in use.",
+            "type": "int",
+            "min": 1024,
+            "max": 65535,
+            "default": "3306"
           }
         ]
       },
@@ -877,6 +887,7 @@
         "mariadb"
       ],
       "service": "mysql",
+      "port": 3306,
       "detect": {
         "dpkg": "mysql-server"
       },
@@ -958,6 +969,15 @@
               "0.0.0.0"
             ],
             "default": "127.0.0.1"
+          },
+          {
+            "key": "port",
+            "label": "Port",
+            "help": "Picked automatically at install when the default port is already in use.",
+            "type": "int",
+            "min": 1024,
+            "max": 65535,
+            "default": "3306"
           }
         ]
       },
@@ -1002,6 +1022,7 @@
         "14"
       ],
       "service": "postgresql",
+      "port": 5432,
       "detect": {
         "dpkg": "postgresql-{version}"
       },
@@ -1079,6 +1100,15 @@
               "*"
             ],
             "default": "localhost"
+          },
+          {
+            "key": "port",
+            "label": "Port",
+            "help": "Picked automatically at install when the default port is already in use.",
+            "type": "int",
+            "min": 1024,
+            "max": 65535,
+            "default": "5432"
           }
         ]
       },
@@ -1110,6 +1140,7 @@
         "latest"
       ],
       "service": "redis-server",
+      "port": 6379,
       "detect": {
         "dpkg": "redis-server"
       },
@@ -1192,6 +1223,15 @@
               "volatile-ttl"
             ],
             "default": "allkeys-lru"
+          },
+          {
+            "key": "port",
+            "label": "Port",
+            "help": "Picked automatically at install when the default port is already in use.",
+            "type": "int",
+            "min": 1024,
+            "max": 65535,
+            "default": "6379"
           }
         ]
       },

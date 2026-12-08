@@ -70,6 +70,7 @@ type InstalledApp struct {
 	ID      string `json:"id"`
 	Version string `json:"version"`
 	Status  string `json:"status,omitempty"`
+	Port    int    `json:"port,omitempty"`
 }
 
 type Server struct {

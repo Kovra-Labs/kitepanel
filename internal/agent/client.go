@@ -350,6 +350,11 @@ func DetectApps(ctx context.Context) []protocol.InstalledApp {
 			}
 		}
 	}
+	for i := range out {
+		if app := catalog.Default.App(out[i].ID); app != nil {
+			out[i].Port = appPort(app, out[i].Version)
+		}
+	}
 	addServiceStatus(ctx, out, simulated)
 	return out
 }

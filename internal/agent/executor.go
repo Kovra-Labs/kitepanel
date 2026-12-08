@@ -79,10 +79,34 @@ func (e *Executor) Run(ctx context.Context, job protocol.Job) error {
 		e.Log("[dry-run] no changes will be made on this host")
 	}
 	needUpdate := true
+	port := 0
+	// PostgreSQL needs nothing: pg_createcluster already picks a free port for a new cluster.
+	if job.Action == catalog.ActionInstall && app.Config != nil && (app.Config.Format == "cnf" || app.Config.Format == "redis") {
+		port = e.pickPort(ctx, app)
+	}
 	if err := e.runSteps(steps, job.Action == catalog.ActionInstall, func(st catalog.Step) error {
-		return e.step(ctx, app, env, st, &needUpdate)
+		// MySQL/MariaDB start during their install, so their port goes in first; other
+		// servers get it once their config folder exists, before the service step starts them.
+		if port > 0 && st.Op == "apt_install" && app.Config.Format == "cnf" {
+			if err := e.setPort(app, env, port); err != nil {
+				return err
+			}
+		}
+		if err := e.step(ctx, app, env, st, &needUpdate); err != nil {
+			return err
+		}
+		if port > 0 && st.Op == "apt_install" && app.Config.Format == "redis" {
+			if err := e.setPort(app, env, port); err != nil {
+				return err
+			}
+			_ = e.cmd(ctx, "systemctl", "restart", app.Service)
+		}
+		return nil
 	}); err != nil {
 		return err
+	}
+	if p := appPort(app, job.Version); p > 0 && !e.DryRun {
+		e.Log(fmt.Sprintf("%s listens on port %d", app.Name, p))
 	}
 	if app.ID == "mysql" && job.Action == catalog.ActionInstall {
 		e.secureMySQLRoot(ctx)

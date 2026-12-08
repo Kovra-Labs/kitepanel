@@ -62,11 +62,18 @@ func (s *Server) listDatabases(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	engines := map[string]bool{}
+	ports := map[string]int{"mysql": 3306, "postgresql": 5432}
 	if sv, ok := s.local(r.Context()); ok {
 		engines["mysql"] = hasApp(sv, "mariadb", "") || hasApp(sv, "mysql", "")
 		engines["postgresql"] = hasApp(sv, "postgresql", "")
+		for _, a := range sv.Apps {
+			engine := map[string]string{"mysql": "mysql", "mariadb": "mysql", "postgresql": "postgresql"}[a.ID]
+			if engine != "" && a.Port > 0 {
+				ports[engine] = a.Port
+			}
+		}
 	}
-	writeJSON(w, 200, map[string]any{"databases": list, "engines": engines})
+	writeJSON(w, 200, map[string]any{"databases": list, "engines": engines, "ports": ports})
 }
 
 func (s *Server) loadDatabase(w http.ResponseWriter, r *http.Request) (*store.Database, bool) {

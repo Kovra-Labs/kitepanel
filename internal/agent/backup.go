@@ -126,11 +126,7 @@ func (e *Executor) backupDatabase(ctx context.Context, b spec.BackupJob, part st
 	var w io.Writer = f
 	var gz *gzip.Writer
 	if b.Engine == "mysql" {
-		dump := "mysqldump"
-		if !haveCmd(dump) {
-			dump = "mariadb-dump"
-		}
-		c = exec.CommandContext(ctx, dump, "--protocol=socket", "-uroot", "--single-transaction", "--quick", "--routines", "--triggers", "--events", "--default-character-set=utf8mb4", b.DBName)
+		c = exec.CommandContext(ctx, mysqlDumpCLI(), "--protocol=socket", "-uroot", "--single-transaction", "--quick", "--routines", "--triggers", "--events", "--default-character-set=utf8mb4", b.DBName)
 		gz = gzip.NewWriter(f)
 		w = gz
 	} else {
@@ -286,11 +282,7 @@ func (e *Executor) restoreDatabase(ctx context.Context, b spec.BackupJob, path s
 		if err != nil {
 			return errors.New("the backup is not a valid gzip file")
 		}
-		cli := "mysql"
-		if !haveCmd(cli) {
-			cli = "mariadb"
-		}
-		c = exec.CommandContext(ctx, cli, "--protocol=socket", "-uroot", "--default-character-set=utf8mb4", b.DBName)
+		c = exec.CommandContext(ctx, mysqlCLI(), "--protocol=socket", "-uroot", "--default-character-set=utf8mb4", b.DBName)
 		c.Stdin = gz
 	} else {
 		c = exec.CommandContext(ctx, "runuser", "-u", "postgres", "--", "pg_restore", "--clean", "--if-exists", "--no-owner",

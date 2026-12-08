@@ -51,6 +51,7 @@ export interface InstalledApp {
   id: string
   version: string
   status?: string // systemd: active, inactive, failed…
+  port?: number // TCP port the app listens on (databases, Redis)
 }
 
 /** The host this panel manages. `enrolled` is false before the agent ever connected. */

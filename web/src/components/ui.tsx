@@ -321,6 +321,7 @@ export function Modal({
   children,
   footer,
   size = 'md',
+  keyboard = true,
 }: {
   open: boolean
   onClose: () => void
@@ -328,8 +329,12 @@ export function Modal({
   description?: ReactNode
   children: ReactNode
   footer?: ReactNode
-  size?: 'sm' | 'md' | 'lg'
+  size?: 'sm' | 'md' | 'lg' | 'xl'
+  /** false: Escape, Tab and backdrop clicks are left alone (a terminal needs them). */
+  keyboard?: boolean
 }) {
+  const keyboardRef = useRef(keyboard)
+  keyboardRef.current = keyboard
   const ref = useRef<HTMLDivElement>(null)
   const closeRef = useRef(onClose)
   closeRef.current = onClose
@@ -339,6 +344,7 @@ export function Modal({
     if (!open) return
     const prev = document.activeElement as HTMLElement | null
     const onKey = (e: KeyboardEvent) => {
+      if (!keyboardRef.current) return
       if (e.key === 'Escape') closeRef.current()
       if (e.key === 'Tab' && ref.current) {
         const f = ref.current.querySelectorAll<HTMLElement>('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')
@@ -364,9 +370,9 @@ export function Modal({
     }
   }, [open])
   if (!open) return null
-  const width = { sm: 'max-w-md', md: 'max-w-lg', lg: 'max-w-2xl' }[size]
+  const width = { sm: 'max-w-md', md: 'max-w-lg', lg: 'max-w-2xl', xl: 'max-w-6xl' }[size]
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4 pt-[10vh] backdrop-blur-[2px]" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4 pt-[10vh] backdrop-blur-[2px]" onMouseDown={(e) => keyboard && e.target === e.currentTarget && onClose()}>
       <div ref={ref} role="dialog" aria-modal="true" aria-labelledby={titleId} className={cx('w-full rounded-xl border border-border bg-surface shadow-2xl', width)}>
         <div className="flex items-start justify-between gap-4 border-b border-border px-5 py-4">
           <div>

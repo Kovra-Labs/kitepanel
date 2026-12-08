@@ -8,11 +8,13 @@ import { useApi, useDocumentTitle } from '../lib/hooks'
 import { tt, useT } from '../lib/i18n'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import { dateTime } from '../lib/format'
-import type { Category, Job, Server, Site } from '../lib/types'
+import type { Category, Database, Job, Server, Site } from '../lib/types'
+import { dbEngines, freeDbName, siteDbBase } from '../lib/dbname'
+import { Credentials } from '../components/dbcredentials'
 import { emptySiteForm, formToBody, runtimeInfo, SiteFields, type SiteFormValue } from '../components/siteform'
 import { JobLogModal } from '../components/jobs'
 import { Sparkline } from '../components/charts'
-import { Alert, Badge, Button, buttonClass, Card, CategoryTag, cx, EmptyState, Input, Loading, Modal, PageHeader, Table } from '../components/ui'
+import { Alert, Badge, Button, buttonClass, Card, CategoryTag, Checkbox, cx, EmptyState, Field, Input, Loading, Modal, PageHeader, Select, Table, useToast } from '../components/ui'
 
 export function SiteStatus({ site }: { site: Site }) {
   const t = useT()
@@ -46,17 +48,47 @@ export function siteTypeLabel(s: Site) {
   return tt('Static')
 }
 
-function CreateSite({ server, categories, onClose, onCreated }: { server?: Server; categories: Category[]; onClose: () => void; onCreated: (site: Site, job: Job) => void }) {
+type NewDb = { db: Database; password: string; port?: number }
+
+function CreateSite({
+  server,
+  categories,
+  onClose,
+  onCreated,
+}: {
+  server?: Server
+  categories: Category[]
+  onClose: () => void
+  onCreated: (site: Site, job: Job, db?: NewDb, dbError?: string) => void
+}) {
   const t = useT()
+  const { can } = useAuth()
   const [form, setForm] = useState<SiteFormValue>(() => emptySiteForm(server))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const engines = dbEngines(server)
+  const canDb = can('sites.manage') && engines.length > 0
+  const [db, setDb] = useState({ on: false, engine: engines[0]?.engine ?? 'mysql', name: '', edited: false })
+  const existing = useApi<{ databases: Database[] }>(canDb ? '/databases' : null)
+  const taken = (existing.data?.databases ?? []).flatMap((d) => [d.name, d.username])
+  const dbName = db.edited ? db.name : form.domain.trim() ? freeDbName(siteDbBase(form.domain.trim()), taken) : ''
+  const dbTaken = taken.includes(dbName)
   const submit = async () => {
     setBusy(true)
     setError('')
     try {
       const r = await api.post<{ site: Site; job: Job }>('/sites', formToBody(form))
-      onCreated(r.site, r.job)
+      let created: NewDb | undefined
+      let dbError: string | undefined
+      if (db.on && canDb) {
+        try {
+          const d = await api.post<{ database: Database; password: string }>('/databases', { engine: db.engine, name: dbName, username: dbName, password: '', site_id: r.site.id, note: '' })
+          created = { db: d.database, password: d.password, port: engines.find((e) => e.engine === db.engine)?.port }
+        } catch (e) {
+          dbError = errorMessage(e)
+        }
+      }
+      onCreated(r.site, r.job, created, dbError)
     } catch (e) {
       setError(errorMessage(e))
     } finally {
@@ -75,7 +107,7 @@ function CreateSite({ server, categories, onClose, onCreated }: { server?: Serve
           <Button variant="secondary" onClick={onClose}>
             {t('Cancel')}
           </Button>
-          <Button loading={busy} disabled={!form.domain.trim()} onClick={submit}>
+          <Button loading={busy} disabled={!form.domain.trim() || (db.on && (dbName.length < 2 || dbTaken))} onClick={submit}>
             {t('Create website')}
           </Button>
         </>
@@ -90,6 +122,50 @@ function CreateSite({ server, categories, onClose, onCreated }: { server?: Serve
       >
         {error && <Alert>{t(error)}</Alert>}
         <SiteFields value={form} onChange={setForm} server={server} categories={categories} isNew canCategorize />
+        {canDb && (
+          <div className="space-y-3 rounded-lg border border-border p-3">
+            <Checkbox
+              label={t('Also create a database')}
+              description={t('A database and a user that can only access it, linked to this website. The password is shown once after creation.')}
+              checked={db.on}
+              onChange={(e) => setDb({ ...db, on: e.target.checked })}
+            />
+            {db.on && (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <Field label={t('Engine')} htmlFor="site-db-engine">
+                  <Select id="site-db-engine" value={db.engine} onChange={(e) => setDb({ ...db, engine: e.target.value as Database['engine'] })}>
+                    {engines.map((e) => (
+                      <option key={e.engine} value={e.engine}>
+                        {e.engine === 'mysql' ? 'MariaDB / MySQL' : 'PostgreSQL'}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+                <Field
+                  label={t('Database and user name')}
+                  htmlFor="site-db-name"
+                  hint={
+                    <>
+                      {dbTaken ? <span className="text-danger-text">{t('This name is already used.')}</span> : t('Lowercase letters, digits and _')}{' '}
+                      <button type="button" className="font-medium text-primary-text hover:underline" onClick={() => setDb({ ...db, edited: true, name: freeDbName(siteDbBase(form.domain.trim() || 'db'), [...taken, dbName]) })}>
+                        {t('Generate')}
+                      </button>
+                    </>
+                  }
+                >
+                  <Input
+                    id="site-db-name"
+                    value={dbName}
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder="example_com"
+                    onChange={(e) => setDb({ ...db, edited: true, name: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0, 32) })}
+                  />
+                </Field>
+              </div>
+            )}
+          </div>
+        )}
         <button type="submit" hidden />
       </form>
     </Modal>
@@ -108,7 +184,9 @@ export default function Websites() {
   const [q, setQ] = useState('')
   const [cat, setCat] = useState<string | 'all'>('all')
   const [creating, setCreating] = useState(false)
-  const [job, setJob] = useState<{ id: string; site: string } | null>(null)
+  const [job, setJob] = useState<{ id: string; site: string; db?: NewDb } | null>(null)
+  const [creds, setCreds] = useState<(NewDb & { site?: string }) | null>(null)
+  const toast = useToast()
   const reload = sites.reload
   const traffic = useApi<Record<string, Traffic>>(sites.data?.length ? '/sites/traffic' : null)
   const reloadTraffic = traffic.reload
@@ -250,10 +328,11 @@ export default function Websites() {
           server={server.data ?? undefined}
           categories={cats.data ?? []}
           onClose={() => setCreating(false)}
-          onCreated={(site, j) => {
+          onCreated={(site, j, db, dbError) => {
             setCreating(false)
             reload()
-            setJob({ id: j.id, site: site.id })
+            setJob({ id: j.id, site: site.id, db })
+            if (dbError) toast('danger', t('The website was created, but not its database: {v0}', { v0: dbError }))
           }}
         />
       )}
@@ -262,6 +341,15 @@ export default function Websites() {
         onClose={() => {
           const id = job?.site
           setJob(null)
+          if (job?.db) setCreds({ ...job.db, site: id })
+          else if (id) navigate(`/websites/${id}`)
+        }}
+      />
+      <Credentials
+        info={creds}
+        onClose={() => {
+          const id = creds?.site
+          setCreds(null)
           if (id) navigate(`/websites/${id}`)
         }}
       />

@@ -10,12 +10,15 @@ import { ago } from '../lib/format'
 import type { Database, Job, Site } from '../lib/types'
 import { JobLogModal } from '../components/jobs'
 import { AppLogo } from '../components/applogo'
-import { Alert, Badge, Button, Card, ConfirmModal, CopyField, EmptyState, Field, Input, Loading, Modal, PageHeader, Select, Table, useToast } from '../components/ui'
+import { Alert, Badge, Button, Card, ConfirmModal, EmptyState, Field, Input, Loading, Modal, PageHeader, Select, Table, useToast } from '../components/ui'
 import { useT } from '../lib/i18n'
+import { freeDbName, siteDbBase } from '../lib/dbname'
+import { Credentials } from '../components/dbcredentials'
 
 interface DbList {
   databases: Database[]
   engines: Record<string, boolean>
+  ports?: Record<string, number>
 }
 
 type ToolId = 'phpmyadmin' | 'pgadmin'
@@ -99,33 +102,19 @@ function ToolsSetup({ tools, onClose, onJob }: { tools: DbTools; onClose: () => 
 
 const engineName = { mysql: 'MariaDB / MySQL', postgresql: 'PostgreSQL' }
 
-function Credentials({ info, onClose }: { info: { db: Database; password: string } | null; onClose: () => void }) {
-  const t = useT()
-  if (!info) return null
-  const { db, password } = info
-  const host = '127.0.0.1'
-  const port = db.engine === 'mysql' ? 3306 : 5432
-  return (
-    <Modal open onClose={onClose} title={t('Save these credentials')} description={t('The password is shown only now: KitePanel does not store it.')} footer={<Button onClick={onClose}>{t('Done')}</Button>}>
-      <div className="space-y-3">
-        <Field label={t('Database')}>
-          <CopyField value={db.name} />
-        </Field>
-        <Field label={t('Username')}>
-          <CopyField value={db.username} />
-        </Field>
-        <Field label={t('Password')}>
-          <CopyField value={password} />
-        </Field>
-        <Field label={t('Host / port')}>
-          <CopyField value={`${host}:${port}`} />
-        </Field>
-      </div>
-    </Modal>
-  )
-}
-
-function CreateDb({ engines, sites, onClose, onCreated }: { engines: Record<string, boolean>; sites: Site[]; onClose: () => void; onCreated: (db: Database, password: string, job: Job) => void }) {
+function CreateDb({
+  engines,
+  sites,
+  taken,
+  onClose,
+  onCreated,
+}: {
+  engines: Record<string, boolean>
+  sites: Site[]
+  taken: Database[]
+  onClose: () => void
+  onCreated: (db: Database, password: string, job: Job) => void
+}) {
   const t = useT()
   const { can } = useAuth()
   const admin = can('sites.create')
@@ -147,6 +136,14 @@ function CreateDb({ engines, sites, onClose, onCreated }: { engines: Record<stri
     }
   }
   const ident = (v: string) => v.toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0, 32)
+  const nameTaken = taken.some((d) => d.name === f.name)
+  const userTaken = taken.some((d) => d.username === f.username)
+  const generate = () => {
+    const site = sites.find((s) => s.id === f.site_id)
+    const name = freeDbName(site ? siteDbBase(site.domain) : 'db', [...taken.map((d) => d.name), ...taken.map((d) => d.username)])
+    setUserTouched(false)
+    setF({ ...f, name, username: name })
+  }
   return (
     <Modal
       open
@@ -158,7 +155,7 @@ function CreateDb({ engines, sites, onClose, onCreated }: { engines: Record<stri
           <Button variant="secondary" onClick={onClose}>
             {t('Cancel')}
           </Button>
-          <Button loading={busy} disabled={!f.name || !f.username || !engines[f.engine]} onClick={submit}>
+          <Button loading={busy} disabled={!f.name || !f.username || !engines[f.engine] || nameTaken || userTaken} onClick={submit}>
             {t('Create')}
           </Button>
         </>
@@ -177,7 +174,18 @@ function CreateDb({ engines, sites, onClose, onCreated }: { engines: Record<stri
           </Select>
         </Field>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <Field label={t('Database name')} htmlFor="db-name" hint={t('Lowercase letters, digits and _')}>
+          <Field
+            label={t('Database name')}
+            htmlFor="db-name"
+            hint={
+              <>
+                {nameTaken ? <span className="text-danger-text">{t('This name is already used.')}</span> : t('Lowercase letters, digits and _')}{' '}
+                <button type="button" className="font-medium text-primary-text hover:underline" onClick={generate}>
+                  {t('Generate')}
+                </button>
+              </>
+            }
+          >
             <Input
               id="db-name"
               value={f.name}
@@ -186,7 +194,7 @@ function CreateDb({ engines, sites, onClose, onCreated }: { engines: Record<stri
               onChange={(e) => setF({ ...f, name: ident(e.target.value), username: userTouched ? f.username : ident(e.target.value) })}
             />
           </Field>
-          <Field label={t('Username')} htmlFor="db-user">
+          <Field label={t('Username')} htmlFor="db-user" hint={userTaken ? <span className="text-danger-text">{t('This user is already used.')}</span> : undefined}>
             <Input
               id="db-user"
               value={f.username}
@@ -226,7 +234,7 @@ export default function Databases() {
   const list = useApi<DbList>('/databases')
   const sites = useApi<Site[]>('/sites')
   const [creating, setCreating] = useState(false)
-  const [creds, setCreds] = useState<{ db: Database; password: string } | null>(null)
+  const [creds, setCreds] = useState<{ db: Database; password: string; port?: number } | null>(null)
   const [jobId, setJobId] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<Database | null>(null)
   const [resetting, setResetting] = useState<Database | null>(null)
@@ -354,10 +362,11 @@ export default function Databases() {
         <CreateDb
           engines={engines}
           sites={sites.data ?? []}
+          taken={databases}
           onClose={() => setCreating(false)}
           onCreated={(db, password) => {
             setCreating(false)
-            setCreds({ db, password })
+            setCreds({ db, password, port: list.data?.ports?.[db.engine] })
             reload()
           }}
         />
@@ -382,7 +391,7 @@ export default function Databases() {
         onConfirm={async () => {
           try {
             const r = await api.post<{ password: string }>(`/databases/${resetting!.id}/password`, { password: '' })
-            setCreds({ db: resetting!, password: r.password })
+            setCreds({ db: resetting!, password: r.password, port: list.data?.ports?.[resetting!.engine] })
           } catch (e) {
             toast('danger', errorMessage(e))
           }

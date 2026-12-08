@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
-import { ArrowLeft, ExternalLink, Hammer, Lock, Play, RefreshCw, RotateCw, Square, SquareTerminal, Trash2 } from 'lucide-react'
+import { ArrowLeft, ExternalLink, FolderOpen, Hammer, Lock, Play, RefreshCw, RotateCw, Square, SquareTerminal, Trash2 } from 'lucide-react'
 import { LineChart } from '../components/charts'
 import { Ranked, StatTile, type Count } from '../components/stats'
 import { api, errorMessage } from '../lib/api'
@@ -15,6 +15,7 @@ import { JobLogModal, JobsTable } from '../components/jobs'
 import { Alert, Badge, Button, Card, CardHeader, Checkbox, CopyField, cx, Field, IconButton, Input, Loading, Modal, Segmented, Select, Tabs, useToast } from '../components/ui'
 import { SiteStatus, SSLBadge, siteTypeLabel } from './Websites'
 import { tt, useT } from '../lib/i18n'
+import { TerminalModal } from '../components/terminalview'
 
 type Tab = 'settings' | 'monitoring' | 'app' | 'ssl' | 'logs' | 'activity' | 'danger'
 
@@ -569,6 +570,7 @@ export default function SiteDetail() {
   const cats = useApi<Category[]>('/categories')
   const [tab, setTab] = useState<Tab>('settings')
   const [jobId, setJobId] = useState<string | null>(null)
+  const [term, setTerm] = useState(false)
   useDocumentTitle(site.data?.domain ?? t('Website'), panelName)
   const reload = site.reload
   useRealtimeEvent(useCallback((e: RtEvent) => e.type === 'job.done' && (e.data as Job).site_id === id && reload(), [id, reload]))
@@ -595,14 +597,24 @@ export default function SiteDetail() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {can('terminal') && (
+          {can('files') && (
             <Link
-              to={`/terminal?site=${s.id}&as=site`}
+              to={`/files?${new URLSearchParams({ site: s.id })}`}
+              title={t('Open /www/wwwroot/{domain} in Files', { domain: s.domain })}
+              className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-surface px-4 text-sm font-medium hover:bg-surface-2"
+            >
+              <FolderOpen className="size-4" aria-hidden /> {t('Files')}
+            </Link>
+          )}
+          {can('terminal') && (
+            <button
+              type="button"
+              onClick={() => setTerm(true)}
               title={t('Open a shell in /www/wwwroot/{domain}', { domain: s.domain })}
               className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-surface px-4 text-sm font-medium hover:bg-surface-2"
             >
               <SquareTerminal className="size-4" aria-hidden /> {t('Terminal')}
-            </Link>
+            </button>
           )}
           <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-surface px-4 text-sm font-medium hover:bg-surface-2">
             {t('Visit')} <ExternalLink className="size-4" aria-hidden />
@@ -641,6 +653,7 @@ export default function SiteDetail() {
       )}
       {tab === 'danger' && <DangerTab site={s} />}
       <JobLogModal jobId={jobId} onClose={() => setJobId(null)} />
+      {term && <TerminalModal query={new URLSearchParams({ site: s.id, as: 'site' }).toString()} folder={`/www/wwwroot/${s.domain}`} asRoot={false} onClose={() => setTerm(false)} />}
     </>
   )
 }

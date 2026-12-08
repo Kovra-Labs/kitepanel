@@ -280,9 +280,36 @@ func (e *Executor) Database(ctx context.Context, action string, d spec.Database)
 	if err := d.Validate(action != spec.ActionDBDelete); err != nil {
 		return err
 	}
+	if d.Engine != "mysql" && d.Engine != "postgresql" {
+		return errors.New("unknown engine")
+	}
+	if action == spec.ActionDBCreate {
+		if err := e.dbNotTaken(ctx, d); err != nil {
+			return err
+		}
+	}
+	name, args := dbClient(d.Engine)
+	err := e.sqlExec(ctx, name, args, dbStatements(action, d))
+	if err != nil && action == spec.ActionDBCreate && !e.DryRun {
+		// Neither existed before (dbNotTaken), so drop whatever a partial run left behind:
+		// the name can then simply be used again.
+		e.Log("cleaning up after the failed create")
+		_ = e.sqlExec(ctx, name, args, dbStatements(spec.ActionDBDelete, d))
+	}
+	return err
+}
+
+// dbClient is the command that runs SQL as the database superuser over the local socket.
+func dbClient(engine string) (string, []string) {
+	if engine == "postgresql" {
+		return "runuser", []string{"-u", "postgres", "--", "psql", "-v", "ON_ERROR_STOP=1", "-q"}
+	}
+	return mysqlCLI(), []string{"--protocol=socket", "-uroot"}
+}
+
+func dbStatements(action string, d spec.Database) []string {
 	var sql []string
-	switch d.Engine {
-	case "mysql":
+	if d.Engine == "mysql" {
 		u := fmt.Sprintf("'%s'@'localhost'", d.User)
 		switch action {
 		case spec.ActionDBCreate:
@@ -296,24 +323,57 @@ func (e *Executor) Database(ctx context.Context, action string, d spec.Database)
 		case spec.ActionDBDelete:
 			sql = []string{fmt.Sprintf("DROP DATABASE IF EXISTS `%s`;", d.Name), fmt.Sprintf("DROP USER IF EXISTS %s;", u)}
 		}
-		sql = append(sql, "FLUSH PRIVILEGES;")
-		return e.sqlExec(ctx, "mysql", []string{"--protocol=socket", "-uroot"}, sql)
-	case "postgresql":
-		switch action {
-		case spec.ActionDBCreate:
-			sql = []string{
-				fmt.Sprintf(`CREATE ROLE "%s" LOGIN PASSWORD '%s';`, d.User, d.Password),
-				fmt.Sprintf(`CREATE DATABASE "%s" OWNER "%s" ENCODING 'UTF8';`, d.Name, d.User),
-				fmt.Sprintf(`REVOKE ALL ON DATABASE "%s" FROM PUBLIC;`, d.Name),
-			}
-		case spec.ActionDBPassword:
-			sql = []string{fmt.Sprintf(`ALTER ROLE "%s" PASSWORD '%s';`, d.User, d.Password)}
-		case spec.ActionDBDelete:
-			sql = []string{fmt.Sprintf(`DROP DATABASE IF EXISTS "%s" WITH (FORCE);`, d.Name), fmt.Sprintf(`DROP ROLE IF EXISTS "%s";`, d.User)}
-		}
-		return e.sqlExec(ctx, "runuser", []string{"-u", "postgres", "--", "psql", "-v", "ON_ERROR_STOP=1", "-q"}, sql)
+		return append(sql, "FLUSH PRIVILEGES;")
 	}
-	return errors.New("unknown engine")
+	switch action {
+	case spec.ActionDBCreate:
+		sql = []string{
+			fmt.Sprintf(`CREATE ROLE "%s" LOGIN PASSWORD '%s';`, d.User, d.Password),
+			fmt.Sprintf(`CREATE DATABASE "%s" OWNER "%s" ENCODING 'UTF8';`, d.Name, d.User),
+			fmt.Sprintf(`REVOKE ALL ON DATABASE "%s" FROM PUBLIC;`, d.Name),
+		}
+	case spec.ActionDBPassword:
+		sql = []string{fmt.Sprintf(`ALTER ROLE "%s" PASSWORD '%s';`, d.User, d.Password)}
+	case spec.ActionDBDelete:
+		sql = []string{fmt.Sprintf(`DROP DATABASE IF EXISTS "%s" WITH (FORCE);`, d.Name), fmt.Sprintf(`DROP ROLE IF EXISTS "%s";`, d.User)}
+	}
+	return sql
+}
+
+// dbQuery runs one read-only query as the database superuser; tests replace it.
+var dbQuery = func(ctx context.Context, engine, query string) (string, error) {
+	if engine == "postgresql" {
+		return sqlOut(ctx, "runuser", "-u", "postgres", "--", "psql", "-At", "-c", query)
+	}
+	return sqlOut(ctx, mysqlCLI(), "--protocol=socket", "-uroot", "-N", "-B", "-e", query)
+}
+
+// dbNotTaken refuses a create over a database or user that already exists on the server
+// (made outside the panel): creating would fail half-way or hand that data to a new login.
+func (e *Executor) dbNotTaken(ctx context.Context, d spec.Database) error {
+	if e.DryRun {
+		return nil
+	}
+	if d.Engine == "mysql" && mysqlCLI() == "" {
+		return errors.New("MySQL/MariaDB client not found: is the database server installed? Check it in the App Store")
+	}
+	dbQ := fmt.Sprintf("SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='%s'", d.Name)
+	userQ := fmt.Sprintf("SELECT COUNT(*) FROM mysql.user WHERE User='%s' AND Host='localhost'", d.User)
+	if d.Engine == "postgresql" {
+		dbQ = fmt.Sprintf("SELECT COUNT(*) FROM pg_database WHERE datname='%s'", d.Name)
+		userQ = fmt.Sprintf("SELECT COUNT(*) FROM pg_roles WHERE rolname='%s'", d.User)
+	}
+	for _, q := range []struct{ sql, what, name string }{{dbQ, "database", d.Name}, {userQ, "user", d.User}} {
+		out, err := dbQuery(ctx, d.Engine, q.sql)
+		if err != nil {
+			e.Log("database server: " + err.Error())
+			return errors.New("cannot reach the database server: is it installed and running? Check it in the App Store")
+		}
+		if strings.TrimSpace(out) != "0" {
+			return fmt.Errorf("a %s named %q already exists on the database server (created outside KitePanel): choose another name", q.what, q.name)
+		}
+	}
+	return nil
 }
 
 func (e *Executor) sqlExec(ctx context.Context, name string, args, statements []string) error {
@@ -324,8 +384,8 @@ func (e *Executor) sqlExec(ctx context.Context, name string, args, statements []
 	if e.DryRun {
 		return nil
 	}
-	if _, err := exec.LookPath(strings.Fields(name)[0]); err != nil {
-		return errors.New("database client not found: install the database from the App Store")
+	if name == "" || !haveCmd(name) {
+		return errors.New("database client not found: is the database server installed? Check it in the App Store")
 	}
 	c := exec.CommandContext(ctx, name, args...)
 	c.Stdin = strings.NewReader(strings.Join(statements, "\n") + "\n")

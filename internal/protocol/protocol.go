@@ -71,6 +71,7 @@ type InstalledApp struct {
 	ID      string `json:"id"`
 	Version string `json:"version"`
 	Status  string `json:"status,omitempty"` // systemd state of the app's service: active, inactive, failed
+	Port    int    `json:"port,omitempty"`   // TCP port the app is configured to listen on
 }
 
 // Job is an action for the agent. App actions use App/Version/Options; others carry Payload.

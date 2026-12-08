@@ -11,7 +11,7 @@ const rootLoginQuery = "SELECT plugin, authentication_string = '' FROM mysql.use
 
 // mysqlRoot runs a query as root over the local socket (the agent's own login).
 var mysqlRoot = func(ctx context.Context, query string) (string, error) {
-	out, err := exec.CommandContext(ctx, "mysql", "--protocol=socket", "-uroot", "-N", "-B", "-e", query).Output()
+	out, err := exec.CommandContext(ctx, mysqlCLI(), "--protocol=socket", "-uroot", "-N", "-B", "-e", query).Output()
 	return string(out), err
 }
 

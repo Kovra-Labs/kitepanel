@@ -1,5 +1,5 @@
-import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
-import { useNavigate, useSearchParams } from 'react-router'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useSearchParams } from 'react-router'
 import { useAuth } from '../lib/auth'
 import {
   ArrowUp,
@@ -20,6 +20,8 @@ import {
   Upload,
   UserCog,
   SquareTerminal,
+  Plus,
+  X,
 } from 'lucide-react'
 import { api, errorMessage } from '../lib/api'
 import { useBranding } from '../lib/branding'
@@ -30,6 +32,8 @@ import type { Job } from '../lib/types'
 import { ActionMenu, Alert, Button, Card, Checkbox, ConfirmModal, EmptyState, Field, IconButton, Input, Modal, PageHeader, Select, cx, useToast } from '../components/ui'
 import { DataTable, type Column } from '../components/datatable'
 import { tt, useT } from '../lib/i18n'
+import { useFileTabs } from '../lib/filetabs'
+import { TerminalModal } from '../components/terminalview'
 
 interface FileEntry {
   name: string
@@ -275,14 +279,71 @@ function ModeDialog({ entry, onClose, onSubmit }: { entry: FileEntry; onClose: (
   )
 }
 
+/** Browser-like tabs of open folders; they stay when leaving Files. */
+function FolderTabs({
+  scopes,
+  tabs,
+  active,
+  activate,
+  add,
+  close,
+}: {
+  scopes: Scope[]
+  tabs: { site: string; path: string }[]
+  active: number
+  activate: (i: number) => void
+  add: () => void
+  close: (i: number) => void
+}) {
+  const t = useT()
+  if (!tabs.length) return null
+  const label = (tab: { site: string; path: string }) => {
+    const sc = scopes.find((s) => String(s.site) === tab.site) ?? scopes[0]
+    const name = tab.path === '/' ? (sc?.server ? '/' : sc?.label ?? '/') : tab.path.slice(tab.path.lastIndexOf('/') + 1)
+    const full = sc?.server ? tab.path : `${sc?.label ?? ''}${tab.path === '/' ? '' : tab.path}`
+    return { name, full }
+  }
+  return (
+    <div role="tablist" aria-label={t('Open folders')} className="flex items-end gap-1 overflow-x-auto border-b border-border bg-surface-2/60 px-2 pt-2">
+      {tabs.map((tab, i) => {
+        const { name, full } = label(tab)
+        const on = i === active
+        return (
+          <div
+            key={`${i}-${tab.site}-${tab.path}`}
+            className={cx(
+              'group flex max-w-52 shrink-0 items-center rounded-t-lg border border-b-0 text-[13px]',
+              on ? 'border-border bg-surface font-medium text-fg' : 'border-transparent text-muted hover:bg-surface/70',
+            )}
+          >
+            <button type="button" role="tab" aria-selected={on} title={full} className="flex min-w-0 items-center gap-1.5 py-1.5 pl-3 pr-1 focus-visible:outline-2 focus-visible:outline-primary" onClick={() => activate(i)}>
+              <Folder className={cx('size-3.5 shrink-0', on ? 'text-primary' : 'text-subtle')} aria-hidden />
+              <span className="truncate">{name}</span>
+            </button>
+            {tabs.length > 1 && (
+              <button type="button" aria-label={t('Close tab {name}', { name })} className="mr-1 rounded p-0.5 text-subtle opacity-60 hover:bg-surface-2 hover:text-fg hover:opacity-100 focus-visible:opacity-100" onClick={() => close(i)}>
+                <X className="size-3.5" aria-hidden />
+              </button>
+            )}
+          </div>
+        )
+      })}
+      <IconButton label={t('New tab')} className="mb-1 size-7" onClick={add}>
+        <Plus className="size-3.5" />
+      </IconButton>
+    </div>
+  )
+}
+
 export default function Files() {
   const t = useT()
   const { panelName } = useBranding()
   useDocumentTitle(t('Files'), panelName)
   const toast = useToast()
   const { can } = useAuth()
-  const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
+  const fileTabs = useFileTabs()
+  const [term, setTerm] = useState<{ query: string; folder: string; asRoot: boolean } | null>(null)
   const scopes = useApi<Scope[]>('/files/scopes')
   const scope = scopes.data?.find((s) => String(s.site) === (params.get('site') ?? '')) ?? scopes.data?.[0]
   const path = params.get('path') || '/'
@@ -296,6 +357,10 @@ export default function Files() {
   const jobs = useRef(new Set<string>())
   const listing = useApi<{ path: string; entries: FileEntry[]; truncated: boolean }>(scope ? `/files?${new URLSearchParams({ site: String(scope.site), path })}` : null)
   const reload = listing.reload
+  const prune = fileTabs.prune
+  useEffect(() => {
+    if (scopes.data) prune((site) => site === '' || scopes.data!.some((s) => String(s.site) === site))
+  }, [scopes.data, prune])
 
   const go = useCallback(
     (p: string, site = scope?.site) => {
@@ -458,6 +523,7 @@ export default function Files() {
           if (e.dataTransfer.files.length) uploadFiles(e.dataTransfer.files)
         }}
       >
+        <FolderTabs scopes={scopes.data!} {...fileTabs} />
         <div className="flex flex-col gap-3 border-b border-border p-4">
           <div className="flex flex-wrap items-center gap-2">
             <Select aria-label={t('Location')} className="w-full sm:w-60" value={String(scope.site)} onChange={(e) => go('/', e.target.value)}>
@@ -484,10 +550,10 @@ export default function Files() {
                   icon={<SquareTerminal className="size-3.5" />}
                   title={t('Open a terminal in this folder')}
                   onClick={() =>
-                    navigate(
+                    setTerm(
                       scope.server
-                        ? `/terminal?${new URLSearchParams({ path })}`
-                        : `/terminal?${new URLSearchParams({ site: String(scope.site), as: 'site', sub: path })}`,
+                        ? { query: new URLSearchParams({ path }).toString(), folder: path, asRoot: true }
+                        : { query: new URLSearchParams({ site: String(scope.site), as: 'site', sub: path }).toString(), folder: scope.root.replace(/\/+$/, '') + (path === '/' ? '' : path), asRoot: false },
                     )
                   }
                 >
@@ -547,6 +613,7 @@ export default function Files() {
         {listing.data?.truncated && <p className="border-t border-border px-5 py-2 text-xs text-muted">{t('Showing the first 5,000 entries.')}</p>}
       </Card>
 
+      {term && <TerminalModal {...term} onClose={() => setTerm(null)} />}
       {editing && <Editor scope={scope} path={editing} onClose={() => setEditing(null)} onSaved={reload} />}
       {dialog?.kind === 'new-file' && (
         <PromptDialog

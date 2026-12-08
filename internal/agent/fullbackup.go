@@ -277,11 +277,23 @@ func sqlOut(ctx context.Context, name string, args ...string) (string, error) {
 	return strings.TrimSpace(out.String()), nil
 }
 
+// mysqlCLI is the MySQL/MariaDB client, or "" when none is installed. MariaDB 11 ships only
+// "mariadb" unless its compatibility symlinks are installed.
 func mysqlCLI() string {
-	if haveCmd("mysql") {
-		return "mysql"
+	for _, c := range []string{"mysql", "mariadb"} {
+		if haveCmd(c) {
+			return c
+		}
 	}
-	return "mariadb"
+	return ""
+}
+
+// mysqlDumpCLI is mysqldump or its MariaDB name.
+func mysqlDumpCLI() string {
+	if haveCmd("mysqldump") {
+		return "mysqldump"
+	}
+	return "mariadb-dump"
 }
 
 // captureDBUser reads a database login's password hash (never the password).
