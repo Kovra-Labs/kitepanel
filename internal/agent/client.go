@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -459,7 +460,7 @@ func recoverDpkg(ctx context.Context, log func(string)) {
 	defer cancel()
 	log("==> repairing the package manager after the stop")
 	e := NewExecutor(OSInfo{}, false, log)
-	if err := e.cmd(ctx, "dpkg", "--force-confdef", "--force-confold", "--configure", "-a"); err != nil {
+	if err := e.cmd(ctx, "dpkg", append(slices.Clone(dpkgFlags), "--configure", "-a")...); err != nil {
 		log("dpkg --configure -a failed: " + err.Error())
 	}
 }

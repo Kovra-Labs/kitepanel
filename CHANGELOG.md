@@ -9,6 +9,12 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.6.5] - 2026-12-08
+
+### Fixed
+- A package config file that had been deleted (for example `/etc/mysql/mariadb.cnf` after another panel was removed) stayed missing after installing from the App Store, so MariaDB read the wrong settings and did not start. Installs, updates, Repair and stopped jobs now restore missing config files and still keep changed ones.
+- Installing MariaDB or MySQL now stops at once with a clear message when `/etc/my.cnf` from another control panel (aaPanel, BT, …) is present, instead of failing inside dpkg. The message says how to move it away; existing data is not touched.
+
 ## [0.6.4] - 2026-12-08
 
 ### Added

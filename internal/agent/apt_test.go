@@ -13,7 +13,7 @@ func TestAptGetKeepsExistingConfig(t *testing.T) {
 	if err := e.cmd(context.Background(), "apt-get", "install", "-y", "nginx"); err != nil {
 		t.Fatal(err)
 	}
-	want := "$ apt-get -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold install -y nginx"
+	want := "$ apt-get -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -o Dpkg::Options::=--force-confmiss install -y nginx"
 	if len(logged) != 1 || logged[0] != want {
 		t.Fatalf("got %q, want %q", logged, want)
 	}

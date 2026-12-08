@@ -64,6 +64,11 @@ func (e *Executor) Run(ctx context.Context, job protocol.Job) error {
 	if err != nil {
 		return err
 	}
+	if job.Action == catalog.ActionInstall {
+		if err := preflight(app.ID); err != nil {
+			return err
+		}
+	}
 	if e.DryRun {
 		e.Log("[dry-run] no changes will be made on this host")
 	}
@@ -217,9 +222,18 @@ func dpkgInstalled(ctx context.Context, pkg string) bool {
 	return err == nil && strings.HasPrefix(string(out), "ii")
 }
 
-// dpkgKeepConfig answers dpkg's conffile prompts (keep the existing file); without it a changed
-// or leftover config makes apt fail with "end of file on stdin at conffile prompt".
-var dpkgKeepConfig = []string{"-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"}
+// dpkgFlags answer dpkg's conffile prompts without a terminal: keep a changed config file,
+// but reinstall one that was deleted (a missing mariadb.cnf breaks the server).
+var dpkgFlags = []string{"--force-confdef", "--force-confold", "--force-confmiss"}
+
+// dpkgKeepConfig passes dpkgFlags through apt-get.
+var dpkgKeepConfig = func() []string {
+	out := []string{}
+	for _, f := range dpkgFlags {
+		out = append(out, "-o", "Dpkg::Options::="+f)
+	}
+	return out
+}()
 
 // outputGrace is how long output is still read after a command has exited.
 var outputGrace = 15 * time.Second
