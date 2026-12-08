@@ -39,7 +39,9 @@ dev-web:
 	cd web && npm run dev
 
 # Release tarballs for amd64/arm64 (sign each with scripts/sign-release.sh)
-release: web
+release:
+	@test -n "$(PUBKEY)" || { echo "error: PUBKEY is required (make release PUBKEY=<base64>)" >&2; exit 1; }
+	@$(MAKE) --no-print-directory web
 	@for arch in amd64 arm64; do \
 		mkdir -p dist/$$arch; \
 		GOARCH=$$arch go build $(GOFLAGS) -ldflags "$(LDFLAGS)" -o dist/$$arch/kitepanel ./cmd/kitepanel; \
