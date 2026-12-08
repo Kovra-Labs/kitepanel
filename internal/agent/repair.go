@@ -131,7 +131,16 @@ func (e *Executor) repairServices(ctx context.Context, r *repairReport, sites []
 	if len(units) == 0 {
 		r.add(spec.RepairItem{Area: "services", Name: "Services", Status: spec.RepairSkip, Detail: "no managed services installed"})
 	}
+	foreign := ""
+	if !e.DryRun {
+		foreign = foreignNginx()
+	}
 	for _, n := range units {
+		if n == "nginx" && foreign != "" {
+			// Restarting "nginx" would restart the other panel's server, not KitePanel's.
+			r.add(spec.RepairItem{Area: "services", Name: "nginx", Status: spec.RepairFail, Detail: foreignNginxError(foreign).Error()})
+			continue
+		}
 		e.repairService(ctx, r, n)
 	}
 	return handled

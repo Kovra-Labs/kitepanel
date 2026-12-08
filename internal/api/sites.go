@@ -347,6 +347,9 @@ func (s *Server) issueSSL(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sp := siteSpec(x)
+	// The site is marked SSL once the job succeeds, so the agent must write the HTTPS
+	// server block right after obtaining the certificate (it serves HTTP for the challenge first).
+	sp.SSL = true
 	sp.Email = strings.TrimSpace(in.Email)
 	mode := certMode{}
 	if in.Method == "dns" {

@@ -15,6 +15,7 @@ import (
 func noApps(context.Context) []protocol.InstalledApp { return nil }
 
 func TestPreflightForeignMyCnf(t *testing.T) {
+	fakeProc(t, "")
 	oldCnf, oldApps, oldData := foreignMyCnf, installedApps, mysqlDataDir
 	defer func() { foreignMyCnf, installedApps, mysqlDataDir = oldCnf, oldApps, oldData }()
 	foreignMyCnf = filepath.Join(t.TempDir(), "my.cnf")
@@ -56,6 +57,7 @@ func TestPreflightForeignMyCnf(t *testing.T) {
 
 // The agent refuses a conflicting install even when the panel's app list is stale.
 func TestPreflightConflictOnHost(t *testing.T) {
+	fakeProc(t, "")
 	oldCnf, oldApps := foreignMyCnf, installedApps
 	defer func() { foreignMyCnf, installedApps = oldCnf, oldApps }()
 	foreignMyCnf = filepath.Join(t.TempDir(), "absent")

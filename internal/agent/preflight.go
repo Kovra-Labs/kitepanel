@@ -32,6 +32,9 @@ func preflight(ctx context.Context, app *catalog.App) error {
 			return fmt.Errorf("%s conflicts with %s %s, which is installed on this server: remove it first", app.Name, other, a.Version)
 		}
 	}
+	if app.ID == "nginx" {
+		return checkNginx()
+	}
 	if app.ID != "mariadb" && app.ID != "mysql" {
 		return nil
 	}

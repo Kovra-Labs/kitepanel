@@ -64,6 +64,9 @@ func (e *Executor) SiteApply(ctx context.Context, s spec.Site, issue bool) (json
 				return nil, fmt.Errorf("PHP %s is not installed: install it from the App Store", s.PHPVersion)
 			}
 		}
+		if err := checkNginx(); err != nil {
+			return nil, err
+		}
 		if issue {
 			if _, err := exec.LookPath("certbot"); err != nil {
 				return nil, errors.New("certbot is not installed: install it from the App Store")

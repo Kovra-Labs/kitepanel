@@ -9,6 +9,12 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.7.1] - 2026-12-09
+
+### Fixed
+- Issuing the first SSL certificate for a website marked it as HTTPS but kept serving it over plain HTTP: the HTTPS server block is now written right after the certificate is obtained. Websites already affected are fixed by running Repair, or by turning *Serve over HTTPS* off and on.
+- Websites returned 502 Bad Gateway, or another panel's pages, when the nginx of another control panel (BT/aaPanel, `/www/server/nginx`) was still running or had taken over `nginx.service`. Creating or saving a website and installing Nginx now stop with a clear message and the commands to hand ports 80/443 back to KitePanel's nginx, and Repair no longer restarts the other panel's nginx.
+
 ## [0.7.0] - 2026-12-08
 
 ### Added
