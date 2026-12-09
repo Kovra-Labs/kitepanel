@@ -190,14 +190,10 @@ function ConfigFiles({ app, version, onBack, onJob }: { app: CatalogApp; version
             <CodeArea
               aria-label={t('Contents of {path}', { path })}
               className="h-[50vh] resize-y"
+              language={path}
               value={text}
-              onChange={(e) => setText(e.target.value)}
-              onKeyDown={(e) => {
-                if ((e.ctrlKey || e.metaKey) && e.key === 's') {
-                  e.preventDefault()
-                  if (dirty) save()
-                }
-              }}
+              onChange={setText}
+              onSave={() => dirty && save()}
             />
           )}
           <p className="text-xs text-muted">

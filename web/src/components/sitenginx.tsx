@@ -69,7 +69,7 @@ export function NginxTab({ site, onJob }: { site: Site; onJob: (id: string) => v
           <Alert tone="info">{t('This config is generated from the website settings. Once you save your own, the panel stops rewriting it.')}</Alert>
         )}
         {site.status === 'pending' && <Alert tone="info">{t('A change is being applied…')}</Alert>}
-        <CodeArea value={value} onChange={(e) => setText(e.target.value)} className="h-[60vh] min-h-80" aria-label={t('Nginx configuration')} />
+        <CodeArea language="nginx" value={value} onChange={setText} onSave={() => dirty && site.status !== 'pending' && save({ config: value })} className="h-[60vh] min-h-80" aria-label={t('Nginx configuration')} />
       </div>
       <ConfirmModal
         open={reset}
@@ -223,7 +223,9 @@ export function ErrorPagesTab({ site, onJob, canEdit }: { site: Site; onJob: (id
               <CodeArea
                 value={body}
                 readOnly={mode !== 'custom' || !canEdit}
-                onChange={(e) => setPages((p) => ({ ...p, [code]: e.target.value }))}
+                language="html"
+                onSave={() => dirty && site.status !== 'pending' && save()}
+                onChange={(v) => setPages((p) => ({ ...p, [code]: v }))}
                 className="h-[50vh] min-h-72"
                 aria-label={t('HTML of the {code} page', { code })}
               />

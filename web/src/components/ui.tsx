@@ -5,7 +5,6 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
   type ButtonHTMLAttributes,
@@ -181,33 +180,91 @@ export function Textarea({ className, ...rest }: TextareaHTMLAttributes<HTMLText
 
 /* ---------- CodeArea ---------- */
 
-function countLines(s: string) {
-  let n = 1
-  for (let i = s.indexOf('\n'); i !== -1; i = s.indexOf('\n', i + 1)) n++
-  return n
-}
+let editorModule: Promise<typeof import('../lib/codemirror')> | null = null
+const loadEditor = () => (editorModule ??= import('../lib/codemirror'))
 
-/** Code editor textarea with a line-number gutter. Lines do not wrap, so numbers stay aligned. */
-export function CodeArea({ className, value, onScroll, ...rest }: Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'value'> & { value: string }) {
-  const gutter = useRef<HTMLDivElement>(null)
-  const count = countLines(value)
-  const numbers = useMemo(() => Array.from({ length: count }, (_, i) => i + 1).join('\n'), [count])
+/**
+ * Code editor with Sublime-style (Monokai) syntax colours, line numbers and Tab to indent.
+ * language is a name ("nginx", "html") or a file name; Ctrl/Cmd+S calls onSave.
+ * A plain textarea stands in while the editor loads or if it cannot load.
+ */
+export function CodeArea({
+  className,
+  value,
+  onChange,
+  onSave,
+  readOnly,
+  language,
+  autoFocus,
+  'aria-label': label,
+}: {
+  className?: string
+  value: string
+  onChange?: (value: string) => void
+  onSave?: () => void
+  readOnly?: boolean
+  language?: string
+  autoFocus?: boolean
+  'aria-label'?: string
+}) {
+  const host = useRef<HTMLDivElement>(null)
+  const editor = useRef<import('../lib/codemirror').EditorHandle | null>(null)
+  const cb = useRef({ onChange, onSave })
+  cb.current = { onChange, onSave }
+  const [ready, setReady] = useState(false)
+  const initial = useRef({ value, readOnly, autoFocus })
+  initial.current.value = value
+  initial.current.readOnly = readOnly
+
+  useEffect(() => {
+    let gone = false
+    loadEditor().then(
+      (m) => {
+        if (gone || !host.current) return
+        const i = initial.current
+        editor.current = m.createEditor(host.current, { value: i.value, readOnly: i.readOnly, language, label }, cb)
+        if (i.autoFocus) editor.current.focus()
+        setReady(true)
+      },
+      () => {},
+    )
+    return () => {
+      gone = true
+      editor.current?.destroy()
+      editor.current = null
+      setReady(false)
+    }
+  }, [language, label])
+  useEffect(() => editor.current?.setValue(value), [value, ready])
+  useEffect(() => editor.current?.setReadOnly(!!readOnly), [readOnly, ready])
+
   return (
-    <div className={cx('flex overflow-hidden rounded-lg border border-border bg-term font-mono text-xs leading-relaxed focus-within:border-primary', className)}>
-      <div ref={gutter} aria-hidden="true" className="shrink-0 overflow-hidden border-r border-white/10 py-3 pr-2 pl-3 text-right text-[#6b6d8a] select-none">
-        <pre className="pb-8">{numbers}</pre>
-      </div>
-      <textarea
-        {...rest}
-        value={value}
-        wrap="off"
-        spellCheck={false}
-        onScroll={(e) => {
-          if (gutter.current) gutter.current.scrollTop = e.currentTarget.scrollTop
-          onScroll?.(e)
-        }}
-        className="h-full min-w-0 flex-1 resize-none bg-transparent p-3 text-term-fg outline-none"
-      />
+    <div className={cx('relative overflow-hidden rounded-lg border border-border bg-[#272822] focus-within:border-primary', className)}>
+      <div ref={host} className={cx('h-full', !ready && 'hidden')} />
+      {!ready && (
+        <textarea
+          aria-label={label}
+          value={value}
+          readOnly={readOnly}
+          wrap="off"
+          spellCheck={false}
+          onChange={(e) => onChange?.(e.target.value)}
+          onKeyDown={(e) => {
+            if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+              e.preventDefault()
+              onSave?.()
+            }
+            if (e.key === 'Tab' && !readOnly) {
+              e.preventDefault()
+              const el = e.currentTarget
+              const { selectionStart: a, selectionEnd: b } = el
+              onChange?.(value.slice(0, a) + '    ' + value.slice(b))
+              requestAnimationFrame(() => el.setSelectionRange(a + 4, a + 4))
+            }
+          }}
+          className="h-full w-full resize-none bg-transparent p-3 font-mono text-xs leading-relaxed text-[#f8f8f2] outline-none"
+        />
+      )}
     </div>
   )
 }

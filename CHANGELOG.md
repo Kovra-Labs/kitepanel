@@ -9,6 +9,18 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.10.0] - 2026-12-09
+
+### Added
+- **Delete a website with its databases**: the delete dialog offers *Also delete its databases* (listed by name) when the website has linked databases. They are dropped only after the website itself was deleted, so a failed delete leaves them untouched. Needs the right to manage databases.
+- **Actions column in Websites**: manage, open its files, or delete a website straight from the list.
+- **Move files by drag and drop**: drag files or folders onto a folder, a breadcrumb or the *Up one folder* button to move them (all selected items move together). Files dropped from your computer onto a folder are uploaded into it. *Move* in the row menu and the selection bar does the same from the keyboard or a phone. A folder cannot be moved into itself.
+- **Code editor with syntax colours**: every editor (Files, Nginx config, error pages, app configuration) highlights code like Sublime Text (Monokai), with the language picked from the file name: PHP, HTML, CSS, JavaScript/TypeScript, JSON, Python, SQL, XML, YAML, Markdown, Nginx, shell, INI/.env, TOML, Go and Dockerfile. Tab and Shift+Tab indent, brackets match and close, multiple cursors, folding, and Ctrl+F search. Ctrl/Cmd+S saves in every editor. Esc then Tab leaves the editor. The editor is loaded only when opened.
+
+### Changed
+- Deleting a website reports the outcome: on success you are taken back to Websites with a confirmation; if it fails you stay on the page with the error and the log.
+- New PHP and static websites start with an empty `public/` folder instead of a placeholder page.
+
 ## [0.9.1] - 2026-12-09
 
 ### Fixed
