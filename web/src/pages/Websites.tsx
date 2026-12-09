@@ -47,6 +47,7 @@ export function siteTypeLabel(s: Site) {
   if (s.type === 'php') return `PHP ${s.php_version}${s.preset !== 'default' ? ` · ${s.preset === 'laravel' ? 'Laravel' : 'WordPress'}` : ''}`
   if (s.type === 'proxy') return `Proxy → ${s.proxy_url.replace('http://', '')}`
   if (s.type === 'node' || s.type === 'python' || s.type === 'go') return `${runtimeInfo[s.type].name} ${s.runtime_version} · :${s.app_port}`
+  if (s.type === 'compose') return `Docker Compose · :${s.app_port}`
   return tt('Static')
 }
 
@@ -71,6 +72,8 @@ function CreateSite({
   const engines = dbEngines(server)
   const canDb = can('sites.manage') && engines.length > 0
   const [starter, setStarter] = useState(false)
+  // The sample Compose project starts right away, which needs the Docker permission.
+  const starterOK = form.type === 'compose' ? can('docker.manage') : isAppType(form.type) || (formToBody(form).doc_root === '.' && form.type !== 'proxy')
   const [db, setDb] = useState({ on: false, engine: engines[0]?.engine ?? 'mysql', name: '', edited: false })
   const existing = useApi<{ databases: Database[] }>(canDb ? '/databases' : null)
   const taken = (existing.data?.databases ?? []).flatMap((d) => [d.name, d.username])
@@ -80,7 +83,7 @@ function CreateSite({
     setBusy(true)
     setError('')
     try {
-      const r = await api.post<{ site: Site; job: Job }>('/sites', { ...formToBody(form), starter_page: starter && (isAppType(form.type) || formToBody(form).doc_root === '.') })
+      const r = await api.post<{ site: Site; job: Job }>('/sites', { ...formToBody(form), starter_page: starter && starterOK })
       let created: NewDb | undefined
       let dbError: string | undefined
       if (db.on && canDb) {
@@ -125,10 +128,10 @@ function CreateSite({
       >
         {error && <Alert>{t(error)}</Alert>}
         <SiteFields value={form} onChange={setForm} server={server} categories={categories} isNew canCategorize />
-        {(isAppType(form.type) || (formToBody(form).doc_root === '.' && form.type !== 'proxy')) && (
+        {starterOK && (
           <div className="rounded-lg border border-border p-3">
             <Checkbox
-              label={isAppType(form.type) ? t('Create a sample app') : t('Create a starter page (index.html)')}
+              label={form.type === 'compose' ? t('Create and start a sample compose.yaml') : isAppType(form.type) ? t('Create a sample app') : t('Create a starter page (index.html)')}
               description={t('Shows a "{domain} is ready" page so you can check the website works. Leave it off to start with an empty folder.', { domain: form.domain.trim() || 'domain' })}
               checked={starter}
               onChange={(e) => setStarter(e.target.checked)}

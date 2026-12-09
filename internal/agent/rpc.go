@@ -113,12 +113,15 @@ func params(req protocol.Request, v any) error {
 	return nil
 }
 
-func (r *RPC) siteLog(_ context.Context, req protocol.Request) (any, error) {
+func (r *RPC) siteLog(ctx context.Context, req protocol.Request) (any, error) {
 	d := spec.NormalizeDomain(req.Domain)
 	if !spec.ValidDomain(d) || (req.Log != "access" && req.Log != "error" && req.Log != "app") {
 		return nil, userErr("invalid request")
 	}
 	lines := min(max(req.Lines, 10), 1000)
+	if req.Log == "app" && fileExists(composeConfPath(d)) && !r.DryRun {
+		return map[string]string{"text": composeLogs(ctx, d, lines)}, nil
+	}
 	text, err := tailFile(DefaultSitePaths(d).LogDir+"/"+req.Log+".log", lines, 512*1024)
 	if err != nil {
 		text = ""
@@ -147,6 +150,9 @@ func (r *RPC) appStatus(ctx context.Context, req protocol.Request) (any, error) 
 	}
 	if r.DryRun {
 		return map[string]any{"state": "active", "sub": "running", "dry_run": true}, nil
+	}
+	if fileExists(composeConfPath(d)) {
+		return composeStatus(ctx, d), nil
 	}
 	out, _ := exec.CommandContext(ctx, "systemctl", "show", appUnitName(d),
 		"--property=ActiveState,SubState,MainPID,ActiveEnterTimestampMonotonic,MemoryCurrent,NRestarts").Output()

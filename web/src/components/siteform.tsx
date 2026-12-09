@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Code2, CornerLeftUp, FileCode2, Folder, Globe, Plus, Server as ServerIcon, Trash2 } from 'lucide-react'
+import { Boxes, Code2, CornerLeftUp, FileCode2, Folder, Globe, Plus, Server as ServerIcon, Trash2 } from 'lucide-react'
 import { useApi } from '../lib/hooks'
 import type { Category, Server, Site, SiteType } from '../lib/types'
 import { Alert, Checkbox, Field, IconButton, Input, Select, Textarea, cx } from './ui'
@@ -81,7 +81,7 @@ export function formToBody({ flat, ...f }: SiteFormValue) {
   const app = isAppType(f.type)
   return {
     ...f,
-    app_port: app ? Number(f.app_port) || 0 : 0,
+    app_port: app || f.type === 'compose' ? Number(f.app_port) || 0 : 0,
     runtime_version: app ? f.runtime_version : '',
     app_command: app ? f.app_command.trim() : '',
     app_build: app ? f.app_build.trim() : '',
@@ -164,6 +164,9 @@ export function installedVersions(server: Server | undefined, app: string): stri
 
 export const isAppType = (t: SiteType) => t === 'node' || t === 'python' || t === 'go'
 
+/** The website runs something of its own (an app process or Compose containers): it has an App tab. */
+export const runsApp = (t: SiteType) => isAppType(t) || t === 'compose'
+
 export const runtimeInfo: Record<'node' | 'python' | 'go', { app: string; name: string; command: string; build: string; buildHint: string }> = {
   node: { app: 'nodejs', name: 'Node.js', command: 'node server.js', build: '', buildHint: 'e.g. npm ci && npm run build' },
   python: { app: 'python', name: 'Python', command: 'python3 app.py', build: '', buildHint: 'e.g. python3 -m venv .venv && .venv/bin/pip install -r requirements.txt' },
@@ -176,7 +179,8 @@ const siteTypes: { value: SiteType; label: string; hint: string; icon: typeof Gl
   { value: 'node', label: 'Node.js', hint: 'Express, Next.js…', icon: Code2 },
   { value: 'python', label: 'Python', hint: 'Django, FastAPI…', icon: Code2 },
   { value: 'go', label: 'Go', hint: 'net/http, Gin…', icon: Code2 },
-  { value: 'proxy', label: 'Reverse proxy', hint: 'Docker, any local port', icon: ServerIcon },
+  { value: 'compose', label: 'Docker Compose', hint: 'compose.yaml in the folder', icon: Boxes },
+  { value: 'proxy', label: 'Reverse proxy', hint: 'Any local port', icon: ServerIcon },
 ]
 
 export function SiteFields({
@@ -290,6 +294,15 @@ export function SiteFields({
         </Field>
       )}
       {isAppType(value.type) && <AppFields value={value} set={set} server={server} isNew={isNew} />}
+      {value.type === 'compose' && (
+        <Field
+          label={tr('Container port')}
+          htmlFor="site-port"
+          hint={tr('Nginx forwards the domain to 127.0.0.1 at this port. Publish it in compose.yaml on 127.0.0.1 only, e.g. "127.0.0.1:{port}:80".', { port: value.app_port || 8080 })}
+        >
+          <Input id="site-port" type="number" min={1024} max={65535} value={value.app_port} onChange={(e) => set('app_port', Number(e.target.value))} />
+        </Field>
+      )}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         {canCategorize && (
           <Field label={tr('Category')} htmlFor="site-cat">

@@ -180,6 +180,10 @@ func (s *Site) Normalize() {
 		s.ProxyURL = "http://127.0.0.1:" + strconv.Itoa(s.AppPort)
 		s.AppCommand = strings.TrimSpace(s.AppCommand)
 		s.AppBuild = strings.TrimSpace(s.AppBuild)
+	} else if s.IsCompose() {
+		// The containers publish AppPort on 127.0.0.1; their settings live in the compose file.
+		s.ProxyURL = "http://127.0.0.1:" + strconv.Itoa(s.AppPort)
+		s.RuntimeVersion, s.AppCommand, s.AppBuild, s.Env = "", "", "", nil
 	} else {
 		s.RuntimeVersion, s.AppPort, s.AppCommand, s.AppBuild, s.Env = "", 0, "", "", nil
 		if s.Type != "proxy" {
@@ -263,8 +267,12 @@ func (s *Site) Validate() error {
 		if err := s.validateApp(); err != nil {
 			return err
 		}
+	case "compose":
+		if s.AppPort < 1024 || s.AppPort > 65535 {
+			return errors.New("app port must be 1024-65535")
+		}
 	default:
-		return errors.New("type must be php, static, proxy, node, python or go")
+		return errors.New("type must be php, static, proxy, node, python, go or compose")
 	}
 	if !slices.Contains([]string{"default", "laravel", "wordpress"}, s.Preset) {
 		return errors.New("invalid preset")
@@ -285,6 +293,15 @@ var RuntimeApp = map[string]string{"node": "nodejs", "python": "python", "go": "
 
 // IsApp reports whether the site runs its own process (Node.js, Python, Go).
 func (s *Site) IsApp() bool { return RuntimeApp[s.Type] != "" }
+
+// IsCompose reports whether the site runs the Docker Compose project in its folder.
+func (s *Site) IsCompose() bool { return s.Type == "compose" }
+
+// ComposeProject is the Compose project name of a website ("." is not allowed, "_" never
+// occurs in a domain, so names cannot collide).
+func ComposeProject(domain string) string {
+	return "kp_" + strings.ReplaceAll(NormalizeDomain(domain), ".", "_")
+}
 
 var envKeyRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
 
@@ -324,7 +341,7 @@ func (s *Site) validateApp() error {
 // AppAction is the payload of site.app.
 type AppAction struct {
 	Site Site   `json:"site"`
-	Op   string `json:"op"` // start | stop | restart
+	Op   string `json:"op"` // start | stop | restart (compose: start builds and recreates)
 }
 
 func (a *AppAction) Validate() error {
@@ -335,7 +352,7 @@ func (a *AppAction) Validate() error {
 	if err := a.Site.Validate(); err != nil {
 		return err
 	}
-	if !a.Site.IsApp() {
+	if !a.Site.IsApp() && !a.Site.IsCompose() {
 		return errors.New("this website does not run an app")
 	}
 	return nil

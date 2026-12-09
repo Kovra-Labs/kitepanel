@@ -9,6 +9,14 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.13.0] - 2026-12-09
+
+### Added
+- **Docker Compose websites**: a new website type that runs the Compose project in the website folder (`compose.yaml` and your Dockerfile). Nginx forwards the domain, with SSL, WAF and error pages, to the port the project publishes on 127.0.0.1. The App tab lists the containers and their output, with *Build & start* (`docker compose up -d --build`), *Restart* and *Stop*. The website user never gets access to Docker: the panel runs Compose for it. *Create and start a sample compose.yaml* serves a starter page from an nginx container. Deleting the website removes its containers; named volumes are kept.
+
+### Security
+- Before every start the compose file is resolved as the website user (it can only read that user's files) and checked. Privileged containers, extra capabilities, devices, host networking/PID/IPC, the Docker socket, bind mounts, build contexts and env files outside the website folder (symlinks resolved), volume driver options, and ports not published on 127.0.0.1 are refused. Docker runs only the checked copy, never the file in the website folder. Starting containers needs the Docker permission.
+
 ## [0.12.0] - 2026-12-09
 
 ### Changed

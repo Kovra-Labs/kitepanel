@@ -10,7 +10,7 @@ import { useApi, useDocumentTitle } from '../lib/hooks'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import { bytes, dateTime } from '../lib/format'
 import type { AppStatus, Category, Job, Server, Site } from '../lib/types'
-import { formToBody, isAppType, SiteFields, siteToForm, type SiteFormValue } from '../components/siteform'
+import { formToBody, isAppType, runsApp, SiteFields, siteToForm, type SiteFormValue } from '../components/siteform'
 import { DeleteSiteModal } from '../components/sitedelete'
 import { JobLogModal, JobsTable } from '../components/jobs'
 import { Alert, Badge, Button, Card, CardHeader, Checkbox, CopyField, cx, Field, IconButton, Input, Loading, Modal, Segmented, Select, Tabs, useToast } from '../components/ui'
@@ -61,11 +61,11 @@ function SettingsTab({ site, server, categories, onJob }: { site: Site; server?:
         <CardHeader title={t('Files & access')} />
         <div className="space-y-4 p-5 text-[13px]">
           {site.type !== 'proxy' && (
-            <Field label={isAppType(site.type) ? t('App folder') : t('Document root')} hint={t('Upload your website here with Files, SFTP or the Terminal.')}>
+            <Field label={runsApp(site.type) ? t('App folder') : t('Document root')} hint={t('Upload your website here with Files, SFTP or the Terminal.')}>
               <CopyField value={sitePath(site)} />
             </Field>
           )}
-          <Field label={t('Linux user')} hint={isAppType(site.type) ? t('The app, its build and this website\'s cron jobs run as this user.') : t('PHP and this website\'s cron jobs run as this user.')}>
+          <Field label={t('Linux user')} hint={site.type === 'compose' ? t('Owns the website files and runs its cron jobs. The containers run under Docker.') : isAppType(site.type) ? t('The app, its build and this website\'s cron jobs run as this user.') : t('PHP and this website\'s cron jobs run as this user.')}>
             <CopyField value={`kp${site.id}`} />
           </Field>
           <Field label={t('Logs')}>
@@ -280,7 +280,7 @@ function LogsTab({ site }: { site: Site }) {
               options={[
                 { value: 'access', label: t('Access') },
                 { value: 'error', label: t('Error') },
-                ...(isAppType(site.type) ? [{ value: 'app' as const, label: t('App') }] : []),
+                ...(runsApp(site.type) ? [{ value: 'app' as const, label: t('App') }] : []),
               ]}
             />
             <Button size="sm" variant="secondary" icon={<RefreshCw className="size-3.5" />} loading={res.loading} onClick={res.reload}>
@@ -400,9 +400,100 @@ function AppTab({ site, onJob }: { site: Site; onJob: (id: string) => void }) {
   )
 }
 
+function ComposeTab({ site, onJob }: { site: Site; onJob: (id: string) => void }) {
+  const t = useT()
+  const { can } = useAuth()
+  const toast = useToast()
+  const status = useApi<AppStatus>(`/sites/${site.id}/app`)
+  const log = useApi<{ text: string }>(`/sites/${site.id}/log?log=app`)
+  const [busy, setBusy] = useState('')
+  const manage = can('sites.manage') && can('docker.manage')
+  const run = async (op: string) => {
+    setBusy(op)
+    try {
+      onJob((await api.post<Job>(`/sites/${site.id}/app`, { op })).id)
+    } catch (e) {
+      toast('danger', errorMessage(e))
+    } finally {
+      setBusy('')
+    }
+  }
+  const st = status.data
+  const containers = st?.containers ?? []
+  return (
+    <div className="space-y-6">
+      <Card>
+        <CardHeader
+          title={t('Containers')}
+          description={
+            <>
+              {t('Docker Compose project in')} <code className="font-mono text-xs">/www/wwwroot/{site.domain}</code>
+              {t('; Nginx forwards the domain to 127.0.0.1:{port}.', { port: site.app_port })}
+            </>
+          }
+          actions={
+            <Button size="sm" variant="ghost" icon={<RefreshCw className="size-3.5" />} loading={status.loading} onClick={status.reload}>
+              {t('Refresh')}
+            </Button>
+          }
+        />
+        <div className="space-y-4 p-5 text-[13px]">
+          <div className="flex flex-wrap items-center gap-3">
+            <Badge tone={st?.state === 'active' ? 'ok' : 'neutral'}>{st ? (st.state === 'active' ? t('Running') : t('Stopped')) : '…'}</Badge>
+            {manage && (
+              <div className="ml-auto flex flex-wrap gap-2">
+                <Button size="sm" icon={<Play className="size-3.5" />} loading={busy === 'start'} onClick={() => run('start')}>
+                  {t('Build & start')}
+                </Button>
+                <Button size="sm" variant="secondary" icon={<RotateCw className="size-3.5" />} disabled={!containers.length} loading={busy === 'restart'} onClick={() => run('restart')}>
+                  {t('Restart')}
+                </Button>
+                <Button size="sm" variant="secondary" icon={<Square className="size-3.5" />} disabled={!st?.running} loading={busy === 'stop'} onClick={() => run('stop')}>
+                  {t('Stop')}
+                </Button>
+              </div>
+            )}
+          </div>
+          {containers.length > 0 ? (
+            <ul className="divide-y divide-border rounded-lg border border-border">
+              {containers.map((c) => (
+                <li key={c.Name} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2">
+                  <span className="font-medium">{c.Service}</span>
+                  <span className="font-mono text-xs text-muted">{c.Image}</span>
+                  <span className={cx('ml-auto text-xs', c.State === 'running' ? 'text-ok-text' : 'text-muted')}>{c.Status || c.State}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-muted">{t('No containers yet. Upload compose.yaml (and your Dockerfile) to the website folder, then click Build & start.')}</p>
+          )}
+        </div>
+        <p className="border-t border-border px-5 py-3 text-xs text-muted">
+          {t('Build & start checks compose.yaml first: privileged containers, host networking, extra capabilities, devices and folders outside the website folder are refused, and ports must be published on 127.0.0.1.')}
+        </p>
+      </Card>
+      <Card>
+        <CardHeader
+          title={t('Container output')}
+          description={t('Last 300 lines of every container.')}
+          actions={
+            <Button size="sm" variant="secondary" icon={<RefreshCw className="size-3.5" />} loading={log.loading} onClick={log.reload}>
+              {t('Refresh')}
+            </Button>
+          }
+        />
+        <div className="p-4">
+          <pre className="h-[360px] overflow-auto rounded-lg bg-term p-3 font-mono text-xs leading-relaxed whitespace-pre text-term-fg">{log.data?.text || (log.loading ? t('Loading…') : t('No output yet.'))}</pre>
+        </div>
+      </Card>
+    </div>
+  )
+}
+
 /** Folder holding the website's code. */
 function sitePath(site: Site) {
   const base = `/www/wwwroot/${site.domain}`
+  if (site.type === 'compose') return base
   if (isAppType(site.type)) return site.flat ? base : `${base}/app`
   const root = site.doc_root || 'public'
   return root === '.' ? base : `${base}/${root}`
@@ -595,7 +686,7 @@ export default function SiteDetail() {
           tabs={[
             { value: 'settings', label: t('Settings') },
             { value: 'monitoring', label: t('Monitoring') },
-            ...(isAppType(s.type) ? [{ value: 'app' as const, label: t('App') }] : []),
+            ...(runsApp(s.type) ? [{ value: 'app' as const, label: t('App') }] : []),
             { value: 'ssl', label: 'SSL' },
             { value: 'errors', label: t('Error pages') },
             ...(can('terminal') ? [{ value: 'nginx' as const, label: 'Nginx' }] : []),
@@ -612,7 +703,7 @@ export default function SiteDetail() {
       )}
       {tab === 'settings' && <SettingsTab site={s} server={server.data ?? undefined} categories={cats.data ?? []} onJob={setJobId} />}
       {tab === 'monitoring' && <MonitoringTab site={s} />}
-      {tab === 'app' && <AppTab site={s} onJob={setJobId} />}
+      {tab === 'app' && (s.type === 'compose' ? <ComposeTab site={s} onJob={setJobId} /> : <AppTab site={s} onJob={setJobId} />)}
       {tab === 'ssl' && <SSLTab site={s} server={server.data ?? undefined} onJob={setJobId} />}
       {tab === 'errors' && <ErrorPagesTab site={s} onJob={setJobId} canEdit={can('sites.manage')} />}
       {tab === 'nginx' && <NginxTab site={s} onJob={setJobId} />}

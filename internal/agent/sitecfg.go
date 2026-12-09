@@ -105,7 +105,7 @@ func siteBody(b *strings.Builder, s spec.Site, p SitePaths, acme string) {
 	}
 	b.WriteString("    location ~ /\\.(?!well-known) {\n        deny all;\n    }\n")
 	switch s.Type {
-	case "proxy", "node", "python", "go":
+	case "proxy", "node", "python", "go", "compose":
 		fmt.Fprintf(b, `    location / {
         proxy_pass %s;
         proxy_http_version 1.1;

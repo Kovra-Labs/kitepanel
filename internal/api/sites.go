@@ -170,8 +170,8 @@ func (s *Server) checkSite(ctx context.Context, x *store.Site) (int, error) {
 	if x.Type == "php" && !hasApp(sv, "php", x.PHPVersion) {
 		return 409, errors.New("PHP " + x.PHPVersion + " is not installed: install it from the App Store first")
 	}
-	if sp.IsApp() {
-		if app := spec.RuntimeApp[x.Type]; !hasApp(sv, app, x.RuntimeVersion) {
+	if sp.IsApp() || sp.IsCompose() {
+		if app := spec.RuntimeApp[x.Type]; sp.IsApp() && !hasApp(sv, app, x.RuntimeVersion) {
 			return 409, errors.New(runtimeName[x.Type] + " " + x.RuntimeVersion + " is not installed: install it from the App Store first")
 		}
 		if x.AppPort == s.panelPort() {
@@ -275,7 +275,8 @@ func (s *Server) createSite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sp := siteSpec(x)
-	sp.StarterPage = in.StarterPage
+	// The sample Compose project is started right away, and Docker runs as root.
+	sp.StarterPage = in.StarterPage && (!sp.IsCompose() || auth.Can(userFrom(r.Context()).Role, auth.PermDocker))
 	job, err := s.queueJob(r.Context(), actorID(r), &x.ID, spec.ActionSiteApply, "Create website "+x.Domain, "", sp)
 	if err != nil {
 		_ = s.store.DeleteSite(r.Context(), x.ID)
@@ -484,7 +485,7 @@ func (s *Server) appStatus(w http.ResponseWriter, r *http.Request) {
 	writeRaw(w, res.Data)
 }
 
-func siteSpecIsApp(x *store.Site) bool { return spec.RuntimeApp[x.Type] != "" }
+func siteSpecIsApp(x *store.Site) bool { return spec.RuntimeApp[x.Type] != "" || x.Type == "compose" }
 
 // appControl starts, stops or restarts an app website.
 func (s *Server) appControl(w http.ResponseWriter, r *http.Request) {
@@ -503,7 +504,15 @@ func (s *Server) appControl(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 422, err.Error())
 		return
 	}
+	// Docker runs as root: only those trusted with Docker may start a website's project.
+	if a.Site.IsCompose() && !auth.Can(userFrom(r.Context()).Role, auth.PermDocker) {
+		writeErr(w, 403, "you may not run Docker projects")
+		return
+	}
 	title := map[string]string{"start": "Start", "stop": "Stop", "restart": "Restart"}[in.Op] + " app " + x.Domain
+	if a.Site.IsCompose() {
+		title = map[string]string{"start": "Build & start", "stop": "Stop", "restart": "Restart"}[in.Op] + " containers of " + x.Domain
+	}
 	job, err := s.queueJob(r.Context(), actorID(r), &x.ID, spec.ActionSiteApp, title, "", a)
 	if err != nil {
 		jobErr(w, r, err)
@@ -519,7 +528,7 @@ func (s *Server) buildApp(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !siteSpecIsApp(x) || x.AppBuild == "" {
+	if !siteSpecIsApp(x) || x.Type == "compose" || x.AppBuild == "" {
 		writeErr(w, 422, "set a build command first")
 		return
 	}

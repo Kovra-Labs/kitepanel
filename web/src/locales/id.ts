@@ -1665,6 +1665,21 @@ const id: Record<string, string> = {
   'Choose another folder.': 'Pilih folder lain.',
   'a folder cannot be moved into itself': 'folder tidak bisa dipindahkan ke dalam dirinya sendiri',
   'you may not delete databases': 'Anda tidak diizinkan menghapus database',
+  'compose.yaml in the folder': 'compose.yaml di folder',
+  'Any local port': 'Port lokal apa saja',
+  'Container port': 'Port container',
+  'Nginx forwards the domain to 127.0.0.1 at this port. Publish it in compose.yaml on 127.0.0.1 only, e.g. "127.0.0.1:{port}:80".': 'Nginx meneruskan domain ke 127.0.0.1 di port ini. Publish port ini di compose.yaml hanya di 127.0.0.1, contoh "127.0.0.1:{port}:80".',
+  'Create and start a sample compose.yaml': 'Buat dan jalankan contoh compose.yaml',
+  'Owns the website files and runs its cron jobs. The containers run under Docker.': 'Pemilik file website dan menjalankan cron job-nya. Container berjalan di bawah Docker.',
+  'Docker Compose project in': 'Project Docker Compose di',
+  '; Nginx forwards the domain to 127.0.0.1:{port}.': '; Nginx meneruskan domain ke 127.0.0.1:{port}.',
+  'Build & start': 'Build & jalankan',
+  'No containers yet. Upload compose.yaml (and your Dockerfile) to the website folder, then click Build & start.': 'Belum ada container. Upload compose.yaml (dan Dockerfile Anda) ke folder website, lalu klik Build & jalankan.',
+  'Build & start checks compose.yaml first: privileged containers, host networking, extra capabilities, devices and folders outside the website folder are refused, and ports must be published on 127.0.0.1.': 'Build & jalankan memeriksa compose.yaml dulu: container privileged, jaringan host, capability tambahan, device, dan folder di luar folder website ditolak, dan port harus di-publish di 127.0.0.1.',
+  'Container output': 'Output container',
+  'Last 300 lines of every container.': '300 baris terakhir dari setiap container.',
+  'you may not run Docker projects': 'Anda tidak diizinkan menjalankan project Docker',
+  'Docker is not installed: install it from the App Store': 'Docker belum terpasang: pasang dari App Store',
 }
 
 export default id

@@ -106,6 +106,13 @@ func (e *Executor) SiteApply(ctx context.Context, s spec.Site, issue bool) (json
 	} else {
 		e.removeApp(ctx, s.Domain)
 	}
+	if s.IsCompose() {
+		if err := e.applyCompose(ctx, s, p, s.StarterPage); err != nil {
+			return nil, err
+		}
+	} else {
+		e.removeCompose(ctx, s.Domain)
+	}
 	if err := e.writeFile(nginxConfDir+"/kitepanel-00-maps.conf", []byte(NginxMaps), 0o644); err != nil {
 		return nil, err
 	}
@@ -394,6 +401,7 @@ func (e *Executor) SiteDelete(ctx context.Context, d spec.SiteDelete) error {
 	}
 	p := SitePathsFor(s)
 	e.removeApp(ctx, s.Domain)
+	e.removeCompose(ctx, s.Domain)
 	// A stale WAF file would be included by a future site with this name.
 	_ = e.removeFile(wafSiteConf(s.Domain))
 	_ = e.removeErrorPages(filepath.Dir(p.Errors), s.Domain)

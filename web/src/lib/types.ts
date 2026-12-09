@@ -162,7 +162,7 @@ export interface AuditEntry {
 
 export type Settings = Record<string, string>
 
-export type SiteType = 'php' | 'static' | 'proxy' | 'node' | 'python' | 'go'
+export type SiteType = 'php' | 'static' | 'proxy' | 'node' | 'python' | 'go' | 'compose'
 
 export interface Site {
   id: string
@@ -225,4 +225,7 @@ export interface AppStatus {
   memory?: number
   restarts?: number
   dry_run?: boolean
+  /** Compose websites: their containers. */
+  running?: number
+  containers?: { Name: string; Service: string; State: string; Status: string; Image: string }[]
 }
