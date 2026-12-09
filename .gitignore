@@ -1,5 +1,6 @@
 /bin/
 /dist/
+/dist-dev/
 /.dev-data/
 *.db
 *.db-wal

@@ -174,7 +174,7 @@ function Containers() {
     <Card>
       <CardHeader
         title={t('Containers')}
-        description={t('Monitor containers, read their logs and remove them. Run containers with a Docker Compose website.')}
+        description={t('Monitor containers, read their logs and remove them.')}
         actions={
           <IconButton label={t('Refresh')} onClick={list.reload}>
             <RefreshCw className={cx('size-4', list.loading && 'animate-spin')} />
@@ -241,11 +241,11 @@ function Compose() {
     <Card>
       <CardHeader
         title={t('Compose projects')}
-        description={t('Running Compose projects. To run a project, create a Docker Compose website: its folder holds compose.yaml.')}
+        description={t('Compose projects on this server, grouped by project name.')}
       />
       {list.error && <div className="p-4"><Alert>{list.error}</Alert></div>}
       {list.data && list.data.length === 0 ? (
-        <EmptyState icon={<Box className="size-5" />} title={t('No projects yet')} description={t('Create a Docker Compose website to run one.')} />
+        <EmptyState icon={<Box className="size-5" />} title={t('No projects yet')} description={t('Projects started with docker compose appear here.')} />
       ) : (
         <DataTable rows={list.data ?? []} columns={cols} rowKey={(p) => p.name} loading={list.loading} />
       )}

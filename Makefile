@@ -8,7 +8,7 @@ endif
 GOFLAGS := -trimpath
 export CGO_ENABLED=0
 
-.PHONY: all web build agent test dev-panel dev-agent dev-web release clean
+.PHONY: all web build agent test dev-panel dev-agent dev-web dev-tarball dev-server dev-server-update dev-server-down release clean
 
 all: build
 
@@ -38,6 +38,25 @@ dev-agent:
 dev-web:
 	cd web && npm run dev
 
+# Local test server (real nginx, PHP, MySQL, Docker... in an Ubuntu container): see scripts/dev-server.sh
+DEV_ARCH := $(shell go env GOARCH)
+dev-tarball:
+	@test -d web/node_modules || (cd web && npm ci)
+	cd web && npm run build
+	mkdir -p dist-dev/$(DEV_ARCH)
+	GOARCH=$(DEV_ARCH) go build $(GOFLAGS) -ldflags "-s -w -X main.Version=$(VERSION)-dev" -o dist-dev/$(DEV_ARCH)/kitepanel ./cmd/kitepanel
+	GOARCH=$(DEV_ARCH) go build $(GOFLAGS) -ldflags "-s -w -X main.Version=$(VERSION)-dev" -o dist-dev/$(DEV_ARCH)/kite-agent-linux-$(DEV_ARCH) ./cmd/kite-agent
+	tar -C dist-dev/$(DEV_ARCH) -czf dist-dev/kitepanel_linux_$(DEV_ARCH).tar.gz kitepanel kite-agent-linux-$(DEV_ARCH)
+
+dev-server: dev-tarball
+	scripts/dev-server.sh up
+
+dev-server-update: dev-tarball
+	scripts/dev-server.sh update
+
+dev-server-down:
+	scripts/dev-server.sh down
+
 # Release tarballs for amd64/arm64 (sign each with scripts/sign-release.sh)
 release:
 	@test -n "$(PUBKEY)" || { echo "error: PUBKEY is required (make release PUBKEY=<base64>)" >&2; exit 1; }
@@ -50,4 +69,4 @@ release:
 	done
 
 clean:
-	rm -rf bin dist web/dist .dev-data
+	rm -rf bin dist dist-dev web/dist .dev-data

@@ -1669,7 +1669,6 @@ const id: Record<string, string> = {
   'Any local port': 'Port lokal apa saja',
   'Container port': 'Port container',
   'Nginx forwards the domain to 127.0.0.1 at this port. Publish it in compose.yaml on 127.0.0.1 only, e.g. "127.0.0.1:{port}:80".': 'Nginx meneruskan domain ke 127.0.0.1 di port ini. Publish port ini di compose.yaml hanya di 127.0.0.1, contoh "127.0.0.1:{port}:80".',
-  'Create and start a sample compose.yaml': 'Buat dan jalankan contoh compose.yaml',
   'Owns the website files and runs its cron jobs. The containers run under Docker.': 'Pemilik file website dan menjalankan cron job-nya. Container berjalan di bawah Docker.',
   'Docker Compose project in': 'Project Docker Compose di',
   '; Nginx forwards the domain to 127.0.0.1:{port}.': '; Nginx meneruskan domain ke 127.0.0.1:{port}.',
@@ -1680,13 +1679,14 @@ const id: Record<string, string> = {
   'Last 300 lines of every container.': '300 baris terakhir dari setiap container.',
   'you may not run Docker projects': 'Anda tidak diizinkan menjalankan project Docker',
   'Docker is not installed: install it from the App Store': 'Docker belum terpasang: pasang dari App Store',
-  'Monitor containers, read their logs and remove them. Run containers with a Docker Compose website.': 'Pantau container, baca log-nya, dan hapus. Jalankan container lewat website Docker Compose.',
   'Allow Docker in the terminal': 'Izinkan Docker di terminal',
   'Adds the website user to the docker group, so docker and docker compose work in its terminal (open a new terminal after saving). Docker access is root access to the whole server: anyone who controls this website, including a hacked script, can take over the server.': 'Memasukkan user website ke grup docker, sehingga docker dan docker compose bisa dipakai di terminalnya (buka terminal baru setelah menyimpan). Akses Docker sama dengan akses root ke seluruh server: siapa pun yang menguasai website ini, termasuk lewat script yang diretas, bisa mengambil alih server.',
   'you may not change Docker access': 'Anda tidak diizinkan mengubah akses Docker',
+  'Monitor containers, read their logs and remove them.': 'Pantau container, baca log-nya, dan hapus.',
+  'Compose projects on this server, grouped by project name.': 'Project Compose di server ini, dikelompokkan per nama project.',
+  'Projects started with docker compose appear here.': 'Project yang dijalankan dengan docker compose muncul di sini.',
+  'Docker Compose websites are no longer offered: run the project with docker compose and use a Reverse proxy website': 'Website Docker Compose tidak tersedia lagi: jalankan project dengan docker compose lalu pakai website Reverse proxy',
   'Website (see its App tab)': 'Website (lihat tab App-nya)',
-  'Running Compose projects. To run a project, create a Docker Compose website: its folder holds compose.yaml.': 'Project Compose yang berjalan. Untuk menjalankan project, buat website Docker Compose: foldernya berisi compose.yaml.',
-  'Create a Docker Compose website to run one.': 'Buat website Docker Compose untuk menjalankannya.',
 }
 
 export default id

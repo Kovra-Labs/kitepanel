@@ -248,6 +248,10 @@ func (s *Server) createSite(w http.ResponseWriter, r *http.Request) {
 	x := &store.Site{Domain: in.Domain, Aliases: in.Aliases, Type: in.Type, Preset: in.Preset, PHPVersion: in.PHPVersion, ProxyURL: in.ProxyURL,
 		RuntimeVersion: in.RuntimeVersion, AppPort: in.AppPort, AppCommand: in.AppCommand, AppBuild: in.AppBuild, Env: in.Env,
 		Enabled: true, UploadMB: in.UploadMB, CategoryID: in.CategoryID, Note: strings.TrimSpace(in.Note), DocRoot: in.DocRoot, Flat: true}
+	if x.Type == "compose" {
+		writeErr(w, 422, errComposeGone)
+		return
+	}
 	// New websites serve their own folder unless another one is chosen.
 	if strings.Trim(strings.TrimSpace(x.DocRoot), "/") == "" {
 		x.DocRoot = "."
@@ -307,6 +311,10 @@ func (s *Server) updateSite(w http.ResponseWriter, r *http.Request) {
 	}
 	if !userCanCreateSites(r) && in.CategoryID != nil && (x.CategoryID == nil || *in.CategoryID != *x.CategoryID) {
 		in.CategoryID = x.CategoryID // only admins organize categories
+	}
+	if in.Type == "compose" && x.Type != "compose" {
+		writeErr(w, 422, errComposeGone)
+		return
 	}
 	x.Aliases, x.Type, x.Preset, x.PHPVersion, x.ProxyURL = in.Aliases, in.Type, in.Preset, in.PHPVersion, in.ProxyURL
 	x.SSL, x.ForceHTTPS, x.Enabled, x.UploadMB, x.CategoryID, x.Note = in.SSL, in.ForceHTTPS, in.Enabled, in.UploadMB, in.CategoryID, strings.TrimSpace(in.Note)
@@ -498,6 +506,9 @@ func (s *Server) appStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	writeRaw(w, res.Data)
 }
+
+// errComposeGone: Docker Compose websites are no longer offered; existing ones keep working.
+const errComposeGone = "Docker Compose websites are no longer offered: run the project with docker compose and use a Reverse proxy website"
 
 func siteSpecIsApp(x *store.Site) bool { return spec.RuntimeApp[x.Type] != "" || x.Type == "compose" }
 

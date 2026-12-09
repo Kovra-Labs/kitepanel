@@ -73,7 +73,7 @@ function CreateSite({
   const canDb = can('sites.manage') && engines.length > 0
   const [starter, setStarter] = useState(false)
   // The sample Compose project starts right away, which needs the Docker permission.
-  const starterOK = form.type === 'compose' ? can('docker.manage') : isAppType(form.type) || (formToBody(form).doc_root === '.' && form.type !== 'proxy')
+  const starterOK = isAppType(form.type) || (formToBody(form).doc_root === '.' && form.type !== 'proxy')
   const [db, setDb] = useState({ on: false, engine: engines[0]?.engine ?? 'mysql', name: '', edited: false })
   const existing = useApi<{ databases: Database[] }>(canDb ? '/databases' : null)
   const taken = (existing.data?.databases ?? []).flatMap((d) => [d.name, d.username])
@@ -131,7 +131,7 @@ function CreateSite({
         {starterOK && (
           <div className="rounded-lg border border-border p-3">
             <Checkbox
-              label={form.type === 'compose' ? t('Create and start a sample compose.yaml') : isAppType(form.type) ? t('Create a sample app') : t('Create a starter page (index.html)')}
+              label={isAppType(form.type) ? t('Create a sample app') : t('Create a starter page (index.html)')}
               description={t('Shows a "{domain} is ready" page so you can check the website works. Leave it off to start with an empty folder.', { domain: form.domain.trim() || 'domain' })}
               checked={starter}
               onChange={(e) => setStarter(e.target.checked)}

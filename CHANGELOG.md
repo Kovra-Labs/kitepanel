@@ -9,6 +9,14 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.16.0] - 2026-12-09
+
+### Added
+- **Local test server** for development: `make dev-server` runs the current code in an Ubuntu 24.04 container with systemd, installed by `scripts/install.sh` exactly as on a VPS, so nginx, PHP, MySQL, website users, files, cron and the terminal really work. `make dev-server-update` reinstalls after code changes (data is kept); `scripts/dev-server.sh info|shell|logs|stop|start` and `make dev-server-down`. Ports on 127.0.0.1: panel 34000, websites 8080/8443, database tools 8888.
+
+### Removed
+- **Docker Compose website type**: no longer offered when creating or editing a website. Run a project with `docker compose` (for example from a website terminal with Docker access) and put a **Reverse proxy** website in front of it. Existing Docker Compose websites keep working.
+
 ## [0.15.0] - 2026-12-09
 
 ### Added

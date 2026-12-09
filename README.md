@@ -90,6 +90,24 @@ make test          # go vet + go test + TypeScript check
 make build         # bin/kitepanel + bin/kite-agent-linux-amd64 (frontend embedded)
 ```
 
+### Local test server (everything real)
+
+The dry-run agent above only logs commands. To test for real (nginx, PHP, MySQL, website users,
+files, cron, terminal) without touching your machine, run the current code in an Ubuntu 24.04
+container with systemd, installed by `scripts/install.sh` exactly as on a VPS. Needs Docker.
+
+```bash
+make dev-server          # build, start the container, install; prints the panel URL and login
+make dev-server-update   # rebuild and reinstall after code changes (data is kept)
+scripts/dev-server.sh info | shell | logs | stop | start
+make dev-server-down     # delete the server and its data
+```
+
+Ports on 127.0.0.1: panel 34000, websites 8080 (HTTP) and 8443 (HTTPS), database tools 8888.
+Open a website by adding `127.0.0.1 test.local` to `/etc/hosts` and browsing `http://test.local:8080`.
+Let's Encrypt cannot reach a local machine, so SSL certificates cannot be issued. The container
+runs `--privileged` (systemd, Docker inside): use it for local testing only.
+
 ## Versioning
 
 Versions are `MAJOR.MINOR.PATCH`: **MAJOR** for big updates that may need manual steps, **MINOR** for new features, **PATCH** for fixes only.

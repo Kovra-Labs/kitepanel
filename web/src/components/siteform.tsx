@@ -237,7 +237,8 @@ export function SiteFields({
           {tr('Website type')}
         </div>
         <div role="radiogroup" aria-labelledby="site-type-label" className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-          {siteTypes.map((t) => {
+          {/* Docker Compose is no longer offered; a website that already uses it keeps it. */}
+          {siteTypes.filter((t) => t.value !== 'compose' || value.type === 'compose').map((t) => {
             const on = value.type === t.value
             return (
               <button
