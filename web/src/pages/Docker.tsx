@@ -161,8 +161,8 @@ function Containers() {
     },
     { key: 'state', header: 'State', cell: (c) => <Badge tone={stateTone(c.state)}>{c.status}</Badge> },
     { key: 'image', header: 'Image', className: 'max-w-64 truncate', cell: (c) => <span className="font-mono text-xs" title={c.image}>{c.image}</span> },
-    { key: 'ports', header: 'Ports', className: 'max-w-56', cell: (c) => <span className="font-mono text-xs text-muted">{c.ports.length ? c.ports.join(', ') : '—'}</span> },
-    { key: 'project', header: 'Project', hideMobile: true, cell: (c) => <span className="text-muted">{c.project || '—'}</span> },
+    { key: 'ports', header: 'Ports', className: 'max-w-56', cell: (c) => <span className="font-mono text-xs text-muted">{c.ports.length ? c.ports.join(', ') : '-'}</span> },
+    { key: 'project', header: 'Project', hideMobile: true, cell: (c) => <span className="text-muted">{c.project || '-'}</span> },
     {
       key: 'actions',
       header: <span className="sr-only">{t('Actions')}</span>,
@@ -339,7 +339,7 @@ function Compose() {
       header: 'Containers',
       cell: (p) => (p.containers ? <Badge tone={p.running === p.containers ? 'ok' : p.running ? 'warn' : 'neutral'}>{`${p.running}/${p.containers} running`}</Badge> : <span className="text-muted">{t('Not started')}</span>),
     },
-    { key: 'modified', header: 'Edited', cell: (p) => <span className="text-muted">{p.modified ? ago(p.modified) : '—'}</span> },
+    { key: 'modified', header: 'Edited', cell: (p) => <span className="text-muted">{p.modified ? ago(p.modified) : '-'}</span> },
     {
       key: 'actions',
       header: <span className="sr-only">{t('Actions')}</span>,
@@ -515,7 +515,7 @@ function Volumes() {
   const cols: Column<Volume>[] = [
     { key: 'name', header: 'Volume', primary: true, className: 'max-w-96 truncate', cell: (v) => <span className="font-mono text-xs" title={v.name}>{v.name}</span> },
     { key: 'driver', header: 'Driver', cell: (v) => <span className="text-muted">{v.driver}</span> },
-    { key: 'project', header: 'Project', cell: (v) => <span className="text-muted">{v.project || '—'}</span> },
+    { key: 'project', header: 'Project', cell: (v) => <span className="text-muted">{v.project || '-'}</span> },
     { key: 'used', header: 'In use', cell: (v) => (v.used ? <Badge tone="ok">{t('Yes')}</Badge> : <span className="text-muted">{t('No')}</span>) },
     {
       key: 'actions',
@@ -554,7 +554,7 @@ function Networks() {
   const cols: Column<Network>[] = [
     { key: 'name', header: 'Network', primary: true, cell: (n) => <span className="font-medium">{n.name}</span> },
     { key: 'driver', header: 'Driver', cell: (n) => <span className="text-muted">{n.driver}</span> },
-    { key: 'subnet', header: 'Subnet', cell: (n) => <span className="font-mono text-xs text-muted">{n.subnet || '—'}</span> },
+    { key: 'subnet', header: 'Subnet', cell: (n) => <span className="font-mono text-xs text-muted">{n.subnet || '-'}</span> },
     { key: 'used', header: 'Containers', cell: (n) => <span className="tabular-nums">{n.used}</span> },
     {
       key: 'actions',

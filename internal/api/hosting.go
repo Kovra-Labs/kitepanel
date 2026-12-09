@@ -136,6 +136,12 @@ func (s *Server) createDatabase(w http.ResponseWriter, r *http.Request) {
 		internalErr(w, r, err)
 		return
 	}
+	// Pending first: the job may finish before this handler returns.
+	if err := s.store.SetDatabasePasswordPending(r.Context(), rec.ID, s.sealer.Seal(d.Password)); err != nil {
+		_ = s.store.DeleteDatabase(r.Context(), rec.ID)
+		internalErr(w, r, err)
+		return
+	}
 	job, err := s.queueJob(r.Context(), actorID(r), rec.SiteID, spec.ActionDBCreate, "Create database "+rec.Name, rec.ID, d)
 	if err != nil {
 		_ = s.store.DeleteDatabase(r.Context(), rec.ID)
@@ -143,7 +149,6 @@ func (s *Server) createDatabase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, "database.created", d.Engine+" "+d.Name)
-	// The password is returned once and never stored by the panel.
 	writeJSON(w, 201, map[string]any{"database": rec, "password": d.Password, "job": job})
 }
 
@@ -166,13 +171,43 @@ func (s *Server) databasePassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 422, err.Error())
 		return
 	}
+	// Pending first: the job may finish before this handler returns.
+	if err := s.store.SetDatabasePasswordPending(r.Context(), rec.ID, s.sealer.Seal(d.Password)); err != nil {
+		internalErr(w, r, err)
+		return
+	}
 	job, err := s.queueJob(r.Context(), actorID(r), rec.SiteID, spec.ActionDBPassword, "Reset password of "+rec.Username, rec.ID, d)
 	if err != nil {
+		_ = s.store.SettleDatabasePassword(r.Context(), rec.ID, false)
 		jobErr(w, r, err)
 		return
 	}
 	s.audit(r, "database.password_reset", rec.Engine+" "+rec.Username)
 	writeJSON(w, 202, map[string]any{"password": d.Password, "job": job})
+}
+
+// showDatabasePassword reveals a stored password on request; every view is audited.
+func (s *Server) showDatabasePassword(w http.ResponseWriter, r *http.Request) {
+	rec, ok := s.loadDatabase(w, r)
+	if !ok {
+		return
+	}
+	sealed, err := s.store.DatabasePassword(r.Context(), rec.ID)
+	if err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	if sealed == "" {
+		writeErr(w, 404, "the panel does not hold this password: reset it to save a new one")
+		return
+	}
+	pw, err := s.sealer.Open(sealed)
+	if err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	s.audit(r, "database.password_viewed", rec.Engine+" "+rec.Username)
+	writeJSON(w, 200, map[string]string{"password": pw})
 }
 
 func (s *Server) deleteDatabase(w http.ResponseWriter, r *http.Request) {

@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
-import { Database as DbIcon, ExternalLink, KeyRound, Plus, Trash2 } from 'lucide-react'
+import { Check, Copy, Database as DbIcon, ExternalLink, Eye, EyeOff, KeyRound, Plus, Trash2 } from 'lucide-react'
 import { api, errorMessage } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { useBranding } from '../lib/branding'
@@ -10,7 +10,7 @@ import { ago } from '../lib/format'
 import type { Database, Job, Site } from '../lib/types'
 import { JobLogModal } from '../components/jobs'
 import { AppLogo } from '../components/applogo'
-import { Alert, Badge, Button, Card, ConfirmModal, EmptyState, Field, Input, Loading, Modal, PageHeader, Select, Table, useToast } from '../components/ui'
+import { Alert, Badge, Button, Card, ConfirmModal, EmptyState, Field, IconButton, Input, Loading, Modal, PageHeader, Select, Table, useToast } from '../components/ui'
 import { useT } from '../lib/i18n'
 import { freeDbName, siteDbBase } from '../lib/dbname'
 import { Credentials } from '../components/dbcredentials'
@@ -267,7 +267,7 @@ export default function Databases() {
     <>
       <PageHeader
         title={tr('Databases')}
-        description={tr('MariaDB/MySQL and PostgreSQL databases with their own users. Passwords are never stored by the panel.')}
+        description={tr('MariaDB/MySQL and PostgreSQL databases with their own users. Passwords are kept encrypted; show or copy them from the list.')}
         actions={
           <div className="flex flex-wrap gap-2">
             {toolButtons.map((id) => (
@@ -314,9 +314,10 @@ export default function Databases() {
               <tr>
                 <th>{tr('Database')}</th>
                 <th>{tr('User')}</th>
+                {manage && <th>{tr('Password')}</th>}
                 <th>{tr('Engine')}</th>
                 <th className="hidden md:table-cell">{tr('Website')}</th>
-                <th className="hidden md:table-cell">{tr('Created')}</th>
+                <th className="hidden 2xl:table-cell">{tr('Created')}</th>
                 {manage && <th className="w-px" aria-label={tr('Actions')} />}
               </tr>
             </thead>
@@ -332,9 +333,14 @@ export default function Databases() {
                     )}
                   </td>
                   <td className="font-mono text-[13px]">{d.username}</td>
+                  {manage && (
+                    <td>
+                      <PasswordCell db={d} />
+                    </td>
+                  )}
                   <td className="text-muted">{engineName[d.engine]}</td>
-                  <td className="hidden text-muted md:table-cell">{d.site_id ? (siteName.get(d.site_id) ?? '—') : '—'}</td>
-                  <td className="hidden text-muted md:table-cell">{ago(d.created_at)}</td>
+                  <td className="hidden text-muted md:table-cell">{d.site_id ? (siteName.get(d.site_id) ?? '-') : '-'}</td>
+                  <td className="hidden text-muted 2xl:table-cell">{ago(d.created_at)}</td>
                   {manage && (
                     <td>
                       <div className="flex justify-end gap-2">
@@ -416,5 +422,58 @@ export default function Databases() {
       />
       <JobLogModal jobId={jobId} onClose={() => setJobId(null)} />
     </>
+  )
+}
+
+/** Masked password: fetched only to show or copy it, never kept in the page. */
+function PasswordCell({ db }: { db: Database }) {
+  const tr = useT()
+  const toast = useToast()
+  const [shown, setShown] = useState<string | null>(null)
+  const [copied, setCopied] = useState(false)
+  const [busy, setBusy] = useState(false)
+  if (!db.has_password) {
+    return (
+      <span className="text-subtle" title={tr('Not saved by the panel. Reset the password to save it.')}>
+        —
+      </span>
+    )
+  }
+  const fetchPw = async () => {
+    setBusy(true)
+    try {
+      return (await api.get<{ password: string }>(`/databases/${db.id}/password`)).password
+    } catch (e) {
+      toast('danger', errorMessage(e))
+      return null
+    } finally {
+      setBusy(false)
+    }
+  }
+  const toggle = async () => {
+    if (shown !== null) return setShown(null)
+    setShown(await fetchPw())
+  }
+  const copy = async () => {
+    const pw = shown ?? (await fetchPw())
+    if (pw === null) return
+    try {
+      await navigator.clipboard.writeText(pw)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    } catch {
+      toast('danger', tr('The browser blocked the clipboard.'))
+    }
+  }
+  return (
+    <div className="flex items-center gap-0.5 whitespace-nowrap">
+      <code className="max-w-40 truncate font-mono text-[13px]">{shown ?? '••••••••'}</code>
+      <IconButton label={shown !== null ? tr('Hide password') : tr('Show password')} onClick={toggle} disabled={busy} className="size-7!">
+        {shown !== null ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+      </IconButton>
+      <IconButton label={copied ? tr('Copied') : tr('Copy password')} onClick={copy} disabled={busy} className="size-7!">
+        {copied ? <Check className="size-3.5 text-ok-text" /> : <Copy className="size-3.5" />}
+      </IconButton>
+    </div>
   )
 }

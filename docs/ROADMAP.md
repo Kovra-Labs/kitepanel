@@ -1,6 +1,6 @@
 # Roadmap
 
-## Done — v0.1 (foundation)
+## Done - v0.1 (foundation)
 - Panel + root agent architecture with pinned TLS
 - Realtime monitoring and history
 - App Store with official-source recipes, upstream version/EOL checks, daily patch auto-update
@@ -8,7 +8,7 @@
 - Settings: name, theme colour, security entrance, IP allow-list, sessions, retention
 - Signed panel self-update with rollback; installer for Ubuntu/Debian
 
-## Done — v0.2 (self-hosted websites)
+## Done - v0.2 (self-hosted websites)
 - Single-server focus: the dashboard monitors this server; remote servers removed
 - Installer installs nothing else; every service comes from the App Store and is configurable there (Nginx, PHP, MariaDB/MySQL, PostgreSQL, Redis) with start/stop/restart
 - Websites on Nginx: static, PHP (per-site PHP version, FPM pool, Linux user, `open_basedir`), reverse proxy with WebSockets; aliases; WordPress/Laravel presets; categories
@@ -18,7 +18,7 @@
 - Web terminal (root, admin only, audited)
 - Per-website access for developers and viewers
 
-## Done — v0.3 (operations)
+## Done - v0.3 (operations)
 - Node.js, Python and Go websites as systemd services
 - Files: file manager and editor
 - Logs (panel, websites, SSH, system audit, software) and read-only Logs API with scoped keys
@@ -27,27 +27,27 @@
 - WAF: native Nginx rules, rate limiting, block/allow lists, country blocking, auto-ban, attack map
 - `VERSION` file, CHANGELOG and "What's new" in the panel
 
-## Done — v0.4
+## Done - v0.4
 - Config file editor with backup/validation/rollback; reload for every service
 - Website traffic monitoring
 - phpMyAdmin / pgAdmin web access
 - Unique access URL, random owner, login captcha
 - Websites in `/www/wwwroot`, App Store logos, dashboard software & websites cards
 
-## Done — v0.5
+## Done - v0.5
 - SFTP/FTP accounts per website
 - Scheduled backups and restore (websites, databases, panel)
 - Wildcard certificates through DNS (Cloudflare, DigitalOcean)
 - Terminal opened in a website/folder
 
-## Done — v0.6
+## Done - v0.6
 - Repair: crashed services, broken website configs, panel data and program
 - Full server backup and restore (websites, databases with users, panel, configs)
 - 24-hour requests chart per website
 - UUID identifiers for every panel record
 - English / Bahasa Indonesia UI
 
-## Next — v0.7
+## Next - v0.7
 - Off-site backup targets (S3-compatible, SFTP)
 - More DNS providers
 - Apache / OpenLiteSpeed / Caddy as website backends

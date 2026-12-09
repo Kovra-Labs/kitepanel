@@ -66,10 +66,12 @@ func RenderWAFHTTP(c spec.WAFConfig) string {
 	fmt.Fprintf(&b, "geo $kp_waf_white { default 0; include %s/white.conf; }\n", wafDir)
 	fmt.Fprintf(&b, "geo $kp_waf_black { default 0; include %s/black.conf; include %s/bans.conf; }\n", wafDir, wafDir)
 	fmt.Fprintf(&b, "geo $kp_waf_geo { default \"\"; include %s/geo.conf; }\n", wafDir)
+	fmt.Fprintf(&b, "geo $kp_waf_goodbot { default 0; include %s; }\n", goodBotsConf)
 	for _, p := range wafPatterns {
 		fmt.Fprintf(&b, "map %s $%s { default \"\"; \"~*%s\" \"%s\"; }\n", p.Source, p.Var, p.Re, wafReasons[p.Var])
 	}
-	b.WriteString("map $kp_waf_white $kp_waf_key { 1 \"\"; default $binary_remote_addr; }\n")
+	// Allowed IPs and verified search engine crawlers are never rate limited (empty key).
+	b.WriteString("map \"$kp_waf_white$kp_waf_goodbot\" $kp_waf_key { \"~1\" \"\"; default $binary_remote_addr; }\n")
 	if slices.ContainsFunc(c.Sites, func(s spec.WAFSite) bool { return s.Enabled }) {
 		// $kp_waf_reason is set by protected websites; a 429 from limit_req is a CC block.
 		b.WriteString("map \"$kp_waf_reason|$status\" $kp_waf_rule { default \"\"; \"~^\\|429$\" \"cc\"; \"~^([^|]+)\\|\" \"$1\"; }\n")
@@ -121,6 +123,7 @@ func RenderWAFSite(s spec.WAFSite, c spec.WAFConfig) string {
 	if s.Region && len(c.Countries) > 0 {
 		b.WriteString("if ($kp_waf_geo) { set $kp_waf_reason \"region\"; }\n")
 	}
+	b.WriteString("if ($kp_waf_goodbot) { set $kp_waf_reason \"\"; }\n")
 	b.WriteString("if ($kp_waf_black) { set $kp_waf_reason \"blacklist\"; }\n")
 	b.WriteString("if ($kp_waf_white) { set $kp_waf_reason \"\"; }\n")
 	if s.Mode == "block" {
@@ -168,6 +171,7 @@ func (e *Executor) WAFRun(ctx context.Context, j spec.WAFJob) error {
 		e.Log("region blocking skipped: " + err.Error())
 	}
 	files[wafDir+"/geo.conf"] = geo
+	files[goodBotsConf] = e.goodBotsFile(ctx)
 	if _, err := os.Stat(wafDir + "/bans.conf"); err != nil {
 		files[wafDir+"/bans.conf"] = ""
 	}
@@ -244,6 +248,7 @@ func (e *Executor) WAFRun(ctx context.Context, j spec.WAFJob) error {
 		_ = os.MkdirAll(filepath.Dir(wafState), 0o700)
 		_ = os.WriteFile(wafState, b, 0o600)
 		wafBans.configure(c)
+		wafBans.loadGoodBots()
 	}
 	n := 0
 	for _, s := range c.Sites {
@@ -689,6 +694,7 @@ type wafBanner struct {
 	sync.Mutex
 	cfg     spec.WAFConfig
 	white   []netip.Prefix
+	bots    []netip.Prefix // verified search engine crawlers
 	offsets map[string]int64
 	hits    map[string][]int64
 	bans    map[string]WAFBan
@@ -725,7 +731,8 @@ func (w *wafBanner) whitelisted(ip string) bool {
 	if err != nil {
 		return true
 	}
-	return slices.ContainsFunc(w.white, func(p netip.Prefix) bool { return p.Contains(a.Unmap()) })
+	in := func(p netip.Prefix) bool { return p.Contains(a.Unmap()) }
+	return slices.ContainsFunc(w.white, in) || slices.ContainsFunc(w.bots, in)
 }
 
 // startWAFWatcher loads saved state and checks the logs every 15 seconds.
@@ -744,9 +751,12 @@ func startWAFWatcher(ctx context.Context) {
 			}
 		}
 	}
+	wafBans.loadGoodBots()
 	go func() {
 		t := time.NewTicker(15 * time.Second)
 		defer t.Stop()
+		daily := time.NewTicker(time.Hour)
+		defer daily.Stop()
 		for {
 			select {
 			case <-ctx.Done():
@@ -755,6 +765,8 @@ func startWAFWatcher(ctx context.Context) {
 				if changed := wafBans.tick(now); changed {
 					wafBans.apply(ctx)
 				}
+			case <-daily.C:
+				wafBans.refreshGoodBots(ctx)
 			}
 		}
 	}()

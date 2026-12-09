@@ -188,12 +188,14 @@ type Database struct {
 	Note      string  `json:"note"`
 	Status    string  `json:"status"` // pending | active | error
 	CreatedAt int64   `json:"created_at"`
+	// HasPassword: the panel holds the password (older databases do not until it is reset).
+	HasPassword bool `json:"has_password"`
 }
 
 func scanDB(row interface{ Scan(...any) error }) (*Database, error) {
 	d := &Database{}
 	var site sql.NullString
-	if err := row.Scan(&d.ID, &d.Engine, &d.Name, &d.Username, &site, &d.Note, &d.Status, &d.CreatedAt); err != nil {
+	if err := row.Scan(&d.ID, &d.Engine, &d.Name, &d.Username, &site, &d.Note, &d.Status, &d.CreatedAt, &d.HasPassword); err != nil {
 		return nil, notFound(err)
 	}
 	if site.Valid {
@@ -202,7 +204,7 @@ func scanDB(row interface{ Scan(...any) error }) (*Database, error) {
 	return d, nil
 }
 
-const dbCols = `id, engine, name, username, site_id, note, status, created_at`
+const dbCols = `id, engine, name, username, site_id, note, status, created_at, password_sealed != ''`
 
 // ListDatabases returns all databases, or only those of the given websites when allowSites != nil.
 func (s *Store) ListDatabases(ctx context.Context, allowSites []string) ([]*Database, error) {
@@ -249,6 +251,30 @@ func (s *Store) CreateDatabase(ctx context.Context, d *Database) error {
 func (s *Store) SetDatabaseStatus(ctx context.Context, id string, status string) error {
 	_, err := s.DB.ExecContext(ctx, `UPDATE databases SET status=? WHERE id=?`, status, id)
 	return err
+}
+
+// SetDatabasePasswordPending keeps a sealed password until the server confirms it.
+func (s *Store) SetDatabasePasswordPending(ctx context.Context, id, sealed string) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE databases SET password_pending=? WHERE id=?`, sealed, id)
+	return err
+}
+
+// SettleDatabasePassword makes the pending password current when the change worked, and
+// drops it otherwise (the old one is still the valid one).
+func (s *Store) SettleDatabasePassword(ctx context.Context, id string, ok bool) error {
+	q := `UPDATE databases SET password_pending='' WHERE id=? AND password_pending!=''`
+	if ok {
+		q = `UPDATE databases SET password_sealed=password_pending, password_pending='' WHERE id=? AND password_pending!=''`
+	}
+	_, err := s.DB.ExecContext(ctx, q, id)
+	return err
+}
+
+// DatabasePassword returns the sealed password, "" when the panel does not hold it.
+func (s *Store) DatabasePassword(ctx context.Context, id string) (string, error) {
+	var sealed string
+	err := s.DB.QueryRowContext(ctx, `SELECT password_sealed FROM databases WHERE id=?`, id).Scan(&sealed)
+	return sealed, notFound(err)
 }
 
 func (s *Store) DeleteDatabase(ctx context.Context, id string) error {

@@ -164,6 +164,7 @@ func (s *Server) Handler() http.Handler {
 	a("GET /api/dbtools", s.getDBTools)
 	p("POST /api/dbtools", auth.PermAppsManage, s.setupDBTools)
 	p("POST /api/databases", auth.PermSitesManage, s.createDatabase)
+	p("GET /api/databases/{id}/password", auth.PermSitesManage, s.showDatabasePassword)
 	p("POST /api/databases/{id}/password", auth.PermSitesManage, s.databasePassword)
 	p("DELETE /api/databases/{id}", auth.PermSitesManage, s.deleteDatabase)
 

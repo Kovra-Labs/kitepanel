@@ -9,6 +9,23 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.8.0] - 2026-12-09
+
+### Added
+- **Database passwords in the list**: Databases has a Password column, masked, with buttons to show and copy it. Passwords are kept encrypted with the panel key and saved only once the server confirms them; every view is recorded in the audit log. Databases created before this version show "-" until their password is reset once.
+- **Update terminal**: updating KitePanel opens a live log of every step (release check, server agent update with its own log, download and signature check, install, restart), so you can follow it and see where it stops.
+- **Changes before updating**: a new release opens a dialog with its changelog and an *Update & restart* button, and the update dialog has a *What's changed* button. The "updated to" notice is a dialog too.
+- **Search engine crawlers are never blocked by the WAF**: Google, Bing, Apple (Applebot) and DuckDuckGo crawlers pass WAF rules, region blocks, rate limits and auto-bans. They are recognised by the IP ranges each engine publishes, refreshed daily; a crawler user agent alone is not trusted. If one list cannot be downloaded, its saved ranges are kept.
+- Files: click anywhere on a row to open the folder or file.
+
+### Changed
+- Downloads lists only installs and updates that are running, paused or stopped, and is empty when nothing runs; finished and failed jobs are in Activity.
+
+### Fixed
+- Files and the website Terminal failed with "invalid file scope" (or "invalid user") for websites created since 0.6: their Linux users (`kp` + 12 hex characters) were rejected.
+- A flaky test failed when run in the first minute of an hour.
+- Dashes in titles and messages are plain hyphens.
+
 ## [0.7.2] - 2026-12-09
 
 ### Added

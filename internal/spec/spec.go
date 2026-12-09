@@ -497,14 +497,12 @@ type FSScope struct {
 	Owner string `json:"owner,omitempty"` // kpN for website scopes
 }
 
-var siteOwnerRe = regexp.MustCompile(`^kp[0-9]{1,10}$`)
-
 func (s FSScope) Validate() error {
 	if s.Root == "/" && s.Owner == "" {
 		return nil
 	}
 	d, ok := strings.CutPrefix(s.Root, WebRoot+"/")
-	if !ok || !ValidDomain(d) || !siteOwnerRe.MatchString(s.Owner) {
+	if !ok || !ValidDomain(d) || !ValidSysUser(s.Owner) {
 		return errors.New("invalid file scope")
 	}
 	return nil

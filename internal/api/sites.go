@@ -566,7 +566,7 @@ func (s *Server) onJobDone(ctx context.Context, j *store.Job, res protocol.JobRe
 		s.repairDone(ctx, j, res)
 	case spec.ActionBackup, spec.ActionRestore, spec.ActionFullBackup, spec.ActionFullRestore:
 		s.backupDone(ctx, j, res)
-	case spec.ActionDBCreate, spec.ActionDBDelete:
+	case spec.ActionDBCreate, spec.ActionDBDelete, spec.ActionDBPassword:
 		var p struct {
 			ID string `json:"id"`
 		}
@@ -575,7 +575,10 @@ func (s *Server) onJobDone(ctx context.Context, j *store.Job, res protocol.JobRe
 			return
 		}
 		switch {
+		case j.Action == spec.ActionDBPassword:
+			_ = s.store.SettleDatabasePassword(ctx, p.ID, res.OK)
 		case j.Action == spec.ActionDBCreate && res.OK:
+			_ = s.store.SettleDatabasePassword(ctx, p.ID, true)
 			_ = s.store.SetDatabaseStatus(ctx, p.ID, "active")
 		case j.Action == spec.ActionDBCreate:
 			_ = s.store.DeleteDatabase(ctx, p.ID) // nothing was created; allow retrying the name

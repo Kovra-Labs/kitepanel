@@ -53,7 +53,7 @@ export default function Categories() {
       </Link>
       <PageHeader
         title={t('Categories')}
-        description={t('Group websites by kind — e.g. WordPress, Laravel, Node.js or Staging — to filter them and assign them to developers.')}
+        description={t('Group websites by kind - e.g. WordPress, Laravel, Node.js or Staging - to filter them and assign them to developers.')}
         actions={
           <Button icon={<Plus className="size-4" />} onClick={() => setEditing('new')}>
             {t('New category')}

@@ -210,7 +210,7 @@ export default function Users() {
                           {u.id === me?.user.id && <span className="text-xs font-normal text-subtle">{t('(you)')}</span>}
                           {u.totp_enabled && <ShieldCheck className="size-3.5 text-ok-text" aria-label={t('2FA enabled')} />}
                         </div>
-                        <div className="truncate text-xs text-subtle">{u.email || '—'}</div>
+                        <div className="truncate text-xs text-subtle">{u.email || '-'}</div>
                       </div>
                     </div>
                   </td>

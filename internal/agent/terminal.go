@@ -15,6 +15,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/kitepanel/kitepanel/internal/protocol"
+	"github.com/kitepanel/kitepanel/internal/spec"
 )
 
 const maxTerminals = 5
@@ -147,8 +148,6 @@ func (t *Terminals) Open(o protocol.TermOpen, onOut func([]byte), onExit func())
 	return nil
 }
 
-var siteUserRe = regexp.MustCompile(`^kp[0-9]{1,12}$`)
-
 // termUser resolves the shell's user: the agent's own (root) or a website user (kpN).
 func termUser(runAs string) (*syscall.Credential, string, string, error) {
 	if runAs == "" {
@@ -158,7 +157,7 @@ func termUser(runAs string) (*syscall.Credential, string, string, error) {
 		}
 		return nil, home, name, nil
 	}
-	if !siteUserRe.MatchString(runAs) {
+	if !spec.ValidSysUser(runAs) {
 		return nil, "", "", errors.New("invalid user")
 	}
 	u, err := user.Lookup(runAs)

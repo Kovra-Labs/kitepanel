@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
-import { ArrowUpCircle, Download, Info, PartyPopper, RefreshCw, RotateCcw, X } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { ArrowUpCircle, Download, Info, ListChecks, PartyPopper, RefreshCw, RotateCcw } from 'lucide-react'
 import { api, errorMessage } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { useApi } from '../lib/hooks'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import { duration } from '../lib/format'
-import { Alert, Button, ConfirmModal, CopyField, IconButton, Modal, cx, useToast } from './ui'
+import { Alert, Button, ConfirmModal, CopyField, Modal, cx, useToast } from './ui'
 import { useT } from '../lib/i18n'
 
 // One shared update check for the top-bar button and the banner. The panel caches it and
@@ -235,12 +235,121 @@ function AgentStatus({ info, reload }: { info: SystemInfo; reload: () => void })
   )
 }
 
+/** Polls the panel until it answers again after a restart, then reloads the page. */
+function waitForPanel(onStart?: () => void, onGiveUp?: () => void) {
+  onStart?.()
+  const started = Date.now()
+  const poll = async () => {
+    try {
+      await api.get('/health')
+      location.reload()
+    } catch {
+      if (Date.now() - started < 90_000) setTimeout(poll, 2000)
+      else onGiveUp?.()
+    }
+  }
+  setTimeout(poll, 3000)
+}
+
+/** The changes in a release, from its notes (changelog form). */
+function ReleaseNotes({ release }: { release: NonNullable<UpdateInfo['release']> }) {
+  const t = useT()
+  const sections = parseNotes(release.notes ?? '')
+  return (
+    <div className="mt-3 max-h-[50vh] overflow-y-auto rounded-lg border border-border bg-surface p-3">
+      {sections.length ? <NoteList sections={sections} max={Infinity} /> : <p className="text-[13px] text-muted">{t('This release has no notes.')}</p>}
+      <a href={release.url} target="_blank" rel="noopener noreferrer" className="mt-2 inline-block text-[13px] text-primary-text underline">
+        {t('Release notes on GitHub')}
+      </a>
+    </div>
+  )
+}
+
+/** Runs the update and shows every stage as it happens, like a terminal. */
+function UpdateRunner({ onClose }: { onClose: () => void }) {
+  const t = useT()
+  const [lines, setLines] = useState<string[]>([])
+  const [state, setState] = useState<'running' | 'restarting' | 'failed'>('running')
+  const agentJob = useRef<string | null>(null)
+  const box = useRef<HTMLPreElement>(null)
+  const started = useRef(false)
+  const add = useCallback((l: string) => setLines((x) => [...x, l]), [])
+
+  useRealtimeEvent(
+    useCallback(
+      (e: RtEvent) => {
+        const d = (e.data ?? {}) as { line?: string; job_id?: string; id?: string; action?: string }
+        if (e.type === 'update.log' && d.line) add('$ ' + d.line)
+        else if (e.type === 'job.created' && d.action === 'agent.update') agentJob.current = d.id ?? null
+        else if (e.type === 'job.log' && d.line && d.job_id && d.job_id === agentJob.current) add('  ' + d.line)
+      },
+      [add],
+    ),
+  )
+
+  useEffect(() => {
+    if (started.current) return
+    started.current = true
+    api
+      .post('/system/update')
+      .then(() => {
+        setState('restarting')
+        add('$ ' + t('Waiting for the panel to come back…'))
+        waitForPanel(undefined, () => {
+          setState('failed')
+          add(t('The panel did not answer within 90 seconds. Check the server with: systemctl status kitepanel'))
+        })
+      })
+      .catch((e) => {
+        setState('failed')
+        const msg = errorMessage(e)
+        setLines((x) => (x.some((l) => l.includes(msg)) ? x : [...x, 'Error: ' + msg]))
+      })
+  }, [add, t])
+
+  useEffect(() => {
+    box.current?.scrollTo(0, box.current.scrollHeight)
+  }, [lines])
+
+  return (
+    <Modal
+      open
+      size="lg"
+      keyboard={state === 'failed'}
+      onClose={() => state === 'failed' && onClose()}
+      title={state === 'failed' ? t('Update failed') : state === 'restarting' ? t('Restarting KitePanel…') : t('Updating KitePanel…')}
+      description={state === 'failed' ? t('The current version was kept.') : t('Keep this window open; the page reloads when the panel is back.')}
+      footer={
+        state === 'failed' && (
+          <Button variant="secondary" onClick={onClose}>
+            {t('Close')}
+          </Button>
+        )
+      }
+    >
+      <pre
+        ref={box}
+        role="log"
+        aria-live="polite"
+        className="h-[45vh] overflow-auto rounded-lg bg-[#0f1020] p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap text-[#d6d7ec]"
+      >
+        {lines.map((l, i) => (
+          <div key={i} className={l.startsWith('Error') ? 'text-[#ff8a8a]' : l.startsWith('$') ? 'text-[#9fe3b4]' : undefined}>
+            {l}
+          </div>
+        ))}
+        {state !== 'failed' && <span className="animate-pulse">▍</span>}
+      </pre>
+    </Modal>
+  )
+}
+
 function UpdatesPanel({ check }: { check: UpdateInfo | null }) {
   const t = useT()
   const toast = useToast()
   const info = useApi<SystemInfo>('/system/info')
   const [checking, setChecking] = useState(false)
-  const [confirm, setConfirm] = useState<'update' | 'rollback' | null>(null)
+  const [confirm, setConfirm] = useState<'rollback' | null>(null)
 
   const runCheck = async () => {
     setChecking(true)
@@ -253,19 +362,8 @@ function UpdatesPanel({ check }: { check: UpdateInfo | null }) {
     }
   }
 
-  const waitForRestart = () => {
-    toast('info', t('Panel is restarting…'))
-    const started = Date.now()
-    const poll = async () => {
-      try {
-        await api.get('/health')
-        location.reload()
-      } catch {
-        if (Date.now() - started < 90_000) setTimeout(poll, 2000)
-      }
-    }
-    setTimeout(poll, 3000)
-  }
+  const [step, setStep] = useState<'notes' | 'running' | null>(null)
+  const [showNotes, setShowNotes] = useState(false)
 
   return (
     <div className="space-y-4">
@@ -301,31 +399,52 @@ function UpdatesPanel({ check }: { check: UpdateInfo | null }) {
               {major(check.release.version) > major(check.current) && (
                 <div className="text-[13px] text-warn-text">{t('Major update: read the release notes first; it may need manual steps.')}</div>
               )}
-              <a href={check.release.url} target="_blank" rel="noopener noreferrer" className="text-[13px] text-primary-text underline">
-                {t('Release notes')}
-              </a>
             </div>
-            <Button icon={<Download className="size-4" />} disabled={!check.signed} onClick={() => setConfirm('update')}>
-              {t('Update now')}
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="secondary" icon={<ListChecks className="size-4" />} onClick={() => setShowNotes((v) => !v)}>
+                {showNotes ? t('Hide changes') : t('What’s changed')}
+              </Button>
+              <Button icon={<Download className="size-4" />} disabled={!check.signed} onClick={() => setStep('notes')}>
+                {t('Update now')}
+              </Button>
+            </div>
           </div>
+          {showNotes && <ReleaseNotes release={check.release} />}
         </div>
       )}
       <WhatsNew />
+      {check?.release && (
+        <Modal
+          open={step === 'notes'}
+          onClose={() => setStep(null)}
+          size="lg"
+          title={t('Update KitePanel to {version}?', { version: check.release.version })}
+          description={t('Read what changes first. The server agent is updated first, then the panel restarts for a few seconds. Websites keep running.')}
+          footer={
+            <>
+              <Button variant="secondary" onClick={() => setStep(null)}>
+                {t('Cancel')}
+              </Button>
+              <Button icon={<Download className="size-4" />} onClick={() => setStep('running')}>
+                {t('Update & restart')}
+              </Button>
+            </>
+          }
+        >
+          <ReleaseNotes release={check.release} />
+        </Modal>
+      )}
+      {step === 'running' && <UpdateRunner onClose={() => setStep(null)} />}
       <ConfirmModal
         open={!!confirm}
-        title={confirm === 'update' ? t('Update KitePanel?') : t('Roll back to the previous version?')}
-        confirmLabel={confirm === 'update' ? t('Update & restart') : t('Roll back & restart')}
-        message={
-          confirm === 'update'
-            ? t('The server agent is updated first, then the panel restarts for a few seconds. Websites keep running.')
-            : t('The panel restarts for a few seconds. Agents reconnect automatically and running servers are not affected.')
-        }
+        title={t('Roll back to the previous version?')}
+        confirmLabel={t('Roll back & restart')}
+        message={t('The panel restarts for a few seconds. Agents reconnect automatically and running servers are not affected.')}
         onClose={() => setConfirm(null)}
         onConfirm={async () => {
           try {
-            await api.post(confirm === 'update' ? '/system/update' : '/system/rollback')
-            waitForRestart()
+            await api.post('/system/rollback')
+            waitForPanel(() => toast('info', t('Panel is restarting…')))
           } catch (e) {
             toast('danger', errorMessage(e))
           }
@@ -380,7 +499,7 @@ function NoteList({ sections, max = 6 }: { sections: NoteSection[]; max?: number
 const DISMISSED_KEY = 'kp-update-dismissed'
 const SEEN_KEY = 'kp-version-seen'
 
-/** Banner above every page: a new release with what is new in it, or what changed after an update. */
+/** Dialog shown once per version: a new release with its changes, or what changed after an update. */
 export function UpdateBanner() {
   const t = useT()
   const { can } = useAuth()
@@ -407,33 +526,32 @@ export function UpdateBanner() {
       localStorage.setItem(DISMISSED_KEY, rel.version)
       setDismissed(rel.version)
     }
+    if (open) return <UpdateRunner onClose={() => setOpen(false)} />
     return (
-      <div role="status" className="mb-6 rounded-xl border border-primary-soft-2 bg-primary-soft p-4">
+      <Modal
+        open
+        size="lg"
+        onClose={later}
+        title={t('KitePanel {version} is available', { version: rel.version })}
+        description={t('Here is what changes. Update now or later from the version button in the top bar.')}
+        footer={
+          <>
+            <Button variant="secondary" onClick={later}>
+              {t('Later')}
+            </Button>
+            <Button icon={<Download className="size-4" />} disabled={!check?.signed} onClick={() => setOpen(true)}>
+              {t('Update & restart')}
+            </Button>
+          </>
+        }
+      >
         <div className="flex items-start gap-3">
-          <ArrowUpCircle className="mt-0.5 size-5 shrink-0 text-primary-text" aria-hidden />
+          <ArrowUpCircle className="mt-3 size-5 shrink-0 text-primary-text" aria-hidden />
           <div className="min-w-0 flex-1">
-            <div className="font-semibold">{t('KitePanel {version} is available', { version: rel.version })}</div>
-            <NoteList sections={parseNotes(rel.notes ?? '')} />
-            <div className="mt-3 flex flex-wrap gap-2">
-              <Button size="sm" icon={<Download className="size-3.5" />} onClick={() => setOpen(true)}>
-                {t('Update now')}
-              </Button>
-              <Button size="sm" variant="secondary" onClick={later}>
-                {t('Later')}
-              </Button>
-              <a href={rel.url} target="_blank" rel="noopener noreferrer" className="self-center text-[13px] text-primary-text underline">
-                {t('Release notes')}
-              </a>
-            </div>
+            <ReleaseNotes release={rel} />
           </div>
-          <IconButton label={t('Close')} onClick={later} className="-mt-1 -mr-1">
-            <X className="size-4" />
-          </IconButton>
         </div>
-        <Modal open={open} onClose={() => setOpen(false)} title={t('KitePanel updates')} description={t('Signed releases from GitHub. The panel restarts for a few seconds; websites keep running.')}>
-          <UpdatesPanel check={check} />
-        </Modal>
-      </div>
+      </Modal>
     )
   }
 
@@ -444,21 +562,19 @@ export function UpdateBanner() {
       setSeen(current)
     }
     return (
-      <div role="status" className="mb-6 rounded-xl border border-border bg-surface p-4">
+      <Modal
+        open
+        size="lg"
+        onClose={ok}
+        title={t('KitePanel was updated to {version}', { version: current })}
+        description={t('What’s new in this version.')}
+        footer={<Button onClick={ok}>{t('Got it')}</Button>}
+      >
         <div className="flex items-start gap-3">
-          <PartyPopper className="mt-0.5 size-5 shrink-0 text-ok-text" aria-hidden />
-          <div className="min-w-0 flex-1">
-            <div className="font-semibold">{t('KitePanel was updated to {version}', { version: current })}</div>
-            {notes && <NoteList sections={notes.sections} />}
-            <Button size="sm" variant="secondary" className="mt-3" onClick={ok}>
-              {t('Got it')}
-            </Button>
-          </div>
-          <IconButton label={t('Close')} onClick={ok} className="-mt-1 -mr-1">
-            <X className="size-4" />
-          </IconButton>
+          <PartyPopper className="mt-1 size-5 shrink-0 text-ok-text" aria-hidden />
+          <div className="max-h-[55vh] min-w-0 flex-1 overflow-y-auto">{notes ? <NoteList sections={notes.sections} max={Infinity} /> : <p className="text-[13px] text-muted">{t('This release has no notes.')}</p>}</div>
         </div>
-      </div>
+      </Modal>
     )
   }
   return null

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { MouseEvent, ReactNode } from 'react'
 import { Button, cx, Spinner } from './ui'
 import { tn, tt, useT } from '../lib/i18n'
 
@@ -49,6 +49,17 @@ export function DataTable<T>({
   const actions = columns.find((c) => c.key === 'actions')
   const rest = columns.filter((c) => c !== primary && c !== actions && !c.hideMobile)
   const clickable = onRowClick ? 'cursor-pointer' : ''
+  // Controls inside the row (checkbox, menu, links) keep their own click; a portal menu bubbles
+  // through React too, so only clicks inside the row element count.
+  const rowClick = onRowClick
+    ? (r: T) => (e: MouseEvent<HTMLElement>) => {
+        const row = e.currentTarget
+        const hit = (e.target as HTMLElement).closest?.('button, a, input, select, textarea, label, [role="menuitem"]')
+        if (!row.contains(e.target as Node) || (hit && row.contains(hit))) return
+        if (window.getSelection()?.toString()) return
+        onRowClick(r)
+      }
+    : undefined
   // Wide tables switch to cards up to lg so actions never hide behind a scroll on tablets.
   const wide = columns.length >= 6
   return (
@@ -67,7 +78,7 @@ export function DataTable<T>({
           </thead>
           <tbody>
             {rows.map((r, i) => (
-              <tr key={rowKey(r, i)} className={cx('border-t border-border hover:bg-surface-2/60', clickable)} onClick={onRowClick ? () => onRowClick(r) : undefined}>
+              <tr key={rowKey(r, i)} className={cx('border-t border-border hover:bg-surface-2/60', clickable)} onClick={rowClick?.(r)}>
                 {columns.map((c) => (
                   <td key={c.key} className={cx('px-5 align-middle', dense ? 'py-2' : 'py-3', c.align === 'right' && 'text-right', c.className ?? 'whitespace-nowrap')}>
                     {c.cell(r)}
@@ -80,7 +91,7 @@ export function DataTable<T>({
       </div>
       <ul className={cx('divide-y divide-border', wide ? 'lg:hidden' : 'md:hidden')}>
         {rows.map((r, i) => (
-          <li key={rowKey(r, i)} className={cx('px-4 py-3', clickable)} onClick={onRowClick ? () => onRowClick(r) : undefined}>
+          <li key={rowKey(r, i)} className={cx('px-4 py-3', clickable)} onClick={rowClick?.(r)}>
             <div className="min-w-0 text-sm font-medium break-words">{primary.cell(r)}</div>
             {rest.length > 0 && (
               <dl className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[13px]">

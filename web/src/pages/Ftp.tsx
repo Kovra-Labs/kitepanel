@@ -212,7 +212,7 @@ export default function Ftp() {
                       {a.ftp && <Badge>FTP</Badge>}
                     </div>
                   </td>
-                  <td className="hidden max-w-56 truncate text-muted md:table-cell">{a.note || '—'}</td>
+                  <td className="hidden max-w-56 truncate text-muted md:table-cell">{a.note || '-'}</td>
                   <td className="hidden text-muted md:table-cell">{ago(a.created_at)}</td>
                   {manage && (
                     <td>

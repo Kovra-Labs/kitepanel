@@ -209,7 +209,7 @@ export function ApiKeys() {
               </thead>
               <tbody className="divide-y divide-border">
                 {[
-                  ['/api/v1/me', '—', 'Key name, scopes and websites'],
+                  ['/api/v1/me', '-', 'Key name, scopes and websites'],
                   ['/api/v1/logs/sites', 'logs.sites', 'Websites and their logs'],
                   ['/api/v1/logs/sites/{domain}/{access|error|app|waf}', 'logs.sites', 'q, ip, status, method, since, before, limit'],
                   ['/api/v1/logs/panel', 'logs.panel', 'q, user, action, since, until, page, limit'],

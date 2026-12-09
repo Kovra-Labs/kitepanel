@@ -183,7 +183,7 @@ func bootstrapOwner(st *store.Store, dataDir string, entrance bool) error {
 	if err := os.WriteFile(path, []byte(creds), 0o600); err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "\n  KitePanel first run — owner account created\n%s  (also saved to %s; delete it after logging in)\n\n",
+	fmt.Fprintf(os.Stderr, "\n  KitePanel first run - owner account created\n%s  (also saved to %s; delete it after logging in)\n\n",
 		strings.ReplaceAll("  "+strings.TrimSuffix(creds, "\n"), "\n", "\n  ")+"\n", path)
 	return nil
 }

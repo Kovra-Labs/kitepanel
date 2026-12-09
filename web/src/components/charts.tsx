@@ -109,7 +109,7 @@ export function LineChart({
             <span key={s.name} className="inline-flex items-center gap-1.5 text-muted">
               <span className="h-0.5 w-3 rounded-full" style={{ background: s.color }} aria-hidden />
               {tt(s.name)}
-              <span className="font-medium text-fg tabular-nums">{last ? yFormat(last.v[i] ?? 0) : '—'}</span>
+              <span className="font-medium text-fg tabular-nums">{last ? yFormat(last.v[i] ?? 0) : '-'}</span>
             </span>
           ))}
         </figcaption>

@@ -89,3 +89,25 @@ func TestCron(t *testing.T) {
 
 // tid makes a fixed test id.
 func tid(n int) string { return fmt.Sprintf("00000000-0000-7000-8000-%012d", n) }
+
+// Websites made since the UUID ids run as kp<12 hex>; older ones as kp<number>.
+func TestFSScopeSiteUsers(t *testing.T) {
+	for _, owner := range []string{"kp12", "kp3f2a9c1d7e40"} {
+		if err := (FSScope{Root: WebRoot + "/example.com", Owner: owner}).Validate(); err != nil {
+			t.Errorf("%s: %v", owner, err)
+		}
+	}
+	bad := []FSScope{
+		{Root: WebRoot + "/example.com", Owner: "root"},
+		{Root: WebRoot + "/example.com", Owner: "kp3f2a9c1d7e40aa"},
+		{Root: WebRoot + "/example.com", Owner: "KP12"},
+		{Root: "/etc", Owner: "kp12"},
+		{Root: WebRoot + "/../etc", Owner: "kp12"},
+		{Root: "/", Owner: "kp12"},
+	}
+	for _, s := range bad {
+		if s.Validate() == nil {
+			t.Errorf("%+v accepted", s)
+		}
+	}
+}

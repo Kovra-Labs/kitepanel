@@ -18,11 +18,13 @@ func TestSiteTraffic(t *testing.T) {
 	siteStatsRoot = dir
 	os.MkdirAll(dir+"/a.com", 0o755)
 	now := time.Now()
+	// The last two requests fall in the current hour: at its first second and now. (One minute
+	// ago failed when the test ran in the first minute of an hour.)
 	line := func(ago time.Duration, status int) string {
 		return fmt.Sprintf("1.1.1.1 - - [%s] \"GET / HTTP/1.1\" %d 10 \"-\" \"curl\"\n", now.Add(-ago).Format("02/Jan/2006:15:04:05 -0700"), status)
 	}
 	os.WriteFile(dir+"/a.com/access.log.1", []byte(line(30*time.Hour, 200)+line(23*time.Hour, 200)), 0o644)
-	os.WriteFile(dir+"/a.com/access.log", []byte(line(3*time.Hour, 502)+line(time.Minute, 200)+line(time.Second, 200)), 0o644)
+	os.WriteFile(dir+"/a.com/access.log", []byte(line(3*time.Hour, 502)+line(now.Sub(now.Truncate(time.Hour)), 200)+line(0, 200)), 0o644)
 
 	tr := computeTraffic("a.com", now)
 	if tr.Requests != 4 || tr.Errors != 1 || len(tr.Series) != trafficHours+1 || tr.Series[len(tr.Series)-1] != 2 {

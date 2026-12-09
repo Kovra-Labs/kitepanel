@@ -137,10 +137,17 @@ func Compare(a, b string) int { return compare(a, b) }
 
 // Apply downloads, verifies and swaps the binary. The caller restarts the process afterwards.
 func (u *Updater) Apply(ctx context.Context, r *Release) error {
+	return u.ApplyLog(ctx, r, func(string) {})
+}
+
+// ApplyLog is Apply reporting each stage to log.
+func (u *Updater) ApplyLog(ctx context.Context, r *Release, log func(string)) error {
+	log(fmt.Sprintf("Downloading kitepanel_linux_%s.tar.gz (v%s) and verifying its signature", runtime.GOARCH, r.Version))
 	bin, err := u.verified(ctx, r)
 	if err != nil {
 		return err
 	}
+	log("Signature verified: installing the new binary (the current one is kept for roll back)")
 	return u.swap(bin)
 }
 

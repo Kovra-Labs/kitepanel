@@ -130,7 +130,7 @@ function OverviewTab({ o, go }: { o: Overview['status']; go: (t: Tab) => void })
   const tone = score >= 85 ? 'text-ok' : score >= 60 ? 'text-warn' : 'text-danger'
   const cols: Column<Listener>[] = [
     { key: 'port', header: 'Port', primary: true, cell: (l) => <span className="font-mono text-[13px]">{l.port}/{l.proto}</span> },
-    { key: 'proc', header: 'Process', cell: (l) => <span>{l.process || '—'}</span> },
+    { key: 'proc', header: 'Process', cell: (l) => <span>{l.process || '-'}</span> },
     { key: 'addr', header: 'Address', cell: (l) => <span className="font-mono text-xs text-muted">{l.address}</span> },
     {
       key: 'exp',
@@ -194,7 +194,7 @@ function FirewallTab({ o, panelPort, run }: { o: Overview['status']; panelPort: 
     { key: 'to', header: 'Port', primary: true, cell: (r) => <span className="font-mono text-[13px]">{r.to}</span> },
     { key: 'action', header: 'Action', cell: (r) => <Badge tone={r.action.startsWith('ALLOW') ? 'ok' : r.action.startsWith('LIMIT') ? 'warn' : 'danger'}>{r.action}</Badge> },
     { key: 'from', header: 'From', cell: (r) => <span className="font-mono text-xs">{r.from}</span> },
-    { key: 'comment', header: 'Note', cell: (r) => <span className="text-muted">{r.comment || '—'}</span> },
+    { key: 'comment', header: 'Note', cell: (r) => <span className="text-muted">{r.comment || '-'}</span> },
     {
       key: 'actions',
       header: <span className="sr-only">{t('Actions')}</span>,

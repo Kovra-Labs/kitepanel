@@ -199,6 +199,7 @@ export interface Database {
   note: string
   status: 'pending' | 'active' | 'error' | 'deleting'
   created_at: number
+  has_password: boolean
 }
 
 export interface Cron {

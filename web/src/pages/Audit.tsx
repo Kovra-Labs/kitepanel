@@ -40,14 +40,14 @@ export default function Audit() {
                 {data.items.map((e) => (
                   <tr key={e.id}>
                     <td className="whitespace-nowrap text-muted tabular-nums">{dateTime(e.created_at)}</td>
-                    <td className="font-medium">{e.username || '—'}</td>
+                    <td className="font-medium">{e.username || '-'}</td>
                     <td>
                       <Badge tone={e.action.includes('failed') ? 'danger' : 'neutral'}>{e.action}</Badge>
                     </td>
                     <td className="max-w-80 truncate text-muted" title={e.target}>
-                      {e.target || '—'}
+                      {e.target || '-'}
                     </td>
-                    <td className="font-mono text-xs text-muted">{e.ip || '—'}</td>
+                    <td className="font-mono text-xs text-muted">{e.ip || '-'}</td>
                   </tr>
                 ))}
               </tbody>

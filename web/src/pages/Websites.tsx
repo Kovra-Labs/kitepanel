@@ -126,7 +126,7 @@ function CreateSite({
           <div className="space-y-3 rounded-lg border border-border p-3">
             <Checkbox
               label={t('Also create a database')}
-              description={t('A database and a user that can only access it, linked to this website. The password is shown once after creation.')}
+              description={t('A database and a user that can only access it, linked to this website. The password can be shown and copied later in Databases.')}
               checked={db.on}
               onChange={(e) => setDb({ ...db, on: e.target.checked })}
             />
@@ -315,7 +315,7 @@ export default function Websites() {
                     <td className="hidden sm:table-cell">
                       <TrafficCell t={traffic.data?.[s.id]} loading={traffic.loading && !traffic.data} />
                     </td>
-                    <td className="hidden md:table-cell">{c ? <CategoryTag name={c.name} color={c.color} /> : <span className="text-subtle">—</span>}</td>
+                    <td className="hidden md:table-cell">{c ? <CategoryTag name={c.name} color={c.color} /> : <span className="text-subtle">-</span>}</td>
                   </tr>
                 )
               })}
@@ -369,7 +369,7 @@ const compact = new Intl.NumberFormat(undefined, { notation: 'compact', maximumF
 /** Requests in the last 24 hours: total, 5xx count and an hourly trend line. */
 function TrafficCell({ t, loading }: { t?: Traffic; loading: boolean }) {
   const tr = useT()
-  if (!t) return <span className="text-subtle">{loading ? '…' : '—'}</span>
+  if (!t) return <span className="text-subtle">{loading ? '…' : '-'}</span>
   // The current hour is still filling up; leaving it out avoids a false drop at the end.
   const line = t.series.length > 2 ? t.series.slice(0, -1) : t.series
   const peak = Math.max(1, ...t.series)

@@ -93,17 +93,17 @@ function useLogPages(path: string | null) {
 }
 
 function Time({ t }: { t?: number }) {
-  return <span className="text-muted tabular-nums">{t ? dateTime(t) : '—'}</span>
+  return <span className="text-muted tabular-nums">{t ? dateTime(t) : '-'}</span>
 }
 
 function StatusBadge({ code }: { code?: number }) {
-  if (!code) return <span className="text-subtle">—</span>
+  if (!code) return <span className="text-subtle">-</span>
   const tone = code >= 500 ? 'danger' : code >= 400 ? 'warn' : code >= 300 ? 'neutral' : 'ok'
   return <Badge tone={tone}>{code}</Badge>
 }
 
 function LevelBadge({ level }: { level?: string }) {
-  if (!level) return <span className="text-subtle">—</span>
+  if (!level) return <span className="text-subtle">-</span>
   const tone = ['emerg', 'alert', 'crit', 'error'].includes(level) ? 'danger' : level === 'warning' || level === 'warn' ? 'warn' : 'neutral'
   return <Badge tone={tone}>{level}</Badge>
 }
@@ -182,8 +182,8 @@ function PanelLogs() {
     { key: 'time', header: 'Time', cell: (e) => <Time t={e.created_at} /> },
     { key: 'user', header: 'User', primary: true, cell: (e) => <span className="font-medium">{e.username || tt('system')}</span> },
     { key: 'action', header: 'Action', cell: (e) => <code className="font-mono text-xs">{e.action}</code> },
-    { key: 'target', header: 'Target', className: 'max-w-96 truncate', cell: (e) => <span title={e.target}>{e.target || '—'}</span> },
-    { key: 'ip', header: 'IP', cell: (e) => <span className="font-mono text-xs text-muted">{e.ip || '—'}</span> },
+    { key: 'target', header: 'Target', className: 'max-w-96 truncate', cell: (e) => <span title={e.target}>{e.target || '-'}</span> },
+    { key: 'ip', header: 'IP', cell: (e) => <span className="font-mono text-xs text-muted">{e.ip || '-'}</span> },
   ]
   return (
     <Card>
@@ -255,8 +255,8 @@ function accessCols(filterIP: (ip: string) => void): Column<LogEntry>[] {
         </button>
       ),
     },
-    { key: 'bytes', header: 'Size', align: 'right', hideMobile: true, cell: (e) => <span className="text-muted tabular-nums">{e.bytes != null ? bytes(e.bytes) : '—'}</span> },
-    { key: 'ua', header: 'User agent', hideMobile: true, className: 'max-w-64 truncate', cell: (e) => <span className="text-xs text-muted" title={e.ua}>{e.ua || '—'}</span> },
+    { key: 'bytes', header: 'Size', align: 'right', hideMobile: true, cell: (e) => <span className="text-muted tabular-nums">{e.bytes != null ? bytes(e.bytes) : '-'}</span> },
+    { key: 'ua', header: 'User agent', hideMobile: true, className: 'max-w-64 truncate', cell: (e) => <span className="text-xs text-muted" title={e.ua}>{e.ua || '-'}</span> },
   ]
 }
 
@@ -264,12 +264,12 @@ const errorCols: Column<LogEntry>[] = [
   { key: 'time', header: 'Time', cell: (e) => <Time t={e.time} /> },
   { key: 'level', header: 'Level', cell: (e) => <LevelBadge level={e.level} /> },
   { key: 'msg', header: 'Message', primary: true, className: 'max-w-[36rem] truncate', cell: (e) => <span className="font-mono text-xs" title={e.message}>{e.message}</span> },
-  { key: 'ip', header: 'Client', cell: (e) => <span className="font-mono text-xs text-muted">{e.ip || '—'}</span> },
+  { key: 'ip', header: 'Client', cell: (e) => <span className="font-mono text-xs text-muted">{e.ip || '-'}</span> },
 ]
 
 const wafCols: Column<LogEntry>[] = [
   { key: 'time', header: 'Time', cell: (e) => <Time t={e.time} /> },
-  { key: 'rule', header: 'Rule', cell: (e) => <Badge tone="danger">{e.result || '—'}</Badge> },
+  { key: 'rule', header: 'Rule', cell: (e) => <Badge tone="danger">{e.result || '-'}</Badge> },
   {
     key: 'request',
     header: 'Request',
@@ -548,7 +548,7 @@ interface Source {
 const journalCols: Column<LogEntry>[] = [
   { key: 'time', header: 'Time', cell: (e) => <Time t={e.time} /> },
   { key: 'level', header: 'Level', cell: (e) => <LevelBadge level={e.level} /> },
-  { key: 'unit', header: 'Source', cell: (e) => <span className="text-muted">{e.unit || '—'}</span> },
+  { key: 'unit', header: 'Source', cell: (e) => <span className="text-muted">{e.unit || '-'}</span> },
   { key: 'msg', header: 'Message', primary: true, className: 'max-w-[40rem] truncate', cell: (e) => <span className="font-mono text-xs" title={e.message}>{e.message}</span> },
 ]
 

@@ -46,7 +46,7 @@ export function ago(unix: number | null | undefined): string {
 }
 
 export function dateTime(unix: number | null | undefined): string {
-  if (!unix) return '—'
+  if (!unix) return '-'
   return new Date(unix * 1000).toLocaleString(locale(), { dateStyle: 'medium', timeStyle: 'short' })
 }
 

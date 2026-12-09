@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/kitepanel/kitepanel"
 	"log/slog"
 	"net"
@@ -14,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kitepanel/kitepanel/internal/hub"
 	"github.com/kitepanel/kitepanel/internal/secure"
 	"github.com/kitepanel/kitepanel/internal/store"
 	"github.com/kitepanel/kitepanel/internal/updater"
@@ -196,36 +198,49 @@ func (s *Server) localAgentVersion(ctx context.Context) string {
 func (s *Server) applyUpdate(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
 	defer cancel()
+	// Every stage goes to the browser as it happens; the update dialog shows them as a terminal.
+	logf := func(line string) {
+		s.hub.Broadcast(hub.Event{Type: "update.log", AdminOnly: true, Data: map[string]string{"line": line}})
+	}
+	fail := func(code int, msg string) {
+		logf("Error: " + msg)
+		writeErr(w, code, msg)
+	}
+	logf("Checking the latest release on github.com/" + s.cfg.UpdateRepo)
 	rel, err := s.updater.Latest(ctx, s.settings.Get("update_channel"))
 	if err != nil {
-		writeErr(w, 502, "could not reach the release server")
+		fail(502, "could not reach the release server")
 		return
 	}
 	if !s.updater.Newer(rel.Version) {
-		writeErr(w, 409, "already on the latest version")
+		fail(409, "already on the latest version")
 		return
 	}
+	logf(fmt.Sprintf("Updating KitePanel %s -> %s", s.version, rel.Version))
 	// The agent goes first: if it cannot update, the panel stays on the version that matches it.
+	logf("Updating the server agent first")
 	agentManual := false
 	if err := s.updateAgent(ctx, actorID(r), rel.Version); err != nil {
 		var c errConflict
 		switch {
-		case errors.Is(err, errAgentBusy):
+		case errors.Is(err, errAgentBusy), !(errors.Is(err, errAgentTooOld) || errors.As(err, &c)):
+			logf("Error: the server agent could not be updated: " + err.Error())
 			writeAgentErr(w, err)
 			return
-		case errors.Is(err, errAgentTooOld), errors.As(err, &c): // too old, offline or not enrolled
+		default: // too old, offline or not enrolled
 			agentManual = true
-		default:
-			writeAgentErr(w, err)
-			return
+			logf("The server agent cannot update itself: update it by hand afterwards (see the update dialog)")
 		}
+	} else {
+		logf("Server agent is on " + rel.Version)
 	}
-	if err := s.updater.Apply(ctx, rel); err != nil {
+	if err := s.updater.ApplyLog(ctx, rel, logf); err != nil {
 		slog.Error("update failed", "err", err)
-		writeErr(w, 500, "update failed, the current version was kept (see panel log)")
+		fail(500, "update failed, the current version was kept (see panel log)")
 		return
 	}
 	s.audit(r, "panel.updated", s.version+" -> "+rel.Version)
+	logf("Installed " + rel.Version + ": restarting the panel")
 	writeJSON(w, 200, map[string]any{"ok": true, "version": rel.Version, "restarting": true, "agent_manual": agentManual})
 	s.restartSoon()
 }

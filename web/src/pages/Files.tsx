@@ -471,7 +471,7 @@ export default function Files() {
         </button>
       ),
     },
-    { key: 'size', header: 'Size', align: 'right', cell: (e) => <span className="text-muted tabular-nums">{e.type === 'dir' ? '—' : bytes(e.size)}</span> },
+    { key: 'size', header: 'Size', align: 'right', cell: (e) => <span className="text-muted tabular-nums">{e.type === 'dir' ? '-' : bytes(e.size)}</span> },
     { key: 'mode', header: 'Mode', cell: (e) => <span className="font-mono text-xs text-muted">{e.mode}</span> },
     { key: 'owner', header: 'Owner', hideMobile: true, cell: (e) => <span className="text-muted">{e.owner}:{e.group}</span> },
     { key: 'mtime', header: 'Modified', hideMobile: true, cell: (e) => <span className="text-muted tabular-nums">{dateTime(e.mtime)}</span> },
@@ -608,7 +608,7 @@ export default function Files() {
             <Alert>{listing.error}</Alert>
           </div>
         )}
-        <DataTable rows={entries} columns={cols} rowKey={(e) => e.name} loading={listing.loading} dense empty={filter ? t('Nothing matches the filter.') : t('This folder is empty. Drop files here to upload.')} />
+        <DataTable rows={entries} columns={cols} rowKey={(e) => e.name} onRowClick={open} loading={listing.loading} dense empty={filter ? t('Nothing matches the filter.') : t('This folder is empty. Drop files here to upload.')} />
         {listing.data?.truncated && <p className="border-t border-border px-5 py-2 text-xs text-muted">{t('Showing the first 5,000 entries.')}</p>}
       </Card>
 

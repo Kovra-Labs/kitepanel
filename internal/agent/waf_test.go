@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -9,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -104,6 +107,7 @@ func TestWAFNginx(t *testing.T) {
 	os.WriteFile(dir+"/waf/black.conf", []byte(renderIPList(cfg.Blacklist)), 0o644)
 	os.WriteFile(dir+"/waf/bans.conf", nil, 0o644)
 	os.WriteFile(dir+"/waf/geo.conf", nil, 0o644)
+	os.WriteFile(dir+"/waf/goodbots.conf", []byte(renderGoodBots(map[string][]netip.Prefix{"bing": {netip.MustParsePrefix("127.0.0.4/32")}})), 0o644)
 	os.WriteFile(dir+"/waf/sites/waf.test.conf", []byte(fix(RenderWAFSite(cfg.Sites[0], cfg))), 0o644)
 	conf := fmt.Sprintf(`pid %[1]s/nginx.pid;
 error_log %[1]s/error.log;
@@ -172,6 +176,8 @@ http {
 		{"/", "", "127.0.0.2", 403},                            // blacklisted
 		{"/p?id=1%20UNION%20SELECT%201", "", "127.0.0.3", 200}, // whitelisted
 		{"/search/?q=select+a+plan", "", "127.0.0.1", 200},
+		{"/p?id=1%20UNION%20SELECT%201", "Googlebot/2.1", "127.0.0.4", 200}, // verified crawler IP
+		{"/p?id=1%20UNION%20SELECT%201", "Googlebot/2.1", "127.0.0.1", 403}, // the user agent alone is not trusted
 	}
 	for _, c := range cases {
 		if got := get(c.path, c.ua, c.from); got != c.want {
@@ -192,6 +198,18 @@ http {
 	}
 	if n429 == 0 {
 		t.Error("rate limit never returned 429")
+	}
+	// A verified crawler is never rate limited.
+	bot := &http.Client{Transport: &http.Transport{DialContext: (&net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP("127.0.0.4")}}).DialContext}}
+	for i := 0; i < 10; i++ {
+		req, _ := http.NewRequest("GET", base+"/", nil)
+		req.Host = "waf.test"
+		if res, err := bot.Do(req); err == nil {
+			if res.StatusCode == 429 {
+				t.Fatal("a verified crawler was rate limited")
+			}
+			res.Body.Close()
+		}
 	}
 	time.Sleep(200 * time.Millisecond)
 	raw, _ := os.ReadFile(dir + "/logs/waf.test/waf.log")
@@ -247,5 +265,77 @@ func TestWAFAutoBan(t *testing.T) {
 	}
 	if w.tick(now.Add(11 * time.Minute)); len(w.list()) != 0 {
 		t.Error("ban did not expire")
+	}
+}
+
+func TestGoodBots(t *testing.T) {
+	raw := []byte(`{"creationTime":"x","prefixes":[{"ipv4Prefix":"66.249.64.0/27"},{"ipv6Prefix":"2001:4860:4801:10::/64"},{"ipv4Prefix":"66.249.64.0/27"}]}`)
+	ps, err := parseGoodBots(raw)
+	if err != nil || len(ps) != 3 {
+		t.Fatalf("parse: %v %v", ps, err)
+	}
+	if _, err := parseGoodBots([]byte(`{"prefixes":[{"ipv4Prefix":"1.2.3.4/33"}]}`)); err == nil {
+		t.Fatal("bad range accepted")
+	}
+	if _, err := parseGoodBots([]byte(`<html>`)); err == nil {
+		t.Fatal("html accepted")
+	}
+
+	lists := map[string]string{
+		"google":         `{"prefixes":[{"ipv4Prefix":"66.249.64.0/27"},{"ipv6Prefix":"2001:4860:4801:10::/64"}]}`,
+		"google-special": `{"prefixes":[{"ipv4Prefix":"66.249.64.0/27"}]}`, // duplicate of google: kept once
+		"bing":           `{"prefixes":[{"ipv4Prefix":"157.55.39.0/24"}]}`,
+		"apple":          `{"prefixes":[{"ipv4Prefix":"17.241.208.160/27"}]}`,
+		"duckduckgo":     `{"prefixes":[{"ipv4Prefix":"20.191.45.212/32"}]}`,
+	}
+	down := map[string]bool{}
+	get := func(_ context.Context, url string, _ int64) ([]byte, error) {
+		for _, src := range goodBotSources {
+			if src.url == url {
+				if down[src.name] {
+					return nil, errors.New("timeout")
+				}
+				return []byte(lists[src.name]), nil
+			}
+		}
+		return nil, errors.New("unknown source")
+	}
+	body, failed, err := downloadGoodBots(context.Background(), get, "")
+	if err != nil || len(failed) != 0 {
+		t.Fatalf("download: %v %v", failed, err)
+	}
+	want := "# google\n2001:4860:4801:10::/64 1;\n66.249.64.0/27 1;\n# bing\n157.55.39.0/24 1;\n# apple\n17.241.208.160/27 1;\n# duckduckgo\n20.191.45.212/32 1;\n"
+	if body != want {
+		t.Fatalf("render:\n%s", body)
+	}
+	// Bing is down: its saved ranges stay, the others are refreshed.
+	down["bing"] = true
+	lists["apple"] = `{"prefixes":[{"ipv4Prefix":"17.241.208.192/27"}]}`
+	body2, failed, err := downloadGoodBots(context.Background(), get, body)
+	if err != nil || !slices.Equal(failed, []string{"bing"}) || !strings.Contains(body2, "157.55.39.0/24 1;") || !strings.Contains(body2, "17.241.208.192/27 1;") || strings.Contains(body2, "17.241.208.160/27") {
+		t.Fatalf("partial: %v %v\n%s", failed, err, body2)
+	}
+	// Everything down and nothing saved: an error, so the caller keeps its file.
+	for _, src := range goodBotSources {
+		down[src.name] = true
+	}
+	if _, _, err := downloadGoodBots(context.Background(), get, ""); err == nil {
+		t.Fatal("empty list accepted")
+	}
+
+	dir := t.TempDir()
+	old := goodBotsConf
+	defer func() { goodBotsConf = old }()
+	goodBotsConf = dir + "/goodbots.conf"
+	os.WriteFile(goodBotsConf, []byte(body), 0o644)
+	w := &wafBanner{}
+	w.loadGoodBots()
+	for _, ip := range []string{"66.249.64.5", "2001:4860:4801:10::1", "157.55.39.20", "17.241.208.170", "20.191.45.212"} {
+		if !w.whitelisted(ip) {
+			t.Errorf("%s not recognised as a crawler", ip)
+		}
+	}
+	if w.whitelisted("66.249.65.1") || w.whitelisted("8.8.8.8") {
+		t.Fatalf("crawler ranges too wide: %v", w.bots)
 	}
 }

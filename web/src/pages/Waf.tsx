@@ -431,9 +431,9 @@ function Sites({ data, run }: { data: WAFData; run: ReturnType<typeof useJob> })
     {
       key: 'prot',
       header: 'Protections',
-      cell: (s) => <span className="text-muted">{s.enabled ? `${protections.filter((p) => s[p.key]).length}/${protections.length}${s.rules.length ? ` · ${tt('{n} custom', { n: s.rules.length })}` : ''}` : '—'}</span>,
+      cell: (s) => <span className="text-muted">{s.enabled ? `${protections.filter((p) => s[p.key]).length}/${protections.length}${s.rules.length ? ` · ${tt('{n} custom', { n: s.rules.length })}` : ''}` : '-'}</span>,
     },
-    { key: 'cc', header: 'Rate limit', cell: (s) => <span className="text-muted">{s.enabled && s.cc.enabled ? tt('{rate}/s, burst {burst}', { rate: s.cc.rate, burst: s.cc.burst }) : '—'}</span> },
+    { key: 'cc', header: 'Rate limit', cell: (s) => <span className="text-muted">{s.enabled && s.cc.enabled ? tt('{rate}/s, burst {burst}', { rate: s.cc.rate, burst: s.cc.burst }) : '-'}</span> },
     {
       key: 'actions',
       header: <span className="sr-only">{t('Actions')}</span>,

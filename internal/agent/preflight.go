@@ -65,7 +65,7 @@ func myCnfConflict(appID string) error {
 		}
 	}
 	return fmt.Errorf("%s from another control panel%s would override the database settings and stop the server from starting. "+
-		"Move it away first: sudo mv %s %s.bak — existing data is not touched", foreignMyCnf, detail, foreignMyCnf, foreignMyCnf)
+		"Move it away first: sudo mv %s %s.bak - existing data is not touched", foreignMyCnf, detail, foreignMyCnf, foreignMyCnf)
 }
 
 // mysqlDataDir is where the Debian and Ubuntu packages of MariaDB and MySQL keep their data.

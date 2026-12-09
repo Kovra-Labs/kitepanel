@@ -90,7 +90,7 @@ function InstallModal({
             {app.versions.map((v) => (
               <option key={v} value={v} disabled={installed.has(v)}>
                 {v}
-                {up[v] ? t(' — latest {latest}', { latest: up[v].latest }) : ''}
+                {up[v] ? t(' - latest {latest}', { latest: up[v].latest }) : ''}
                 {up[v]?.eol ? t(' (end of life)') : ''}
                 {installed.has(v) ? t(' (installed)') : ''}
               </option>

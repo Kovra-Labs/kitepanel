@@ -52,7 +52,7 @@ export function Monitoring({ server }: { server: Server }) {
         [tr('Memory'), fmtPct(pct(m.mem_used, m.mem_total)), `${bytes(m.mem_used)} / ${bytes(m.mem_total)}`],
         [tr('Disk /'), fmtPct(pct(m.disk_used, m.disk_total)), `${bytes(m.disk_used)} / ${bytes(m.disk_total)}`],
         [tr('Load'), m.load[0].toFixed(2), `${m.load[1].toFixed(2)} · ${m.load[2].toFixed(2)}`],
-        [tr('Swap'), m.swap_total ? fmtPct(pct(m.swap_used, m.swap_total)) : tr('off'), m.swap_total ? bytes(m.swap_total) : '—'],
+        [tr('Swap'), m.swap_total ? fmtPct(pct(m.swap_used, m.swap_total)) : tr('off'), m.swap_total ? bytes(m.swap_total) : '-'],
         [tr('Uptime'), duration(m.uptime), tr('{n} processes', { n: m.procs })],
       ]
     : []
