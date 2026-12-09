@@ -9,6 +9,11 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.9.1] - 2026-12-09
+
+### Fixed
+- **Creating a website failed with `unknown "kp_waf_reason" variable`** after a website protected by the WAF had been deleted: the WAF's shared nginx file still referred to it. The variable is now always declared, deleting a website also removes its WAF settings, and the WAF files are rewritten once after updating so affected servers are repaired.
+
 ## [0.9.0] - 2026-12-09
 
 ### Added

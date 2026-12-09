@@ -72,6 +72,9 @@ func RenderWAFHTTP(c spec.WAFConfig) string {
 	}
 	// Allowed IPs and verified search engine crawlers are never rate limited (empty key).
 	b.WriteString("map \"$kp_waf_white$kp_waf_goodbot\" $kp_waf_key { \"~1\" \"\"; default $binary_remote_addr; }\n")
+	// Declared here so the maps below never depend on a website's "set": without it a
+	// WAF site whose vhost is gone (deleted) makes every nginx -t fail with "unknown variable".
+	b.WriteString("map $host $kp_waf_reason { default \"\"; }\n")
 	if slices.ContainsFunc(c.Sites, func(s spec.WAFSite) bool { return s.Enabled }) {
 		// $kp_waf_reason is set by protected websites; a 429 from limit_req is a CC block.
 		b.WriteString("map \"$kp_waf_reason|$status\" $kp_waf_rule { default \"\"; \"~^\\|429$\" \"cc\"; \"~^([^|]+)\\|\" \"$1\"; }\n")

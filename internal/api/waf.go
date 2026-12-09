@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
@@ -298,4 +299,59 @@ func (s *Server) wafUnban(w http.ResponseWriter, r *http.Request) {
 		s.audit(r, "waf.unban", in.IP)
 		writeRaw(w, data)
 	}
+}
+
+const wafSyncedKey = "waf.synced_version"
+
+// syncWAF re-renders the WAF files on the server from the stored settings (system job).
+func (s *Server) syncWAF(ctx context.Context, w *wafSettings) error {
+	c, _, err := s.wafConfig(ctx, w)
+	if err != nil {
+		return err
+	}
+	if err := c.Validate(); err != nil {
+		return err
+	}
+	_, err = s.queueJob(ctx, nil, nil, spec.ActionWAF, "Sync WAF", "", spec.WAFJob{Op: "sync", Config: c})
+	return err
+}
+
+// forgetWAFSite drops a deleted website's WAF settings and re-syncs, so its shared maps
+// and rate-limit zone leave the server too.
+func (s *Server) forgetWAFSite(ctx context.Context, siteID string) {
+	wafMu.Lock()
+	defer wafMu.Unlock()
+	w, err := s.loadWAF(ctx)
+	if err != nil {
+		return
+	}
+	if _, ok := w.Sites[siteID]; !ok {
+		return
+	}
+	delete(w.Sites, siteID)
+	raw, _ := json.Marshal(w)
+	if s.store.SetSettings(ctx, map[string]string{wafSettingKey: string(raw)}) != nil {
+		return
+	}
+	if err := s.syncWAF(ctx, w); err != nil {
+		slog.Error("waf sync after site delete", "err", err)
+	}
+}
+
+// resyncWAF re-renders the WAF once per panel version, so fixes to its nginx files
+// reach servers that were configured earlier. Only when the WAF has been set up.
+func (s *Server) resyncWAF(ctx context.Context) {
+	wafMu.Lock()
+	defer wafMu.Unlock()
+	kv, err := s.store.Settings(ctx)
+	if err != nil || kv[wafSyncedKey] == s.version {
+		return
+	}
+	if kv[wafSettingKey] != "" {
+		w, err := s.loadWAF(ctx)
+		if err != nil || s.syncWAF(ctx, w) != nil {
+			return
+		}
+	}
+	_ = s.store.SetSettings(ctx, map[string]string{wafSyncedKey: s.version})
 }

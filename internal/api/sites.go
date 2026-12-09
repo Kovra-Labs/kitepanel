@@ -557,6 +557,7 @@ func (s *Server) onJobDone(ctx context.Context, j *store.Job, res protocol.JobRe
 		if err := s.store.DeleteSite(ctx, siteID); err != nil {
 			slog.Error("delete site", "id", siteID, "err", err)
 		}
+		s.forgetWAFSite(ctx, siteID)
 		if hadCron {
 			s.syncCron(ctx, nil)
 		}

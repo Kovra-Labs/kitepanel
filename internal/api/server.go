@@ -90,6 +90,7 @@ func New(o Options) *Server {
 			s.syncCron(ctx, nil)
 		}
 		s.resyncDBTools(ctx)
+		s.resyncWAF(ctx)
 	}
 	return s
 }

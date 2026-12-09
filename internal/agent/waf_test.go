@@ -339,3 +339,36 @@ func TestGoodBots(t *testing.T) {
 		t.Fatalf("crawler ranges too wide: %v", w.bots)
 	}
 }
+
+// A WAF website that was deleted (no vhost sets $kp_waf_reason) must not break nginx -t
+// for the remaining or newly created websites.
+func TestWAFNginxSiteGone(t *testing.T) {
+	bin, err := exec.LookPath("nginx")
+	if err != nil {
+		t.Skip("nginx not installed")
+	}
+	dir := t.TempDir()
+	cfg := spec.WAFConfig{Sites: []spec.WAFSite{{ID: tid(9), Domain: "gone.test", Enabled: true, Mode: "block", CC: spec.WAFCC{Enabled: true, Rate: 5, Burst: 10}}}}
+	os.MkdirAll(dir+"/waf/sites", 0o755)
+	for _, f := range []string{"white.conf", "black.conf", "bans.conf", "geo.conf", "goodbots.conf"} {
+		os.WriteFile(dir+"/waf/"+f, nil, 0o644)
+	}
+	conf := fmt.Sprintf(`pid %[1]s/nginx.pid;
+error_log %[1]s/error.log;
+events {}
+http {
+    access_log off;
+    client_body_temp_path %[1]s/tmp; proxy_temp_path %[1]s/tmp; fastcgi_temp_path %[1]s/tmp; uwsgi_temp_path %[1]s/tmp; scgi_temp_path %[1]s/tmp;
+%[2]s
+    server {
+        listen 127.0.0.1:1;
+        server_name new.test;
+        include %[1]s/waf/sites/new.test.con[f];
+    }
+}
+`, dir, strings.ReplaceAll(RenderWAFHTTP(cfg), wafDir, dir+"/waf"))
+	os.WriteFile(dir+"/nginx.conf", []byte(conf), 0o644)
+	if out, err := exec.Command(bin, "-t", "-e", "stderr", "-p", dir, "-c", dir+"/nginx.conf").CombinedOutput(); err != nil {
+		t.Fatalf("nginx -t: %v\n%s\n%s", err, out, conf)
+	}
+}
