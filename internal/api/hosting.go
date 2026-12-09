@@ -215,15 +215,24 @@ func (s *Server) deleteDatabase(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	d := spec.Database{Engine: rec.Engine, Name: rec.Name, User: rec.Username}
-	job, err := s.queueJob(r.Context(), actorID(r), rec.SiteID, spec.ActionDBDelete, "Delete database "+rec.Name, rec.ID, d)
+	job, err := s.queueDBDelete(r.Context(), actorID(r), rec)
 	if err != nil {
 		jobErr(w, r, err)
 		return
 	}
-	_ = s.store.SetDatabaseStatus(r.Context(), rec.ID, "deleting")
 	s.audit(r, "database.delete_requested", rec.Engine+" "+rec.Name)
 	writeJSON(w, 202, job)
+}
+
+// queueDBDelete starts dropping a database and its user and marks the record as deleting.
+func (s *Server) queueDBDelete(ctx context.Context, actor *string, rec *store.Database) (*store.Job, error) {
+	d := spec.Database{Engine: rec.Engine, Name: rec.Name, User: rec.Username}
+	job, err := s.queueJob(ctx, actor, rec.SiteID, spec.ActionDBDelete, "Delete database "+rec.Name, rec.ID, d)
+	if err != nil {
+		return nil, err
+	}
+	_ = s.store.SetDatabaseStatus(ctx, rec.ID, "deleting")
+	return job, nil
 }
 
 // Cron

@@ -159,7 +159,7 @@ php_admin_flag[log_errors] = on
 `, s.Domain, user, p.FPMSock, nginxUser, p.Base, s.UploadMB)
 }
 
-// PlaceholderPage is written to a new site's public directory.
+// PlaceholderPage is the page a new app website's sample app serves.
 func PlaceholderPage(domain string) string {
 	return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>` + domain + `</title><style>body{font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;background:#f6f6fb;color:#1b1c33}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
-import { Globe, Lock, LockOpen, Plus, Search, Tags } from 'lucide-react'
+import { FolderOpen, Globe, Lock, LockOpen, Plus, Search, Settings2, Tags, Trash2 } from 'lucide-react'
 import { api, errorMessage } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { useBranding } from '../lib/branding'
@@ -13,8 +13,9 @@ import { dbEngines, freeDbName, siteDbBase } from '../lib/dbname'
 import { Credentials } from '../components/dbcredentials'
 import { emptySiteForm, formToBody, runtimeInfo, SiteFields, type SiteFormValue } from '../components/siteform'
 import { JobLogModal } from '../components/jobs'
+import { DeleteSiteModal } from '../components/sitedelete'
 import { Sparkline } from '../components/charts'
-import { Alert, Badge, Button, buttonClass, Card, CategoryTag, Checkbox, cx, EmptyState, Field, Input, Loading, Modal, PageHeader, Select, Table, useToast } from '../components/ui'
+import { Alert, Badge, Button, buttonClass, Card, CategoryTag, Checkbox, cx, EmptyState, Field, IconButton, Input, Loading, Modal, PageHeader, Select, Table, useToast } from '../components/ui'
 import { rowProps } from '../components/datatable'
 
 export function SiteStatus({ site }: { site: Site }) {
@@ -187,6 +188,7 @@ export default function Websites() {
   const [creating, setCreating] = useState(false)
   const [job, setJob] = useState<{ id: string; site: string; db?: NewDb } | null>(null)
   const [creds, setCreds] = useState<(NewDb & { site?: string }) | null>(null)
+  const [deleting, setDeleting] = useState<Site | null>(null)
   const toast = useToast()
   const reload = sites.reload
   const traffic = useApi<Record<string, Traffic>>(sites.data?.length ? '/sites/traffic' : null)
@@ -290,6 +292,7 @@ export default function Websites() {
                 <th>{t('Status')}</th>
                 <th className="hidden sm:table-cell">{t('Requests · 24h')}</th>
                 <th className="hidden md:table-cell">{t('Category')}</th>
+                <th className="text-right">{t('Actions')}</th>
               </tr>
             </thead>
             <tbody>
@@ -317,6 +320,23 @@ export default function Websites() {
                       <TrafficCell t={traffic.data?.[s.id]} loading={traffic.loading && !traffic.data} />
                     </td>
                     <td className="hidden md:table-cell">{c ? <CategoryTag name={c.name} color={c.color} /> : <span className="text-subtle">-</span>}</td>
+                    <td className="text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-0.5">
+                        <Link to={`/websites/${s.id}`} aria-label={t('Manage {domain}', { domain: s.domain })} title={t('Manage')} className="inline-flex size-8 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-fg">
+                          <Settings2 className="size-4" aria-hidden />
+                        </Link>
+                        {can('files') && (
+                          <Link to={`/files?site=${s.id}`} aria-label={t('Files of {domain}', { domain: s.domain })} title={t('Files')} className="inline-flex size-8 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-fg">
+                            <FolderOpen className="size-4" aria-hidden />
+                          </Link>
+                        )}
+                        {create && (
+                          <IconButton label={t('Delete {domain}', { domain: s.domain })} className="size-8 hover:bg-danger-soft hover:text-danger-text" disabled={s.status === 'deleting'} onClick={() => setDeleting(s)}>
+                            <Trash2 className="size-4" />
+                          </IconButton>
+                        )}
+                      </div>
+                    </td>
                   </tr>
                 )
               })}
@@ -334,6 +354,20 @@ export default function Websites() {
             reload()
             setJob({ id: j.id, site: site.id, db })
             if (dbError) toast('danger', t('The website was created, but not its database: {v0}', { v0: dbError }))
+          }}
+        />
+      )}
+      {deleting && (
+        <DeleteSiteModal
+          key={deleting.id}
+          site={deleting}
+          onClose={() => {
+            setDeleting(null)
+            reload()
+          }}
+          onDeleted={() => {
+            setDeleting(null)
+            reload()
           }}
         />
       )}

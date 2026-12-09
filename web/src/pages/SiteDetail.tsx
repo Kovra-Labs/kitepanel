@@ -11,6 +11,7 @@ import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import { bytes, dateTime } from '../lib/format'
 import type { AppStatus, Category, Job, Server, Site } from '../lib/types'
 import { formToBody, isAppType, SiteFields, siteToForm, type SiteFormValue } from '../components/siteform'
+import { DeleteSiteModal } from '../components/sitedelete'
 import { JobLogModal, JobsTable } from '../components/jobs'
 import { Alert, Badge, Button, Card, CardHeader, Checkbox, CopyField, cx, Field, IconButton, Input, Loading, Modal, Segmented, Select, Tabs, useToast } from '../components/ui'
 import { SiteStatus, SSLBadge, siteTypeLabel } from './Websites'
@@ -402,65 +403,16 @@ function AppTab({ site, onJob }: { site: Site; onJob: (id: string) => void }) {
 function DangerTab({ site }: { site: Site }) {
   const t = useT()
   const navigate = useNavigate()
-  const toast = useToast()
   const [open, setOpen] = useState(false)
-  const [files, setFiles] = useState(false)
-  const [confirm, setConfirm] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [jobId, setJobId] = useState<string | null>(null)
   return (
     <Card className="border-danger/40">
-      <CardHeader title={t('Delete website')} description={t('Removes the Nginx site and PHP pool. Databases are kept and must be deleted separately.')} />
+      <CardHeader title={t('Delete website')} description={t('Removes the Nginx site and PHP pool. Linked databases can be deleted with it.')} />
       <div className="p-5">
         <Button variant="danger" icon={<Trash2 className="size-4" />} onClick={() => setOpen(true)}>
           {t('Delete {domain}', { domain: site.domain })}
         </Button>
       </div>
-      <Modal
-        open={open}
-        onClose={() => setOpen(false)}
-        title={t('Delete {domain}?', { domain: site.domain })}
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setOpen(false)}>
-              {t('Cancel')}
-            </Button>
-            <Button
-              variant="danger"
-              loading={busy}
-              disabled={confirm !== site.domain}
-              onClick={async () => {
-                setBusy(true)
-                try {
-                  const j = await api.del<Job>(`/sites/${site.id}${files ? '?delete_files=1' : ''}`)
-                  setOpen(false)
-                  setJobId(j.id)
-                } catch (e) {
-                  toast('danger', errorMessage(e))
-                } finally {
-                  setBusy(false)
-                }
-              }}
-            >
-              {t('Delete website')}
-            </Button>
-          </>
-        }
-      >
-        <div className="space-y-4">
-          <Checkbox label={t('Also delete all files and logs')} description={t('Permanently removes /www/wwwroot/{domain} and its Linux user. This cannot be undone.', { domain: site.domain })} checked={files} onChange={(e) => setFiles(e.target.checked)} />
-          <Field label={t('Type {domain} to confirm', { domain: site.domain })} htmlFor="del-confirm">
-            <Input id="del-confirm" value={confirm} autoComplete="off" onChange={(e) => setConfirm(e.target.value)} />
-          </Field>
-        </div>
-      </Modal>
-      <JobLogModal
-        jobId={jobId}
-        onClose={() => {
-          setJobId(null)
-          navigate('/websites')
-        }}
-      />
+      {open && <DeleteSiteModal site={site} onClose={() => setOpen(false)} onDeleted={() => navigate('/websites', { replace: true })} />}
     </Card>
   )
 }
@@ -574,7 +526,8 @@ export default function SiteDetail() {
   const [term, setTerm] = useState(false)
   useDocumentTitle(site.data?.domain ?? t('Website'), panelName)
   const reload = site.reload
-  useRealtimeEvent(useCallback((e: RtEvent) => e.type === 'job.done' && (e.data as Job).site_id === id && reload(), [id, reload]))
+  // A finished delete is handled by DeleteSiteModal, which leaves this page.
+  useRealtimeEvent(useCallback((e: RtEvent) => e.type === 'job.done' && (e.data as Job).site_id === id && (e.data as Job).action !== 'site.delete' && reload(), [id, reload]))
 
   if (site.loading && !site.data) return <Loading />
   if (site.error || !site.data) return <Alert>{site.error ?? t('Website not found')}</Alert>

@@ -229,3 +229,30 @@ func TestFilesHandleChecks(t *testing.T) {
 		t.Fatal("secret overwritten by upload")
 	}
 }
+
+func TestFilesMove(t *testing.T) {
+	dir, _, site := sandbox(t)
+	base := dir + "/www/wwwroot/a.example.com"
+	os.MkdirAll(base+"/src/sub", 0o755)
+	os.MkdirAll(base+"/dest", 0o755)
+	os.WriteFile(base+"/src/x.txt", []byte("x"), 0o644)
+	if _, err := call(t, fsRename, fsReq{Scope: site, Path: "/src/x.txt", To: "/dest/x.txt"}); err != nil {
+		t.Fatalf("move file: %v", err)
+	}
+	if _, err := os.Stat(base + "/dest/x.txt"); err != nil {
+		t.Errorf("file not moved: %v", err)
+	}
+	if _, err := call(t, fsRename, fsReq{Scope: site, Path: "/src", To: "/src/sub/src"}); err == nil {
+		t.Error("moving a folder into itself was allowed")
+	}
+	if _, err := call(t, fsRename, fsReq{Scope: site, Path: "/app", To: "/dest/app"}); err == nil {
+		t.Error("moving a protected folder was allowed")
+	}
+	if _, err := call(t, fsRename, fsReq{Scope: site, Path: "/src", To: "/dest/src"}); err != nil {
+		t.Errorf("move folder: %v", err)
+	}
+	call(t, fsRename, fsReq{Scope: site, Path: "/dest/src", To: "/../../outside"})
+	if _, err := os.Stat(dir + "/www/outside"); err == nil {
+		t.Error("move escaped the website folder")
+	}
+}

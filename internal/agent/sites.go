@@ -134,7 +134,6 @@ func (e *Executor) ensureSiteUser(ctx context.Context, name, home, nginxUser str
 
 func (e *Executor) ensureSiteDirs(s spec.Site, p SitePaths) error {
 	owner := s.User
-	fresh := !fileExists(p.Base + "/public")
 	dirs := []struct {
 		path  string
 		mode  os.FileMode
@@ -149,16 +148,8 @@ func (e *Executor) ensureSiteDirs(s spec.Site, p SitePaths) error {
 			return err
 		}
 	}
-	if err := e.ensureLogrotate(); err != nil {
-		return err
-	}
-	if fresh && (s.Type == "php" || s.Type == "static") {
-		if err := e.writeFile(p.Base+"/public/index.html", []byte(PlaceholderPage(s.Domain)), 0o644); err != nil {
-			return err
-		}
-		return e.chown(p.Base+"/public/index.html", owner)
-	}
-	return nil
+	// A new website's public folder is left empty for the owner's own files.
+	return e.ensureLogrotate()
 }
 
 // applyPool writes the site's PHP-FPM pool (or removes it) and drops pools left in other PHP versions.

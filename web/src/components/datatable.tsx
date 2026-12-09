@@ -1,4 +1,4 @@
-import type { MouseEvent, ReactNode } from 'react'
+import type { HTMLAttributes, MouseEvent, ReactNode } from 'react'
 import { Button, cx, Spinner } from './ui'
 import { tn, tt, useT } from '../lib/i18n'
 
@@ -47,6 +47,7 @@ export function DataTable<T>({
   empty,
   loading,
   dense,
+  rowAttrs,
 }: {
   rows: T[]
   columns: Column<T>[]
@@ -55,6 +56,8 @@ export function DataTable<T>({
   empty?: ReactNode
   loading?: boolean
   dense?: boolean
+  /** Extra attributes for each row, e.g. drag and drop handlers. */
+  rowAttrs?: (row: T) => HTMLAttributes<HTMLElement>
 }) {
   const t = useT()
   if (loading && rows.length === 0) {
@@ -88,7 +91,7 @@ export function DataTable<T>({
           </thead>
           <tbody>
             {rows.map((r, i) => (
-              <tr key={rowKey(r, i)} className={cx('border-t border-border hover:bg-surface-2/60', clickable)} onClick={rowClick?.(r)}>
+              <tr key={rowKey(r, i)} {...rowAttrs?.(r)} className={cx('border-t border-border hover:bg-surface-2/60', clickable, rowAttrs?.(r).className)} onClick={rowClick?.(r)}>
                 {columns.map((c) => (
                   <td key={c.key} className={cx('px-5 align-middle', dense ? 'py-2' : 'py-3', c.align === 'right' && 'text-right', c.className ?? 'whitespace-nowrap')}>
                     {c.cell(r)}
@@ -101,7 +104,7 @@ export function DataTable<T>({
       </div>
       <ul className={cx('divide-y divide-border', wide ? 'lg:hidden' : 'md:hidden')}>
         {rows.map((r, i) => (
-          <li key={rowKey(r, i)} className={cx('px-4 py-3', clickable)} onClick={rowClick?.(r)}>
+          <li key={rowKey(r, i)} {...rowAttrs?.(r)} className={cx('px-4 py-3', clickable, rowAttrs?.(r).className)} onClick={rowClick?.(r)}>
             <div className="min-w-0 text-sm font-medium break-words">{primary.cell(r)}</div>
             {rest.length > 0 && (
               <dl className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[13px]">

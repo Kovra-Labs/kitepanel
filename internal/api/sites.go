@@ -46,6 +46,11 @@ func hasApp(sv *store.Server, id, version string) bool {
 // queueJob records a job and sends it to the agent. title is what Activity shows;
 // ref is the id of the record the job acts on (databases), 0 if none.
 func (s *Server) queueJob(ctx context.Context, userID, siteID *string, action, title string, ref string, payload any) (*store.Job, error) {
+	return s.queueJobMeta(ctx, userID, siteID, action, title, ref, payload, nil)
+}
+
+// queueJobMeta is queueJob with extra fields kept in the job's params for onJobDone.
+func (s *Server) queueJobMeta(ctx context.Context, userID, siteID *string, action, title string, ref string, payload any, extra map[string]any) (*store.Job, error) {
 	sv, err := s.onlineHost(ctx)
 	if err != nil {
 		return nil, err
@@ -55,6 +60,9 @@ func (s *Server) queueJob(ctx context.Context, userID, siteID *string, action, t
 		return nil, err
 	}
 	meta := map[string]any{"title": title}
+	for k, v := range extra {
+		meta[k] = v
+	}
 	if ref != "" {
 		meta["id"] = ref
 	}
@@ -398,14 +406,27 @@ func (s *Server) deleteSite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	files := r.URL.Query().Get("delete_files") == "1"
-	job, err := s.queueJob(r.Context(), actorID(r), &x.ID, spec.ActionSiteDelete, "Delete website "+x.Domain, "",
-		spec.SiteDelete{Site: siteSpec(x), DeleteFiles: files})
+	dbs := r.URL.Query().Get("delete_databases") == "1"
+	if dbs && !auth.Can(userFrom(r.Context()).Role, auth.PermSitesManage) {
+		writeErr(w, 403, "you may not delete databases")
+		return
+	}
+	// Linked databases are deleted only after the website is gone (see onJobDone).
+	job, err := s.queueJobMeta(r.Context(), actorID(r), &x.ID, spec.ActionSiteDelete, "Delete website "+x.Domain, "",
+		spec.SiteDelete{Site: siteSpec(x), DeleteFiles: files}, map[string]any{"delete_databases": dbs})
 	if err != nil {
 		jobErr(w, r, err)
 		return
 	}
 	_ = s.store.SetSiteStatus(r.Context(), x.ID, "deleting")
-	s.audit(r, "site.delete_requested", x.Domain+map[bool]string{true: " (with files)", false: ""}[files])
+	note := ""
+	if files {
+		note += " (with files)"
+	}
+	if dbs {
+		note += " (with databases)"
+	}
+	s.audit(r, "site.delete_requested", x.Domain+note)
 	writeJSON(w, 202, job)
 }
 
@@ -552,6 +573,22 @@ func (s *Server) onJobDone(ctx context.Context, j *store.Job, res protocol.JobRe
 		hadCron := false
 		if crons, err := s.store.ListCrons(ctx, []string{siteID}); err == nil {
 			hadCron = len(crons) > 0
+		}
+		var meta struct {
+			DeleteDatabases bool `json:"delete_databases"`
+		}
+		_ = json.Unmarshal([]byte(j.Params), &meta)
+		if meta.DeleteDatabases {
+			if dbs, err := s.store.ListDatabases(ctx, []string{siteID}); err == nil {
+				for _, d := range dbs {
+					if d.Status == "deleting" {
+						continue
+					}
+					if _, err := s.queueDBDelete(ctx, j.UserID, d); err != nil {
+						slog.Error("delete site database", "db", d.Name, "err", err)
+					}
+				}
+			}
 		}
 		_ = s.store.DeleteBackupSchedulesFor(ctx, "site", siteID)
 		if err := s.store.DeleteSite(ctx, siteID); err != nil {

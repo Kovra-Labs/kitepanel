@@ -484,6 +484,9 @@ func fsRename(_ context.Context, root *os.Root, q fsReq) (any, error) {
 	if protected(q.Scope, from) {
 		return nil, userErr("this folder is protected")
 	}
+	if from == "." || strings.HasPrefix(to, from+"/") {
+		return nil, userErr("a folder cannot be moved into itself")
+	}
 	if _, err := root.Lstat(to); err == nil {
 		return nil, userErr("already exists")
 	}

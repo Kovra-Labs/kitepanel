@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type HTMLAttributes, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
 import { useAuth } from '../lib/auth'
 import {
@@ -10,6 +10,7 @@ import {
   File as FileIcon,
   FilePlus,
   Folder,
+  FolderInput,
   FolderPlus,
   KeyRound,
   Link2,
@@ -63,20 +64,25 @@ type Dialog =
   | { kind: 'rename' | 'copy' | 'chmod' | 'chown'; entry: FileEntry }
   | { kind: 'compress'; names: string[] }
   | { kind: 'delete'; names: string[] }
+  | { kind: 'move'; names: string[] }
   | null
 
-function Breadcrumbs({ scope, path, onGo }: { scope: Scope; path: string; onGo: (p: string) => void }) {
+/** Drop handlers for a folder that accepts moved items or uploaded files. */
+type DropProps = (dir: string) => HTMLAttributes<HTMLElement>
+
+function Breadcrumbs({ scope, path, onGo, drop, dropOn }: { scope: Scope; path: string; onGo: (p: string) => void; drop: DropProps; dropOn: string | null }) {
   const t = useT()
   const parts = path.split('/').filter(Boolean)
+  const hit = (p: string) => dropOn === p && 'bg-primary-soft outline-2 outline-primary'
   return (
     <nav aria-label={t('Folder')} className="flex min-w-0 flex-wrap items-center gap-0.5 font-mono text-[13px]">
-      <button type="button" className="rounded px-1 py-0.5 text-primary-text hover:bg-surface-2" onClick={() => onGo('/')}>
+      <button type="button" {...drop('/')} className={cx('rounded px-1 py-0.5 text-primary-text hover:bg-surface-2', hit('/'))} onClick={() => onGo('/')}>
         {scope.server ? '/' : scope.root}
       </button>
       {parts.map((p, i) => (
         <span key={i} className="flex min-w-0 items-center gap-0.5">
           <ChevronRight className="size-3.5 shrink-0 text-subtle" aria-hidden />
-          <button type="button" className="max-w-48 truncate rounded px-1 py-0.5 hover:bg-surface-2" onClick={() => onGo('/' + parts.slice(0, i + 1).join('/'))}>
+          <button type="button" {...drop('/' + parts.slice(0, i + 1).join('/'))} className={cx('max-w-48 truncate rounded px-1 py-0.5 hover:bg-surface-2', hit('/' + parts.slice(0, i + 1).join('/')))} onClick={() => onGo('/' + parts.slice(0, i + 1).join('/'))}>
             {p}
           </button>
         </span>
@@ -135,21 +141,11 @@ function Editor({ scope, path, onClose, onSaved }: { scope: Scope; path: string;
         <CodeArea
           aria-label={tr('File contents')}
           className="h-[60vh]"
+          language={path}
+          autoFocus
           value={value}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if ((e.ctrlKey || e.metaKey) && e.key === 's') {
-              e.preventDefault()
-              if (dirty) save()
-            }
-            if (e.key === 'Tab') {
-              e.preventDefault()
-              const t = e.currentTarget
-              const { selectionStart: a, selectionEnd: b } = t
-              setText(value.slice(0, a) + '  ' + value.slice(b))
-              requestAnimationFrame(() => t.setSelectionRange(a + 2, a + 2))
-            }
-          }}
+          onChange={setText}
+          onSave={() => dirty && save()}
         />
       )}
       {res.loading && !res.data && <div className="h-40" />}
@@ -352,6 +348,8 @@ export default function Files() {
   const [dialog, setDialog] = useState<Dialog>(null)
   const [editing, setEditing] = useState<string | null>(null)
   const [uploads, setUploads] = useState<{ name: string; pct: number }[]>([])
+  const [dragged, setDragged] = useState<string[] | null>(null)
+  const [dropOn, setDropOn] = useState<string | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const jobs = useRef(new Set<string>())
   const listing = useApi<{ path: string; entries: FileEntry[]; truncated: boolean }>(scope ? `/files?${new URLSearchParams({ site: String(scope.site), path })}` : null)
@@ -402,10 +400,10 @@ export default function Files() {
     toast('ok', t('Started; this may take a moment'))
   }
 
-  const uploadFiles = async (files: FileList | File[]) => {
+  const uploadFiles = async (files: FileList | File[], dir = path) => {
     if (!scope) return
     for (const f of Array.from(files)) {
-      const target = join(path, f.name)
+      const target = join(dir, f.name)
       setUploads((u) => [...u, { name: f.name, pct: 0 }])
       try {
         let off = 0
@@ -432,6 +430,67 @@ export default function Files() {
     a.href = `/api/files/download?${new URLSearchParams({ site: String(scope.site), path: join(path, name) })}`
     a.download = name
     a.click()
+  }
+
+  /** Moves items of this folder into dest, one by one, and reports the outcome. */
+  const moveTo = async (dest: string, names: string[]) => {
+    const items = names.filter((n) => dest !== path && dest !== join(path, n) && !dest.startsWith(join(path, n) + '/'))
+    if (!items.length) return
+    const failed: string[] = []
+    for (const n of items) {
+      try {
+        await api.post('/files/rename', body({ path: join(path, n), to: join(dest, n) }))
+      } catch (e) {
+        failed.push(`${n}: ${errorMessage(e)}`)
+      }
+    }
+    const moved = items.length - failed.length
+    if (moved) toast('ok', t('Moved {n} item(s) to {dest}', { n: moved, dest }))
+    if (failed.length) toast('danger', t('Could not move {v0}', { v0: failed.join('; ') }))
+    setSelected((sel) => sel.filter((x) => !items.includes(x) || failed.some((f) => f.startsWith(x + ':'))))
+    reload()
+  }
+
+  const endDrag = () => {
+    setDragged(null)
+    setDropOn(null)
+  }
+  const drop: DropProps = (dir) => ({
+    onDragOver: (e: DragEvent) => {
+      const files = !dragged && e.dataTransfer.types.includes('Files')
+      if (!files && (!dragged || dir === path)) return
+      e.preventDefault()
+      e.stopPropagation()
+      e.dataTransfer.dropEffect = files ? 'copy' : 'move'
+      setDropOn(dir)
+    },
+    onDragLeave: (e: DragEvent) => {
+      if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropOn((d) => (d === dir ? null : d))
+    },
+    onDrop: (e: DragEvent) => {
+      const names = dragged
+      if (!names && !e.dataTransfer.files.length) return
+      e.preventDefault()
+      e.stopPropagation()
+      endDrag()
+      if (names) moveTo(dir, names)
+      else uploadFiles(e.dataTransfer.files, dir)
+    },
+  })
+  const rowAttrs = (e: FileEntry): HTMLAttributes<HTMLElement> => {
+    const p = join(path, e.name)
+    return {
+      draggable: true,
+      onDragStart: (ev: DragEvent) => {
+        const names = selected.includes(e.name) ? selected : [e.name]
+        ev.dataTransfer.effectAllowed = 'move'
+        ev.dataTransfer.setData('application/x-kitepanel-files', JSON.stringify(names))
+        setDragged(names)
+      },
+      onDragEnd: endDrag,
+      ...(e.type === 'dir' && !dragged?.includes(e.name) ? drop(p) : {}),
+      className: cx(dropOn === p && 'bg-primary-soft outline-2 -outline-offset-2 outline-primary', dragged?.includes(e.name) && 'opacity-50'),
+    }
   }
 
   const entries = useMemo(() => {
@@ -486,6 +545,7 @@ export default function Files() {
             { label: t('Download'), icon: <Download />, onClick: () => download(e.name), hidden: e.type !== 'file' },
             { label: t('Extract here'), icon: <PackageOpen />, onClick: () => run(() => queue('/files/extract', { path, name: e.name })), hidden: e.type !== 'file' || !isArchive(e.name) },
             { label: t('Rename'), icon: <Pencil />, onClick: () => setDialog({ kind: 'rename', entry: e }) },
+            { label: t('Move'), icon: <FolderInput />, onClick: () => setDialog({ kind: 'move', names: [e.name] }) },
             { label: t('Copy'), icon: <Copy />, onClick: () => setDialog({ kind: 'copy', entry: e }) },
             { label: t('Compress'), icon: <Archive />, onClick: () => setDialog({ kind: 'compress', names: [e.name] }) },
             { label: t('Permissions'), icon: <KeyRound />, onClick: () => setDialog({ kind: 'chmod', entry: e }) },
@@ -563,11 +623,11 @@ export default function Files() {
             <input ref={fileInput} type="file" multiple hidden onChange={(e) => e.target.files && uploadFiles(e.target.files).finally(() => (e.target.value = ''))} />
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <IconButton label={t('Up one folder')} disabled={path === '/'} onClick={() => go(parent(path))}>
+            <IconButton label={t('Up one folder')} disabled={path === '/'} {...drop(parent(path))} className={cx(dropOn === parent(path) && path !== '/' && 'bg-primary-soft outline-2 outline-primary')} onClick={() => go(parent(path))}>
               <ArrowUp className="size-4" />
             </IconButton>
             <div className="min-w-0 flex-1">
-              <Breadcrumbs scope={scope} path={path} onGo={go} />
+              <Breadcrumbs scope={scope} path={path} onGo={go} drop={drop} dropOn={dropOn} />
             </div>
             <IconButton label={t('Refresh')} onClick={reload}>
               <RefreshCw className={cx('size-4', listing.loading && 'animate-spin')} />
@@ -581,7 +641,10 @@ export default function Files() {
         </div>
         {selected.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 border-b border-border bg-primary-soft/40 px-5 py-2 text-[13px]">
-            <span className="font-medium">{selected.length} selected</span>
+            <span className="font-medium">{t('{n} selected', { n: selected.length })}</span>
+            <Button size="sm" variant="secondary" icon={<FolderInput className="size-3.5" />} onClick={() => setDialog({ kind: 'move', names: selected })}>
+              {t('Move')}
+            </Button>
             <Button size="sm" variant="secondary" icon={<Archive className="size-3.5" />} onClick={() => setDialog({ kind: 'compress', names: selected })}>
               {t('Compress')}
             </Button>
@@ -591,6 +654,7 @@ export default function Files() {
             <Button size="sm" variant="ghost" onClick={() => setSelected([])}>
               {t('Clear')}
             </Button>
+            <span className="hidden text-xs text-muted sm:inline">{t('Tip: drag items onto a folder to move them.')}</span>
           </div>
         )}
         {uploads.map((u) => (
@@ -608,7 +672,7 @@ export default function Files() {
             <Alert>{listing.error}</Alert>
           </div>
         )}
-        <DataTable rows={entries} columns={cols} rowKey={(e) => e.name} onRowClick={open} loading={listing.loading} dense empty={filter ? t('Nothing matches the filter.') : t('This folder is empty. Drop files here to upload.')} />
+        <DataTable rows={entries} columns={cols} rowKey={(e) => e.name} rowAttrs={rowAttrs} onRowClick={open} loading={listing.loading} dense empty={filter ? t('Nothing matches the filter.') : t('This folder is empty. Drop files here to upload.')} />
         {listing.data?.truncated && <p className="border-t border-border px-5 py-2 text-xs text-muted">{t('Showing the first 5,000 entries.')}</p>}
       </Card>
 
@@ -676,6 +740,21 @@ export default function Files() {
           onSubmit={async (v) => {
             await api.post('/files/chown', body({ path: join(path, dialog.entry.name), owner: v.owner.trim(), group: v.group.trim() }))
             reload()
+          }}
+        />
+      )}
+      {dialog?.kind === 'move' && (
+        <PromptDialog
+          title={t('Move {v0}', { v0: dialog.names.length === 1 ? dialog.names[0] : t('{n} items', { n: dialog.names.length }) })}
+          description={t('A folder path inside this location, starting with /. You can also drag items onto a folder.')}
+          fields={[{ key: 'to', label: t('Move to folder'), initial: path, mono: true }]}
+          submitLabel={t('Move')}
+          onClose={() => setDialog(null)}
+          onSubmit={async (v) => {
+            const raw = v.to.trim()
+            const dest = raw.startsWith('/') ? raw.replace(/\/+$/, '') || '/' : join(path, raw)
+            if (dest === path) throw new Error(t('Choose another folder.'))
+            await moveTo(dest, dialog.names)
           }}
         />
       )}
