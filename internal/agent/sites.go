@@ -183,7 +183,13 @@ func (e *Executor) applyPool(ctx context.Context, s spec.Site, p SitePaths, ngin
 }
 
 func (e *Executor) applyVhost(ctx context.Context, s spec.Site, p SitePaths, withSSL bool) error {
-	conf := RenderVhost(s, p, withSSL)
+	if err := e.ensureErrorPages(s, p); err != nil {
+		return err
+	}
+	if err := e.ensureDocRoot(ctx, s, p); err != nil {
+		return err
+	}
+	conf := SiteVhost(s, p, withSSL)
 	return e.withRollback(ctx, vhostPath(s.Domain), []byte(conf), 0o644, []string{"nginx", "-t"}, []string{"systemctl", "reload", "nginx"})
 }
 
@@ -324,6 +330,7 @@ func (e *Executor) SiteDelete(ctx context.Context, d spec.SiteDelete) error {
 	e.removeApp(ctx, s.Domain)
 	// A stale WAF file would be included by a future site with this name.
 	_ = e.removeFile(wafSiteConf(s.Domain))
+	_ = e.removeErrorPages(filepath.Dir(p.Errors), s.Domain)
 	if err := e.removeFile(vhostPath(s.Domain)); err != nil {
 		return err
 	}
@@ -425,4 +432,14 @@ func certExpiry(path string) int64 {
 		return 0
 	}
 	return c.NotAfter.Unix()
+}
+
+// ensureDocRoot creates a missing document root as the website user, so a symlink the
+// user placed in the path can never make root create or chown a folder elsewhere.
+func (e *Executor) ensureDocRoot(ctx context.Context, s spec.Site, p SitePaths) error {
+	dir := p.Base + "/" + docRoot(s)
+	if s.Type != "php" && s.Type != "static" || fileExists(dir) {
+		return nil
+	}
+	return e.cmd(ctx, "runuser", "-u", s.User, "--", "mkdir", "-p", "--", dir)
 }

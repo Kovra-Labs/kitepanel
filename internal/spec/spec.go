@@ -106,6 +106,13 @@ type Site struct {
 	Email          string            `json:"email,omitempty"`    // Let's Encrypt account (site.ssl)
 	Wildcard       bool              `json:"wildcard,omitempty"` // also serve and certify *.domain
 	DNS            *DNSAuth          `json:"dns,omitempty"`      // DNS-01 challenge (site.ssl only)
+	// Pages for errors nginx itself produces: panel (neutral default), custom or off.
+	ErrorPages string            `json:"error_pages,omitempty"`
+	ErrorHTML  map[string]string `json:"error_html,omitempty"` // custom: status code -> HTML
+	// DocRoot is the folder served, relative to the website folder (default "public").
+	DocRoot string `json:"doc_root,omitempty"`
+	// NginxConf replaces the generated nginx config when set (edited by an admin).
+	NginxConf string `json:"nginx_conf,omitempty"`
 }
 
 // DNSAuth lets certbot prove domain ownership through the DNS provider's API.
@@ -162,11 +169,35 @@ func (s *Site) Normalize() {
 	if !s.SSL {
 		s.ForceHTTPS = false
 	}
+	if s.ErrorPages == "" {
+		s.ErrorPages = ErrorPagesPanel
+	}
+	s.DocRoot = strings.Trim(strings.TrimSpace(s.DocRoot), "/")
+	if s.DocRoot == "" {
+		s.DocRoot = DefaultDocRoot
+	}
+	if s.ErrorPages != ErrorPagesCustom {
+		s.ErrorHTML = nil
+	}
+	for k, v := range s.ErrorHTML {
+		if strings.TrimSpace(v) == "" {
+			delete(s.ErrorHTML, k) // empty: the default page is used
+		}
+	}
 }
 
 func (s *Site) Validate() error {
 	if !ValidID(s.ID) {
 		return errors.New("invalid site id")
+	}
+	if err := validErrorPages(s.ErrorPages, s.ErrorHTML); err != nil {
+		return err
+	}
+	if err := ValidDocRoot(s.DocRoot); err != nil {
+		return err
+	}
+	if len(s.NginxConf) > MaxNginxConf || !utf8.ValidString(s.NginxConf) || strings.ContainsRune(s.NginxConf, 0) {
+		return errors.New("the nginx config must be UTF-8 text of at most 64 KB")
 	}
 	if !ValidSysUser(s.User) {
 		return errors.New("invalid website user")
@@ -995,6 +1026,53 @@ type RepairItem struct {
 	Status string   `json:"status"`
 	Detail string   `json:"detail,omitempty"`
 	Log    []string `json:"log,omitempty"` // tail of the service log, when relevant
+}
+
+// Clean up: frees disk space. A scan only measures; a clean removes the chosen items.
+
+const ActionClean = "system.clean"
+
+// Clean-up items. Every path they touch is fixed in the agent, never sent by the panel.
+var CleanItems = []string{"packages", "journal", "logs", "tmp", "crash", "docker", "backups", "sitelogs"}
+
+type CleanJob struct {
+	Scan        bool     `json:"scan"`
+	Items       []string `json:"items"`
+	KeepBackups int      `json:"keep_backups"` // newest backups kept per website/database
+	LogMB       int      `json:"log_mb"`       // website logs larger than this are emptied
+}
+
+func (j *CleanJob) Validate() error {
+	if j.Scan {
+		j.Items = slices.Clone(CleanItems)
+	}
+	if len(j.Items) == 0 {
+		return errors.New("choose what to clean")
+	}
+	seen := map[string]bool{}
+	for _, it := range j.Items {
+		if !slices.Contains(CleanItems, it) || seen[it] {
+			return errors.New("invalid clean-up item")
+		}
+		seen[it] = true
+	}
+	if j.KeepBackups < 1 || j.KeepBackups > 100 {
+		return errors.New("keep between 1 and 100 backups")
+	}
+	if j.LogMB < 1 || j.LogMB > 100000 {
+		return errors.New("log size limit must be between 1 and 100000 MB")
+	}
+	return nil
+}
+
+// CleanItem is one line of a clean-up scan or result.
+type CleanItem struct {
+	ID     string `json:"id"`
+	Bytes  int64  `json:"bytes"`           // reclaimable (scan) or freed (clean)
+	Count  int    `json:"count,omitempty"` // files, packages or backups
+	Detail string `json:"detail,omitempty"`
+	Error  string `json:"error,omitempty"`
+	Skip   bool   `json:"skip,omitempty"` // not available on this server
 }
 
 // Full server backup: every website, database (with its user), the panel data and the

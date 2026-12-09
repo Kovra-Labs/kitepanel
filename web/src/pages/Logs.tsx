@@ -433,7 +433,7 @@ function SiteLogs() {
 function RawLines({ entries, loading }: { entries: LogEntry[]; loading: boolean }) {
   return (
     <div className="p-4">
-      <pre className="max-h-[560px] min-h-40 overflow-auto rounded-lg bg-[#0f1020] p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all text-[#d6d7ec]">
+      <pre className="max-h-[560px] min-h-40 overflow-auto rounded-lg bg-term p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all text-term-fg">
         {entries.length ? [...entries].reverse().map((e) => (e.time ? `${dateTime(e.time)}  ` : '') + (e.unit ? `${e.unit}: ` : '') + (e.message ?? e.raw ?? '')).join('\n') : loading ? 'Loading…' : 'No lines.'}
       </pre>
     </div>

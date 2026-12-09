@@ -9,6 +9,23 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.9.0] - 2026-12-09
+
+### Added
+- **Clean up the server** (broom button in the top bar, owners and admins): measures what can be freed, then deletes only what you tick: package cache and unused packages (old kernels included), system journal older than 7 days, rotated system logs, temporary files untouched for 10 days, crash reports, Docker leftovers (volumes are kept), old backups beyond the newest N per website/database, and website logs above a size limit. The live log is shown while it runs and every clean-up is in the audit log. Files are removed without ever following a symlink.
+- **Error pages** (website > Error pages): errors nginx produces itself (missing file, PHP or app not responding, upload too large, WAF block, disabled website) show a clean, neutral page with no server name or version. Errors sent by the website's own code (a Laravel or WordPress 404, an app's 500) are never replaced. Per website: default pages, your own HTML per status code (with preview), or nginx's plain pages. Existing websites get the pages the next time they are saved or after Repair.
+- **Nginx config editor** (website > Nginx, owners and admins): edit the website's own nginx config with line numbers. It is tested with `nginx -t` before it is applied and the previous file is kept if the test fails; *Use generated config* goes back to the panel's config. Repair keeps your config.
+- **Document root**: PHP and static websites can serve another folder than `public/` (for example `public_html` or `web`). A missing folder is created as the website user; `logs/`, `tmp/`, hidden folders and `..` are refused.
+- Tables open on a click anywhere on the row, like Files: websites, activity, Docker containers (logs) and Compose projects, cron jobs, users, backup schedules and WAF websites.
+
+### Changed
+- Updating KitePanel keeps the terminal log on screen through the restart and reports the version that came back; the page reloads only when you click *Reload page*.
+- The "new version available" dialog appears at most once a day until the panel is updated, instead of once per version.
+- Terminals and log views are black in both light and dark mode, so they no longer blend into the dark theme.
+
+### Fixed
+- phpMyAdmin returned 404 after logging in: it was told it lived at `/index.php` instead of `/<secret>/phpmyadmin/index.php`, so it redirected to `/index.php?route=/`. Servers that already published phpMyAdmin get the corrected config automatically once after updating.
+
 ## [0.8.0] - 2026-12-09
 
 ### Added

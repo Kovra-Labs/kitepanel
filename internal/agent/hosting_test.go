@@ -22,7 +22,7 @@ import (
 
 func testPaths(t *testing.T, dir, domain string) SitePaths {
 	p := SitePaths{Base: filepath.Join(dir, "www", domain), LogDir: filepath.Join(dir, "log", domain), ACME: filepath.Join(dir, "acme"),
-		CertDir: filepath.Join(dir, "cert", domain), FPMSock: filepath.Join(dir, "php-"+domain+".sock")}
+		CertDir: filepath.Join(dir, "cert", domain), FPMSock: filepath.Join(dir, "php-"+domain+".sock"), Errors: filepath.Join(dir, "errors", "default")}
 	for _, d := range []string{p.Base + "/public", p.LogDir, p.ACME, p.CertDir} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
@@ -47,6 +47,8 @@ func TestVhostNginx(t *testing.T) {
 		{ID: tid(3), User: "kp3", Domain: "static.example.com", Type: "static", Enabled: true, UploadMB: 1, SSL: true},
 		{ID: tid(4), User: "kp4", Domain: "app.example.com", Type: "proxy", ProxyURL: "http://127.0.0.1:3000", Enabled: true, UploadMB: 10, SSL: true, ForceHTTPS: true},
 		{ID: tid(5), User: "kp5", Domain: "off.example.com", Type: "static", Enabled: false, UploadMB: 1},
+		{ID: tid(6), User: "kp6", Domain: "custom.example.com", Type: "static", Enabled: true, UploadMB: 1, DocRoot: "public_html/site", ErrorPages: "custom", ErrorHTML: map[string]string{"404": "<h1>gone</h1>"}},
+		{ID: tid(7), User: "kp7", Domain: "noerr.example.com", Type: "php", PHPVersion: "8.4", Enabled: true, UploadMB: 1, ErrorPages: "off"},
 	}
 	var confs []string
 	for _, s := range sites {
@@ -268,5 +270,36 @@ func TestFPMPoolsHaveNoHashComments(t *testing.T) {
 				t.Errorf("%s pool has a # comment: %q", name, l)
 			}
 		}
+	}
+}
+
+// nginx's own errors get the site's pages; the website's own responses never do.
+func TestVhostErrorPages(t *testing.T) {
+	p := DefaultSitePaths("a.example.com")
+	base := spec.Site{ID: tid(1), User: "kp1", Domain: "a.example.com", Type: "php", PHPVersion: "8.4", Enabled: true, UploadMB: 1}
+	for _, tc := range []struct {
+		mode, dir string
+	}{{"", spec.ErrorPageRoot + "/default"}, {"custom", spec.ErrorPageRoot + "/sites/a.example.com"}, {"off", ""}} {
+		s := base
+		s.ErrorPages = tc.mode
+		s.Normalize()
+		c := RenderVhost(s, p, false)
+		if strings.Contains(c, "intercept_errors") {
+			t.Fatalf("%q: website errors must not be intercepted", tc.mode)
+		}
+		has := strings.Contains(c, "error_page 404 /_kp_errors/404.html;")
+		if has != (tc.dir != "") || (tc.dir != "" && !strings.Contains(c, "alias "+tc.dir+"/;")) {
+			t.Fatalf("%q: wrong error pages:\n%s", tc.mode, c)
+		}
+	}
+	s := base
+	s.DocRoot = "public_html"
+	s.Normalize()
+	if !strings.Contains(RenderVhost(s, p, false), "root "+p.Base+"/public_html;") {
+		t.Fatal("document root not used")
+	}
+	s.NginxConf = "server { listen 80; }\n"
+	if SiteVhost(s, p, false) != s.NginxConf {
+		t.Fatal("custom nginx config not used")
 	}
 }

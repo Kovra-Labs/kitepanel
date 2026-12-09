@@ -9,6 +9,7 @@ import type { Job } from '../lib/types'
 import { JobLogModal } from '../components/jobs'
 import { ActionMenu, Alert, Badge, Button, Card, Checkbox, ConfirmModal, EmptyState, Field, Input, Loading, Modal, PageHeader, Select, Table, Tabs, useToast } from '../components/ui'
 import { tt, useT } from '../lib/i18n'
+import { rowProps } from '../components/datatable'
 
 type Kind = 'full' | 'site' | 'database' | 'panel'
 
@@ -390,7 +391,7 @@ export default function Backups() {
                 {data.schedules.map((s) => {
                   const Icon = kindIcon[s.kind]
                   return (
-                    <tr key={s.id}>
+                    <tr key={s.id} {...rowProps(() => setEditing(s))}>
                       <td>
                         <div className="flex items-center gap-2.5">
                           <Icon className="size-4 shrink-0 text-muted" aria-label={tt(kindLabel[s.kind])} />

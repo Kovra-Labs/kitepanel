@@ -78,6 +78,10 @@ func RenderToolsVhost(t spec.DBTools) string {
             fastcgi_pass unix:%[3]s;
             include fastcgi_params;
             fastcgi_param SCRIPT_FILENAME %[2]s$fastcgi_script_name;
+            # phpMyAdmin builds its links and post-login redirect from SCRIPT_NAME: keep the
+            # secret prefix, or it sends the browser to /index.php (404).
+            fastcgi_param SCRIPT_NAME /%[1]s/phpmyadmin$fastcgi_script_name;
+            fastcgi_param PATH_INFO $fastcgi_path_info;
             fastcgi_param HTTPS on;
             fastcgi_read_timeout 600s;
         }

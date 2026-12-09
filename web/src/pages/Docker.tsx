@@ -133,7 +133,7 @@ function LogsModal({ id, onClose }: { id: string; onClose: () => void }) {
       }
     >
       {res.error && <Alert>{res.error}</Alert>}
-      <pre className="h-[60vh] overflow-auto rounded-lg bg-[#0f1020] p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all text-[#d6d7ec]">
+      <pre className="h-[60vh] overflow-auto rounded-lg bg-term p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all text-term-fg">
         {res.data?.output || tt(res.loading ? 'Loading…' : 'No output.')}
       </pre>
     </Modal>
@@ -208,7 +208,7 @@ function Containers() {
         }
       />
       {list.error && <div className="p-4"><Alert>{list.error}</Alert></div>}
-      <DataTable rows={list.data ?? []} columns={cols} rowKey={(c) => c.id} loading={list.loading} empty={t('No containers yet.')} />
+      <DataTable rows={list.data ?? []} columns={cols} rowKey={(c) => c.id} onRowClick={(c) => setLogs(c.id)} loading={list.loading} empty={t('No containers yet.')} />
       {logs && <LogsModal id={logs} onClose={() => setLogs(null)} />}
       <ConfirmModal
         open={!!remove}
@@ -386,7 +386,7 @@ function Compose() {
       {list.data && list.data.length === 0 ? (
         <EmptyState icon={<Box className="size-5" />} title={t('No projects yet')} description={t('Create one from a compose.yaml.')} />
       ) : (
-        <DataTable rows={list.data ?? []} columns={cols} rowKey={(p) => p.name} loading={list.loading} />
+        <DataTable rows={list.data ?? []} columns={cols} rowKey={(p) => p.name} onRowClick={(p) => setEdit(p.name)} loading={list.loading} />
       )}
       {edit !== undefined && (
         <ProjectEditor

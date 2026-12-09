@@ -48,6 +48,7 @@ type Server struct {
 	totpMu      sync.Mutex
 	totpLast    map[string]int64
 	repair      repairTracker
+	clean       cleanTracker
 	updates     updateCache
 	cronDirty   atomic.Bool // a cron change could not reach the agent yet
 	web         fs.FS
@@ -88,6 +89,7 @@ func New(o Options) *Server {
 		if crons, err := s.store.ListCrons(ctx, nil); err == nil && (len(crons) > 0 || s.cronDirty.Load()) {
 			s.syncCron(ctx, nil)
 		}
+		s.resyncDBTools(ctx)
 	}
 	return s
 }
@@ -130,6 +132,11 @@ func (s *Server) Handler() http.Handler {
 	a("GET /api/sites/{id}", s.getSite)
 	p("PUT /api/sites/{id}", auth.PermSitesManage, s.updateSite)
 	p("POST /api/sites/{id}/ssl", auth.PermSitesManage, s.issueSSL)
+	a("GET /api/sites/{id}/error-pages", s.getErrorPages)
+	p("PUT /api/sites/{id}/error-pages", auth.PermSitesManage, s.putErrorPages)
+	// nginx runs as root and opens the files a config names: only roles with a root shell edit it.
+	p("GET /api/sites/{id}/nginx", auth.PermTerminal, s.getNginx)
+	p("PUT /api/sites/{id}/nginx", auth.PermTerminal, s.putNginx)
 	a("GET /api/sites/{id}/log", s.siteLog)
 	a("GET /api/sites/{id}/stats", s.siteStats)
 	a("GET /api/sites/traffic", s.sitesTraffic)
@@ -140,6 +147,8 @@ func (s *Server) Handler() http.Handler {
 	p("PUT /api/ftp/server", auth.PermAppsManage, s.ftpServer)
 	p("GET /api/repair", auth.PermRepair, s.getRepair)
 	p("POST /api/repair", auth.PermRepair, s.runRepair)
+	p("GET /api/clean", auth.PermClean, s.getClean)
+	p("POST /api/clean", auth.PermClean, s.runClean)
 	p("GET /api/backups", auth.PermBackups, s.listBackups)
 	p("POST /api/backups", auth.PermBackups, s.runBackup)
 	p("POST /api/backups/restore", auth.PermBackups, s.restoreBackup)

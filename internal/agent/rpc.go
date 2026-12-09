@@ -38,6 +38,7 @@ func NewRPC(dryRun bool) *RPC {
 		fsSandbox = filepath.Join(os.TempDir(), "kite-agent-fs")
 	}
 	r.handlers[protocol.ReqSiteLog] = r.siteLog
+	r.handlers[protocol.ReqSiteVhost] = r.siteVhost
 	r.handlers[protocol.ReqSiteAppStatus] = r.appStatus
 	r.handlers[protocol.ReqLogSite] = r.siteLogQuery
 	r.handlers[protocol.ReqLogSSH] = r.sshLog
@@ -123,6 +124,19 @@ func (r *RPC) siteLog(_ context.Context, req protocol.Request) (any, error) {
 		text = ""
 	}
 	return map[string]string{"text": text}, nil
+}
+
+// siteVhost returns the nginx config file of a website as it is on disk.
+func (r *RPC) siteVhost(_ context.Context, req protocol.Request) (any, error) {
+	d := spec.NormalizeDomain(req.Domain)
+	if !spec.ValidDomain(d) {
+		return nil, userErr("invalid request")
+	}
+	b, err := os.ReadFile(vhostPath(d))
+	if err != nil {
+		return map[string]string{"text": ""}, nil
+	}
+	return map[string]string{"text": string(b)}, nil
 }
 
 // appStatus reports the systemd state of an app website.

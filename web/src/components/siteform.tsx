@@ -16,6 +16,7 @@ export interface SiteFormValue {
   app_build: string
   env: { key: string; value: string }[]
   upload_mb: number
+  doc_root: string
   category_id: string | null
   note: string
   enabled: boolean
@@ -37,6 +38,7 @@ export function siteToForm(s: Site): SiteFormValue {
     app_build: s.app_build,
     env: Object.entries(s.env ?? {}).map(([key, value]) => ({ key, value })),
     upload_mb: s.upload_mb,
+    doc_root: s.doc_root || 'public',
     category_id: s.category_id,
     note: s.note,
     enabled: s.enabled,
@@ -60,6 +62,7 @@ export function emptySiteForm(server?: Server): SiteFormValue {
     app_build: '',
     env: [],
     upload_mb: 64,
+    doc_root: 'public',
     category_id: null,
     note: '',
     enabled: true,
@@ -83,6 +86,7 @@ export function formToBody(f: SiteFormValue) {
       .map((a) => a.trim())
       .filter(Boolean),
     upload_mb: Number(f.upload_mb) || 64,
+    doc_root: f.doc_root.trim().replace(/^\/+|\/+$/g, '') || 'public',
   }
 }
 
@@ -239,6 +243,25 @@ export function SiteFields({
           <Input id="site-upload" type="number" min={1} max={4096} value={value.upload_mb} onChange={(e) => set('upload_mb', Number(e.target.value))} />
         </Field>
       </div>
+      {(value.type === 'php' || value.type === 'static') && (
+        <Field
+          label={tr('Document root')}
+          htmlFor="site-docroot"
+          hint={tr('Folder served to visitors, inside /www/wwwroot/{domain}/. Created if missing. Laravel uses public; logs and tmp cannot be served.', { domain: value.domain.trim() || 'domain' })}
+        >
+          <div className="flex items-center rounded-lg border border-border bg-surface focus-within:border-primary">
+            <span className="pl-3 font-mono text-[13px] text-subtle select-none">…/{value.domain.trim() || 'domain'}/</span>
+            <input
+              id="site-docroot"
+              className="min-w-0 flex-1 bg-transparent py-2 pr-3 font-mono text-[13px] outline-none"
+              value={value.doc_root}
+              maxLength={200}
+              spellCheck={false}
+              onChange={(e) => set('doc_root', e.target.value)}
+            />
+          </div>
+        </Field>
+      )}
       {!isNew && (
         <>
           <Field label={tr('Note')} htmlFor="site-note">

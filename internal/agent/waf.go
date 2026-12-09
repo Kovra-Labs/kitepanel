@@ -127,7 +127,11 @@ func RenderWAFSite(s spec.WAFSite, c spec.WAFConfig) string {
 	b.WriteString("if ($kp_waf_black) { set $kp_waf_reason \"blacklist\"; }\n")
 	b.WriteString("if ($kp_waf_white) { set $kp_waf_reason \"\"; }\n")
 	if s.Mode == "block" {
-		b.WriteString("if ($kp_waf_reason) { return 403; }\n")
+		// The error page for a block is an internal redirect that runs these rules again:
+		// it must not be blocked too, or nginx falls back to its own page.
+		b.WriteString("set $kp_waf_block $kp_waf_reason;\n")
+		fmt.Fprintf(&b, "if ($uri ~ \"^%s\") { set $kp_waf_block \"\"; }\n", spec.ErrorPageURI)
+		b.WriteString("if ($kp_waf_block) { return 403; }\n")
 	}
 	if s.CC.Enabled {
 		fmt.Fprintf(&b, "limit_req zone=kp_cc_%s burst=%d nodelay;\nlimit_req_status 429;\n", zoneID(s.ID), s.CC.Burst)

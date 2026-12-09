@@ -304,7 +304,7 @@ func (a *Agent) runJob(ctx context.Context, id string, job protocol.Job, send fu
 	if a.dryRun && err == nil {
 		dryRunApply(job)
 	}
-	if !strings.HasPrefix(job.Action, "app.") && job.Action != spec.ActionService && job.Action != spec.ActionRepair {
+	if !strings.HasPrefix(job.Action, "app.") && job.Action != spec.ActionService && job.Action != spec.ActionRepair && job.Action != spec.ActionClean {
 		return
 	}
 	send(protocol.TypeApps, "", DetectApps(ctx))

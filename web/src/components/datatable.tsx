@@ -16,6 +16,26 @@ export interface Column<T> {
 }
 
 /**
+ * Click handler for a whole table row. Controls inside the row (checkbox, menu, links) keep
+ * their own click; a portal menu bubbles through React too, so only clicks inside the row
+ * element count, and selecting text does not open anything.
+ */
+export function onRowClick(fn: () => void) {
+  return (e: MouseEvent<HTMLElement>) => {
+    const row = e.currentTarget
+    const hit = (e.target as HTMLElement).closest?.('button, a, input, select, textarea, label, [role="menuitem"], [role="dialog"]')
+    if (!row.contains(e.target as Node) || (hit && row.contains(hit))) return
+    if (window.getSelection()?.toString()) return
+    fn()
+  }
+}
+
+/** Props that make a plain <tr> open something, like the rows in Files. */
+export function rowProps(fn?: () => void) {
+  return fn ? { className: 'cursor-pointer', onClick: onRowClick(fn) } : {}
+}
+
+/**
  * Responsive data table: a real table from md up, a list of cards below it, so pages never
  * scroll sideways on phones. Columns keyed "actions" render at the bottom of each card.
  */
@@ -23,7 +43,7 @@ export function DataTable<T>({
   rows,
   columns,
   rowKey,
-  onRowClick,
+  onRowClick: rowOpen,
   empty,
   loading,
   dense,
@@ -48,18 +68,8 @@ export function DataTable<T>({
   const primary = columns.find((c) => c.primary) ?? columns[0]
   const actions = columns.find((c) => c.key === 'actions')
   const rest = columns.filter((c) => c !== primary && c !== actions && !c.hideMobile)
-  const clickable = onRowClick ? 'cursor-pointer' : ''
-  // Controls inside the row (checkbox, menu, links) keep their own click; a portal menu bubbles
-  // through React too, so only clicks inside the row element count.
-  const rowClick = onRowClick
-    ? (r: T) => (e: MouseEvent<HTMLElement>) => {
-        const row = e.currentTarget
-        const hit = (e.target as HTMLElement).closest?.('button, a, input, select, textarea, label, [role="menuitem"]')
-        if (!row.contains(e.target as Node) || (hit && row.contains(hit))) return
-        if (window.getSelection()?.toString()) return
-        onRowClick(r)
-      }
-    : undefined
+  const clickable = rowOpen ? 'cursor-pointer' : ''
+  const rowClick = rowOpen ? (r: T) => onRowClick(() => rowOpen(r)) : undefined
   // Wide tables switch to cards up to lg so actions never hide behind a scroll on tablets.
   const wide = columns.length >= 6
   return (

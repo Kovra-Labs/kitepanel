@@ -68,6 +68,9 @@
   --color-muted: var(--kp-muted);
   --color-subtle: var(--kp-subtle);
   --color-grid: var(--kp-grid);
+  /* Terminals and logs: black in both modes, so they never blend into the dark page. */
+  --color-term: #000000;
+  --color-term-fg: #d6d7ec;
   --color-series-1: var(--kp-series-1);
   --color-series-2: var(--kp-series-2);
   --color-ok: var(--kp-ok);

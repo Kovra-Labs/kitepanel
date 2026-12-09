@@ -27,11 +27,12 @@ const (
 	PermWAF            Perm = "waf.manage"
 	PermBackups        Perm = "backups.manage" // back up and restore websites, databases and the panel
 	PermRepair         Perm = "system.repair"  // check and repair the panel and crashed services
+	PermClean          Perm = "system.clean"   // free disk space (caches, old logs, old backups)
 )
 
 var adminPerms = map[Perm]bool{PermUsersManage: true, PermSettingsManage: true, PermSitesCreate: true, PermSitesManage: true,
 	PermAppsManage: true, PermTerminal: true, PermAuditView: true, PermPanelUpdate: true, PermLogsServer: true, PermAPIKeys: true,
-	PermFiles: true, PermDocker: true, PermSecurity: true, PermWAF: true, PermBackups: true, PermRepair: true}
+	PermFiles: true, PermDocker: true, PermSecurity: true, PermWAF: true, PermBackups: true, PermRepair: true, PermClean: true}
 
 var rolePerms = map[string]map[Perm]bool{
 	RoleOwner:     adminPerms,

@@ -1,5 +1,6 @@
 import { UpdateBanner, UpdateMenu } from '../components/panelupdate'
 import { RepairMenu } from '../components/repair'
+import { CleanMenu } from '../components/cleanup'
 import { DownloadsMenu } from '../components/downloads'
 import { useEffect, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router'
@@ -322,6 +323,7 @@ export function AppLayout() {
           <UpdateMenu />
           <DownloadsMenu />
           <RepairMenu />
+          <CleanMenu />
           <ThemeMenu />
           <UserMenu />
         </header>

@@ -193,7 +193,7 @@ export function CodeArea({ className, value, onScroll, ...rest }: Omit<TextareaH
   const count = countLines(value)
   const numbers = useMemo(() => Array.from({ length: count }, (_, i) => i + 1).join('\n'), [count])
   return (
-    <div className={cx('flex overflow-hidden rounded-lg border border-border bg-[#0f1020] font-mono text-xs leading-relaxed focus-within:border-primary', className)}>
+    <div className={cx('flex overflow-hidden rounded-lg border border-border bg-term font-mono text-xs leading-relaxed focus-within:border-primary', className)}>
       <div ref={gutter} aria-hidden="true" className="shrink-0 overflow-hidden border-r border-white/10 py-3 pr-2 pl-3 text-right text-[#6b6d8a] select-none">
         <pre className="pb-8">{numbers}</pre>
       </div>
@@ -206,7 +206,7 @@ export function CodeArea({ className, value, onScroll, ...rest }: Omit<TextareaH
           if (gutter.current) gutter.current.scrollTop = e.currentTarget.scrollTop
           onScroll?.(e)
         }}
-        className="h-full min-w-0 flex-1 resize-none bg-transparent p-3 text-[#d6d7ec] outline-none"
+        className="h-full min-w-0 flex-1 resize-none bg-transparent p-3 text-term-fg outline-none"
       />
     </div>
   )

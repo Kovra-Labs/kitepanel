@@ -2,6 +2,7 @@ package spec
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -109,5 +110,53 @@ func TestFSScopeSiteUsers(t *testing.T) {
 		if s.Validate() == nil {
 			t.Errorf("%+v accepted", s)
 		}
+	}
+}
+
+func TestCleanJobValidate(t *testing.T) {
+	ok := CleanJob{Items: []string{"tmp", "docker"}, KeepBackups: 3, LogMB: 100}
+	if err := ok.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	scan := CleanJob{Scan: true, KeepBackups: 3, LogMB: 100}
+	if err := scan.Validate(); err != nil || len(scan.Items) != len(CleanItems) {
+		t.Fatalf("scan: %v %v", err, scan.Items)
+	}
+	for _, bad := range []CleanJob{
+		{Items: nil, KeepBackups: 3, LogMB: 100},
+		{Items: []string{"/etc"}, KeepBackups: 3, LogMB: 100},
+		{Items: []string{"tmp", "tmp"}, KeepBackups: 3, LogMB: 100},
+		{Items: []string{"tmp"}, KeepBackups: 0, LogMB: 100},
+		{Items: []string{"tmp"}, KeepBackups: 3, LogMB: 0},
+	} {
+		if bad.Validate() == nil {
+			t.Errorf("accepted %+v", bad)
+		}
+	}
+}
+
+func TestValidDocRoot(t *testing.T) {
+	for p, ok := range map[string]bool{"public": true, "public_html": true, "app/web": true, "a.b/c-d_e": true,
+		"": false, "..": false, "public/../logs": false, ".git": false, "logs": false, "tmp/x": false, "a b": false, "a//b": false} {
+		if (ValidDocRoot(p) == nil) != ok {
+			t.Errorf("%q: want ok=%v", p, ok)
+		}
+	}
+}
+
+func TestErrorPagesValidate(t *testing.T) {
+	s := Site{ErrorPages: "custom", ErrorHTML: map[string]string{"404": "<p>x</p>", "418": "teapot"}}
+	if validErrorPages(s.ErrorPages, s.ErrorHTML) == nil {
+		t.Fatal("accepted an unknown status")
+	}
+	if validErrorPages("weird", nil) == nil {
+		t.Fatal("accepted an unknown mode")
+	}
+	big := map[string]string{"404": strings.Repeat("x", MaxErrorPage+1)}
+	if validErrorPages("custom", big) == nil {
+		t.Fatal("accepted an oversized page")
+	}
+	if p := DefaultErrorPage(404); !strings.Contains(p, "404") || strings.Contains(strings.ToLower(p), "nginx") || strings.Contains(p, "KitePanel") {
+		t.Fatal("default page is not neutral")
 	}
 }

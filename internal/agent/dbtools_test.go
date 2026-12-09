@@ -50,7 +50,8 @@ func TestToolsNginx(t *testing.T) {
 	port := l.Addr().(*net.TCPAddr).Port
 	l.Close()
 
-	// Fake PHP-FPM: reports SCRIPT_FILENAME.
+	// Fake PHP-FPM: reports SCRIPT_FILENAME and SCRIPT_NAME (phpMyAdmin builds its URLs from
+	// SCRIPT_NAME; without the secret prefix it redirects to /index.php after login: 404).
 	fl, err := net.Listen("unix", dir+"/fpm.sock")
 	if err != nil {
 		t.Fatal(err)
@@ -58,7 +59,8 @@ func TestToolsNginx(t *testing.T) {
 	defer fl.Close()
 	os.Chmod(dir+"/fpm.sock", 0o777)
 	go fcgi.Serve(fl, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "php:"+fcgi.ProcessEnv(r)["SCRIPT_FILENAME"])
+		env := fcgi.ProcessEnv(r)
+		fmt.Fprint(w, "php:"+env["SCRIPT_FILENAME"]+" "+env["X_SCRIPT_NAME"])
 	}))
 	// Fake pgAdmin.
 	pl, _ := net.Listen("tcp", "127.0.0.1:0")
@@ -70,6 +72,8 @@ func TestToolsNginx(t *testing.T) {
 	cfg := spec.DBTools{Port: port, Secret: "S3cretS3cretS3cr", PHP: "8.4", PhpMyAdmin: true, PgAdmin: true}
 	vhost := strings.NewReplacer(pmaDir, dir+"/pma", toolsTLSDir, dir+"/tls", pmaSock, dir+"/fpm.sock", pgaAddr, pl.Addr().String(),
 		"/var/log/nginx", dir, "listen [::]:"+fmt.Sprint(port)+" ssl;", "").Replace(RenderToolsVhost(cfg))
+	// Go's fcgi hides SCRIPT_NAME; a renamed copy keeps nginx's order (the last value wins, as in PHP-FPM).
+	vhost = strings.ReplaceAll(vhost, "fastcgi_param SCRIPT_NAME ", "fastcgi_param X_SCRIPT_NAME ")
 	vhost = strings.Replace(vhost, fmt.Sprintf("listen %d ssl;", port), fmt.Sprintf("listen 127.0.0.1:%d ssl;", port), 1)
 	if err := writeSelfSigned(dir+"/tls/tls.crt", dir+"/tls/tls.key"); err != nil {
 		t.Fatal(err)
@@ -87,7 +91,7 @@ http {
 %[2]s
 }
 `, dir, vhost)
-	os.WriteFile(dir+"/fastcgi_params", []byte("fastcgi_param REQUEST_METHOD $request_method;\nfastcgi_param SCRIPT_NAME $fastcgi_script_name;\nfastcgi_param QUERY_STRING $query_string;\nfastcgi_param SERVER_PROTOCOL $server_protocol;\nfastcgi_param REQUEST_URI $request_uri;\nfastcgi_param HTTP_HOST $host;\n"), 0o644)
+	os.WriteFile(dir+"/fastcgi_params", []byte("fastcgi_param REQUEST_METHOD $request_method;\nfastcgi_param X_SCRIPT_NAME $fastcgi_script_name;\nfastcgi_param QUERY_STRING $query_string;\nfastcgi_param SERVER_PROTOCOL $server_protocol;\nfastcgi_param REQUEST_URI $request_uri;\nfastcgi_param HTTP_HOST $host;\n"), 0o644)
 	os.WriteFile(dir+"/nginx.conf", []byte(conf), 0o644)
 	if out, err := exec.Command(bin, "-t", "-e", "stderr", "-p", dir, "-c", dir+"/nginx.conf").CombinedOutput(); err != nil {
 		t.Fatalf("nginx -t: %v\n%s\n%s", err, out, conf)
@@ -124,8 +128,9 @@ http {
 		{"/wrongsecret0000/phpmyadmin/", "", 404},
 		{s + "/phpmyadmin/themes/a.css", "css", 200},
 		{s + "/phpmyadmin/libraries/secret.txt", "", 404},
-		{s + "/phpmyadmin/index.php", "php:" + dir + "/pma/index.php", 200},
-		{s + "/phpmyadmin/", "php:" + dir + "/pma/index.php", 200},
+		{s + "/phpmyadmin/index.php", "php:" + dir + "/pma/index.php " + s + "/phpmyadmin/index.php", 200},
+		{s + "/phpmyadmin/", "php:" + dir + "/pma/index.php " + s + "/phpmyadmin/index.php", 200},
+		{s + "/phpmyadmin/index.php?route=/server/databases", "php:" + dir + "/pma/index.php " + s + "/phpmyadmin/index.php", 200},
 		{s + "/pgadmin4/login", "pga:/login " + s + "/pgadmin4", 200},
 	} {
 		code, body := get(c.path)

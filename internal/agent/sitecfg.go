@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/kitepanel/kitepanel/internal/spec"
@@ -14,6 +15,7 @@ type SitePaths struct {
 	ACME    string // shared webroot for HTTP-01 challenges
 	CertDir string // /etc/letsencrypt/live/<domain>
 	FPMSock string // /run/php/kp-<domain>.sock
+	Errors  string // error pages served for this site ("" = nginx's own)
 }
 
 func DefaultSitePaths(domain string) SitePaths {
@@ -23,6 +25,7 @@ func DefaultSitePaths(domain string) SitePaths {
 		ACME:    spec.ACMERoot,
 		CertDir: "/etc/letsencrypt/live/" + domain,
 		FPMSock: "/run/php/kp-" + domain + ".sock",
+		Errors:  spec.ErrorPageRoot + "/default",
 	}
 }
 
@@ -81,8 +84,13 @@ func siteBody(b *strings.Builder, s spec.Site, p SitePaths, acme string) {
 	fmt.Fprintf(b, "    include %s/sites/%s.con[f];\n", wafDir, s.Domain)
 	fmt.Fprintf(b, "    client_max_body_size %dm;\n", s.UploadMB)
 	b.WriteString(acme)
+	pages := errorPages(b, s, p)
 	if !s.Enabled {
-		b.WriteString("    location / {\n        return 503 \"This website is temporarily disabled.\\n\";\n        default_type text/plain;\n    }\n")
+		if pages {
+			b.WriteString("    location / {\n        return 503;\n    }\n")
+		} else {
+			b.WriteString("    location / {\n        return 503 \"This website is temporarily disabled.\\n\";\n        default_type text/plain;\n    }\n")
+		}
 		return
 	}
 	b.WriteString("    location ~ /\\.(?!well-known) {\n        deny all;\n    }\n")
@@ -101,10 +109,10 @@ func siteBody(b *strings.Builder, s spec.Site, p SitePaths, acme string) {
     }
 `, s.ProxyURL)
 	case "static":
-		fmt.Fprintf(b, "    root %s/public;\n    index index.html index.htm;\n", p.Base)
+		fmt.Fprintf(b, "    root %s/%s;\n    index index.html index.htm;\n", p.Base, docRoot(s))
 		b.WriteString("    location / {\n        try_files $uri $uri/ =404;\n    }\n")
 	case "php":
-		fmt.Fprintf(b, "    root %s/public;\n    index index.php index.html;\n", p.Base)
+		fmt.Fprintf(b, "    root %s/%s;\n    index index.php index.html;\n", p.Base, docRoot(s))
 		if s.Preset == "wordpress" {
 			b.WriteString("    location / {\n        try_files $uri $uri/ /index.php?$args;\n    }\n")
 			b.WriteString("    location = /xmlrpc.php {\n        deny all;\n    }\n")
@@ -158,4 +166,45 @@ func PlaceholderPage(domain string) string {
 main{text-align:center}h1{font-size:1.6rem;margin:0 0 .5rem}p{color:#585a73}</style></head>
 <body><main><h1>` + domain + ` is ready</h1><p>Upload your website to <code>public/</code>. Managed by KitePanel.</p></main></body></html>
 `
+}
+
+// errorPages points nginx's own errors at the site's pages. Without *_intercept_errors,
+// error_page applies only to responses nginx makes itself: a 404 or 500 from PHP or the
+// app reaches the visitor unchanged.
+func errorPages(b *strings.Builder, s spec.Site, p SitePaths) bool {
+	dir := ErrorDir(s, p)
+	if dir == "" {
+		return false
+	}
+	for _, c := range spec.ErrorCodes {
+		fmt.Fprintf(b, "    error_page %d %s%d.html;\n", c, spec.ErrorPageURI, c)
+	}
+	fmt.Fprintf(b, "    location ^~ %s {\n        internal;\n        alias %s/;\n        add_header Cache-Control \"no-store\" always;\n    }\n", spec.ErrorPageURI, dir)
+	return true
+}
+
+// ErrorDir is the folder nginx serves a site's error pages from, or "" when they are off.
+func ErrorDir(s spec.Site, p SitePaths) string {
+	switch {
+	case p.Errors == "" || s.ErrorPages == spec.ErrorPagesOff:
+		return ""
+	case s.ErrorPages == spec.ErrorPagesCustom:
+		return filepath.Join(filepath.Dir(p.Errors), "sites", s.Domain)
+	}
+	return p.Errors
+}
+
+func docRoot(s spec.Site) string {
+	if s.DocRoot == "" {
+		return spec.DefaultDocRoot
+	}
+	return s.DocRoot
+}
+
+// SiteVhost is the nginx config written for a site: the admin's own, or the generated one.
+func SiteVhost(s spec.Site, p SitePaths, withSSL bool) string {
+	if s.NginxConf != "" {
+		return s.NginxConf
+	}
+	return RenderVhost(s, p, withSSL)
 }

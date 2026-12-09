@@ -25,6 +25,7 @@ import {
   useToast,
 } from '../components/ui'
 import { tt, useT } from '../lib/i18n'
+import { rowProps } from '../components/datatable'
 
 const roleInfo: Record<Role, { label: string; tone: 'primary' | 'ok' | 'neutral' | 'warn'; desc: string }> = {
   owner: { label: 'Owner', tone: 'primary', desc: 'Full access, including managing admins.' },
@@ -200,7 +201,7 @@ export default function Users() {
             </thead>
             <tbody>
               {users.data.map((u) => (
-                <tr key={u.id}>
+                <tr key={u.id} {...rowProps(canTouch(u) ? () => setEditing(u) : undefined)}>
                   <td>
                     <div className="flex items-center gap-3">
                       <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary-soft text-xs font-semibold text-primary-text uppercase">{u.username[0]}</span>

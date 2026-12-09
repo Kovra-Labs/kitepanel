@@ -195,3 +195,39 @@ func (s *Server) dbToolsDone(ctx context.Context, res protocol.JobResult) {
 	t.Pending = nil
 	_ = s.saveDBTools(ctx, t)
 }
+
+const dbToolsSyncedKey = "dbtools.synced_version"
+
+// resyncDBTools republishes the active database tools once per panel version, so a fix in
+// their nginx server (such as the phpMyAdmin path) reaches servers that published them earlier.
+func (s *Server) resyncDBTools(ctx context.Context) {
+	dbToolsMu.Lock()
+	defer dbToolsMu.Unlock()
+	kv, err := s.store.Settings(ctx)
+	if err != nil || kv[dbToolsSyncedKey] == s.version {
+		return
+	}
+	t, err := s.loadDBTools(ctx)
+	if err != nil {
+		return
+	}
+	a := t.Active
+	if t.Secret == "" || t.Pending != nil || (!a.PhpMyAdmin && !a.PgAdmin) {
+		_ = s.store.SetSettings(ctx, map[string]string{dbToolsSyncedKey: s.version})
+		return
+	}
+	job := spec.DBTools{Port: a.Port, Secret: t.Secret, PHP: a.PHP, PhpMyAdmin: a.PhpMyAdmin, PgAdmin: a.PgAdmin}
+	if job.Validate() != nil {
+		return
+	}
+	t.Pending = &a
+	if s.saveDBTools(ctx, t) != nil {
+		return
+	}
+	if _, err := s.queueJob(ctx, nil, nil, spec.ActionDBTools, "Publish database tools on port "+strconv.Itoa(a.Port), "", job); err != nil {
+		t.Pending = nil
+		_ = s.saveDBTools(ctx, t)
+		return
+	}
+	_ = s.store.SetSettings(ctx, map[string]string{dbToolsSyncedKey: s.version})
+}

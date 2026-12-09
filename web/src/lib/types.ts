@@ -187,6 +187,9 @@ export interface Site {
   ssl_expires_at: number | null
   wildcard?: boolean
   ssl_dns?: string
+  error_pages?: 'panel' | 'custom' | 'off'
+  doc_root?: string
+  nginx_custom?: boolean
   created_at: number
 }
 

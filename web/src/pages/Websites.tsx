@@ -15,6 +15,7 @@ import { emptySiteForm, formToBody, runtimeInfo, SiteFields, type SiteFormValue 
 import { JobLogModal } from '../components/jobs'
 import { Sparkline } from '../components/charts'
 import { Alert, Badge, Button, buttonClass, Card, CategoryTag, Checkbox, cx, EmptyState, Field, Input, Loading, Modal, PageHeader, Select, Table, useToast } from '../components/ui'
+import { rowProps } from '../components/datatable'
 
 export function SiteStatus({ site }: { site: Site }) {
   const t = useT()
@@ -295,7 +296,7 @@ export default function Websites() {
               {list.map((s) => {
                 const c = s.category_id ? catMap.get(s.category_id) : undefined
                 return (
-                  <tr key={s.id} className="cursor-pointer" onClick={() => navigate(`/websites/${s.id}`)}>
+                  <tr key={s.id} {...rowProps(() => navigate(`/websites/${s.id}`))}>
                     <td>
                       <Link to={`/websites/${s.id}`} className="font-medium hover:text-primary-text" onClick={(e) => e.stopPropagation()}>
                         {s.domain}

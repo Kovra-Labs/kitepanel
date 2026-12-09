@@ -8,6 +8,7 @@ import type { Cron, Job, Site } from '../lib/types'
 import { JobLogModal } from '../components/jobs'
 import { Alert, Badge, Button, Card, Checkbox, ConfirmModal, EmptyState, Field, IconButton, Input, Loading, Modal, PageHeader, Select, Table, useToast } from '../components/ui'
 import { tt, useT } from '../lib/i18n'
+import { rowProps } from '../components/datatable'
 
 const presets = [
   { label: 'Every minute', value: '* * * * *' },
@@ -153,7 +154,7 @@ export default function CronPage() {
             </thead>
             <tbody>
               {crons.data.map((c) => (
-                <tr key={c.id}>
+                <tr key={c.id} {...rowProps(manage ? () => setEditing(c) : undefined)}>
                   <td>
                     <span className="font-medium">{c.name}</span>
                     {!c.enabled && (

@@ -104,6 +104,12 @@ func (e *Executor) Do(ctx context.Context, job protocol.Job) (json.RawMessage, e
 			return nil, err
 		}
 		return e.Repair(ctx, j)
+	case spec.ActionClean:
+		var j spec.CleanJob
+		if err := decode(&j); err != nil {
+			return nil, err
+		}
+		return e.Clean(ctx, j)
 	case spec.ActionFTPServer:
 		var f spec.FTPServer
 		if err := decode(&f); err != nil {

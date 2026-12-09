@@ -197,7 +197,7 @@ export function ApiKeys() {
       <Card>
         <CardHeader title={tr('Using the API')} description={tr('Send the key in the Authorization header. Responses are JSON, newest first; pass ?before= from the previous page to go back further.')} />
         <div className="space-y-4 p-5 text-[13px]">
-          <pre className="overflow-x-auto rounded-lg bg-[#0f1020] p-3 font-mono text-xs leading-relaxed text-[#d6d7ec]">{`curl -H "Authorization: Bearer kpk_…" "${origin}/api/v1/logs/sites/example.com/access?status=5xx&limit=100"`}</pre>
+          <pre className="overflow-x-auto rounded-lg bg-term p-3 font-mono text-xs leading-relaxed text-term-fg">{`curl -H "Authorization: Bearer kpk_…" "${origin}/api/v1/logs/sites/example.com/access?status=5xx&limit=100"`}</pre>
           <div className="relative overflow-x-auto">
             <table className="w-full text-left text-[13px]">
               <thead className="text-xs text-muted uppercase">

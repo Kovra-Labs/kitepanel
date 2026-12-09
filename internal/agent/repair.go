@@ -259,7 +259,8 @@ func (e *Executor) repairSites(ctx context.Context, r *repairReport, sites []spe
 		domain := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(m[1]), "kp-"), ".conf")
 		if s, ok := known[domain]; ok {
 			p := DefaultSitePaths(s.Domain)
-			_ = e.writeFile(m[1], []byte(RenderVhost(s, p, s.SSL && fileExists(p.CertDir+"/fullchain.pem"))), 0o644)
+			_ = e.ensureErrorPages(s, p)
+			_ = e.writeFile(m[1], []byte(SiteVhost(s, p, s.SSL && fileExists(p.CertDir+"/fullchain.pem"))), 0o644)
 			r.add(spec.RepairItem{Area: "websites", Name: domain, Status: spec.RepairFixed, Detail: "broken nginx config rewritten", Log: tail(out, 8)})
 			continue
 		}
@@ -291,7 +292,7 @@ func (e *Executor) repairSite(ctx context.Context, r *repairReport, s spec.Site)
 	}
 	if cur, err := os.ReadFile(vhostPath(s.Domain)); err != nil {
 		problems = append(problems, "nginx config missing")
-	} else if !bytes.Equal(cur, []byte(RenderVhost(s, p, s.SSL))) {
+	} else if !bytes.Equal(cur, []byte(SiteVhost(s, p, s.SSL))) {
 		problems = append(problems, "nginx config changed")
 	}
 	if s.Type == "php" {

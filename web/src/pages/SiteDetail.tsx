@@ -16,8 +16,9 @@ import { Alert, Badge, Button, Card, CardHeader, Checkbox, CopyField, cx, Field,
 import { SiteStatus, SSLBadge, siteTypeLabel } from './Websites'
 import { tt, useT } from '../lib/i18n'
 import { TerminalModal } from '../components/terminalview'
+import { ErrorPagesTab, NginxTab } from '../components/sitenginx'
 
-type Tab = 'settings' | 'monitoring' | 'app' | 'ssl' | 'logs' | 'activity' | 'danger'
+type Tab = 'settings' | 'monitoring' | 'app' | 'ssl' | 'errors' | 'nginx' | 'logs' | 'activity' | 'danger'
 
 function SettingsTab({ site, server, categories, onJob }: { site: Site; server?: Server; categories: Category[]; onJob: (id: string) => void }) {
   const t = useT()
@@ -291,7 +292,7 @@ function LogsTab({ site }: { site: Site }) {
         {res.error ? (
           <Alert>{res.error}</Alert>
         ) : (
-          <pre className="h-[420px] overflow-auto rounded-lg bg-[#0f1020] p-3 font-mono text-xs leading-relaxed whitespace-pre text-[#d6d7ec]">{res.data?.text || (res.loading ? 'Loading…' : 'The log is empty.')}</pre>
+          <pre className="h-[420px] overflow-auto rounded-lg bg-term p-3 font-mono text-xs leading-relaxed whitespace-pre text-term-fg">{res.data?.text || (res.loading ? 'Loading…' : 'The log is empty.')}</pre>
         )}
       </div>
     </Card>
@@ -391,7 +392,7 @@ function AppTab({ site, onJob }: { site: Site; onJob: (id: string) => void }) {
           }
         />
         <div className="p-4">
-          <pre className="h-[360px] overflow-auto rounded-lg bg-[#0f1020] p-3 font-mono text-xs leading-relaxed whitespace-pre text-[#d6d7ec]">{log.data?.text || (log.loading ? 'Loading…' : 'No output yet.')}</pre>
+          <pre className="h-[360px] overflow-auto rounded-lg bg-term p-3 font-mono text-xs leading-relaxed whitespace-pre text-term-fg">{log.data?.text || (log.loading ? 'Loading…' : 'No output yet.')}</pre>
         </div>
       </Card>
     </div>
@@ -635,16 +636,25 @@ export default function SiteDetail() {
             { value: 'monitoring', label: t('Monitoring') },
             ...(isAppType(s.type) ? [{ value: 'app' as const, label: t('App') }] : []),
             { value: 'ssl', label: 'SSL' },
+            { value: 'errors', label: t('Error pages') },
+            ...(can('terminal') ? [{ value: 'nginx' as const, label: 'Nginx' }] : []),
             { value: 'logs', label: t('Logs') },
             { value: 'activity', label: t('Activity') },
             ...(can('sites.create') ? [{ value: 'danger' as const, label: t('Delete') }] : []),
           ]}
         />
       </div>
+      {tab === 'settings' && s.nginx_custom && (
+        <div className="mb-4">
+          <Alert tone="warn">{t('This website uses its own nginx config: domain, document root, PHP and upload changes are saved but not applied to nginx. Switch back in the Nginx tab.')}</Alert>
+        </div>
+      )}
       {tab === 'settings' && <SettingsTab site={s} server={server.data ?? undefined} categories={cats.data ?? []} onJob={setJobId} />}
       {tab === 'monitoring' && <MonitoringTab site={s} />}
       {tab === 'app' && <AppTab site={s} onJob={setJobId} />}
       {tab === 'ssl' && <SSLTab site={s} server={server.data ?? undefined} onJob={setJobId} />}
+      {tab === 'errors' && <ErrorPagesTab site={s} onJob={setJobId} canEdit={can('sites.manage')} />}
+      {tab === 'nginx' && <NginxTab site={s} onJob={setJobId} />}
       {tab === 'logs' && <LogsTab site={s} />}
       {tab === 'activity' && (
         <Card>

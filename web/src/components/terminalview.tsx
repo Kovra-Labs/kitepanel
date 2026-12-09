@@ -8,7 +8,7 @@ import { useT } from '../lib/i18n'
 
 export type TermState = 'connecting' | 'open' | 'closed'
 
-const bg = '#0f1020'
+const bg = '#000000'
 
 /**
  * An xterm.js shell over /api/terminal. query selects the folder and user (site, as, sub, path);

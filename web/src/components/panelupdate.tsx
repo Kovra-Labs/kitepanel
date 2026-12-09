@@ -235,14 +235,14 @@ function AgentStatus({ info, reload }: { info: SystemInfo; reload: () => void })
   )
 }
 
-/** Polls the panel until it answers again after a restart, then reloads the page. */
-function waitForPanel(onStart?: () => void, onGiveUp?: () => void) {
+/** Polls the panel until it answers again after a restart, then reloads the page (or calls onBack). */
+function waitForPanel(onStart?: () => void, onGiveUp?: () => void, onBack: () => void = () => location.reload()) {
   onStart?.()
   const started = Date.now()
   const poll = async () => {
     try {
       await api.get('/health')
-      location.reload()
+      onBack()
     } catch {
       if (Date.now() - started < 90_000) setTimeout(poll, 2000)
       else onGiveUp?.()
@@ -265,11 +265,14 @@ function ReleaseNotes({ release }: { release: NonNullable<UpdateInfo['release']>
   )
 }
 
-/** Runs the update and shows every stage as it happens, like a terminal. */
+/**
+ * Runs the update and shows every stage as it happens, like a terminal. The log stays on
+ * screen through the restart; the page reloads only when the user chooses to.
+ */
 function UpdateRunner({ onClose }: { onClose: () => void }) {
   const t = useT()
   const [lines, setLines] = useState<string[]>([])
-  const [state, setState] = useState<'running' | 'restarting' | 'failed'>('running')
+  const [state, setState] = useState<'running' | 'restarting' | 'done' | 'failed'>('running')
   const agentJob = useRef<string | null>(null)
   const box = useRef<HTMLPreElement>(null)
   const started = useRef(false)
@@ -295,10 +298,21 @@ function UpdateRunner({ onClose }: { onClose: () => void }) {
       .then(() => {
         setState('restarting')
         add('$ ' + t('Waiting for the panel to come back…'))
-        waitForPanel(undefined, () => {
-          setState('failed')
-          add(t('The panel did not answer within 90 seconds. Check the server with: systemctl status kitepanel'))
-        })
+        waitForPanel(
+          undefined,
+          () => {
+            setState('failed')
+            add(t('The panel did not answer within 90 seconds. Check the server with: systemctl status kitepanel'))
+          },
+          async () => {
+            const v = await api
+              .get<SystemInfo>('/system/info')
+              .then((i) => i.version)
+              .catch(() => '')
+            add('$ ' + (v ? t('KitePanel {version} is running. Done.', { version: v }) : t('The panel is back. Done.')))
+            setState('done')
+          },
+        )
       })
       .catch((e) => {
         setState('failed')
@@ -311,19 +325,28 @@ function UpdateRunner({ onClose }: { onClose: () => void }) {
     box.current?.scrollTo(0, box.current.scrollHeight)
   }, [lines])
 
+  const done = state === 'done'
   return (
     <Modal
       open
       size="lg"
-      keyboard={state === 'failed'}
-      onClose={() => state === 'failed' && onClose()}
-      title={state === 'failed' ? t('Update failed') : state === 'restarting' ? t('Restarting KitePanel…') : t('Updating KitePanel…')}
-      description={state === 'failed' ? t('The current version was kept.') : t('Keep this window open; the page reloads when the panel is back.')}
+      keyboard={state === 'failed' || done}
+      onClose={() => (done ? location.reload() : state === 'failed' && onClose())}
+      title={state === 'failed' ? t('Update failed') : done ? t('KitePanel was updated') : state === 'restarting' ? t('Restarting KitePanel…') : t('Updating KitePanel…')}
+      description={
+        state === 'failed' ? t('The current version was kept.') : done ? t('Read the log, then reload the page to use the new version.') : t('Keep this window open until the update finishes.')
+      }
       footer={
-        state === 'failed' && (
+        state === 'failed' ? (
           <Button variant="secondary" onClick={onClose}>
             {t('Close')}
           </Button>
+        ) : (
+          done && (
+            <Button icon={<RefreshCw className="size-4" />} onClick={() => location.reload()}>
+              {t('Reload page')}
+            </Button>
+          )
         )
       }
     >
@@ -331,14 +354,14 @@ function UpdateRunner({ onClose }: { onClose: () => void }) {
         ref={box}
         role="log"
         aria-live="polite"
-        className="h-[45vh] overflow-auto rounded-lg bg-[#0f1020] p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap text-[#d6d7ec]"
+        className="h-[45vh] overflow-auto rounded-lg bg-term p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap text-term-fg"
       >
         {lines.map((l, i) => (
           <div key={i} className={l.startsWith('Error') ? 'text-[#ff8a8a]' : l.startsWith('$') ? 'text-[#9fe3b4]' : undefined}>
             {l}
           </div>
         ))}
-        {state !== 'failed' && <span className="animate-pulse">▍</span>}
+        {state !== 'failed' && !done && <span className="animate-pulse">▍</span>}
       </pre>
     </Modal>
   )
@@ -496,10 +519,14 @@ function NoteList({ sections, max = 6 }: { sections: NoteSection[]; max?: number
   )
 }
 
-const DISMISSED_KEY = 'kp-update-dismissed'
+const SHOWN_KEY = 'kp-update-shown' // when the "update available" dialog last opened (ms)
+const DAY = 24 * 3600 * 1000
 const SEEN_KEY = 'kp-version-seen'
 
-/** Dialog shown once per version: a new release with its changes, or what changed after an update. */
+/**
+ * Dialogs: a new release with its changes, at most once a day until the panel is updated,
+ * and what changed, once after an update.
+ */
 export function UpdateBanner() {
   const t = useT()
   const { can } = useAuth()
@@ -507,7 +534,9 @@ export function UpdateBanner() {
   const check = useUpdateFeed(allowed)
   const changelog = useApi<{ current: string; releases: Release[] }>(allowed ? '/changelog' : null)
   const [open, setOpen] = useState(false)
-  const [dismissed, setDismissed] = useState(() => localStorage.getItem(DISMISSED_KEY) ?? '')
+  // Decided once per page load: open if the dialog was not shown in the last 24 hours.
+  const [due] = useState(() => Date.now() - Number(localStorage.getItem(SHOWN_KEY) || 0) >= DAY)
+  const [closed, setClosed] = useState(false)
   const [seen, setSeen] = useState(() => localStorage.getItem(SEEN_KEY))
   const current = changelog.data?.current
 
@@ -518,14 +547,16 @@ export function UpdateBanner() {
     }
   }, [current, seen])
 
-  if (!allowed) return null
-  const rel = check?.available ? check.release : undefined
+  const rel = allowed && check?.available ? check.release : undefined
+  const offer = !!rel && due && !closed
+  useEffect(() => {
+    if (offer) localStorage.setItem(SHOWN_KEY, String(Date.now()))
+  }, [offer])
 
-  if (rel && dismissed !== rel.version) {
-    const later = () => {
-      localStorage.setItem(DISMISSED_KEY, rel.version)
-      setDismissed(rel.version)
-    }
+  if (!allowed) return null
+
+  if (rel && offer) {
+    const later = () => setClosed(true)
     if (open) return <UpdateRunner onClose={() => setOpen(false)} />
     return (
       <Modal
@@ -533,7 +564,7 @@ export function UpdateBanner() {
         size="lg"
         onClose={later}
         title={t('KitePanel {version} is available', { version: rel.version })}
-        description={t('Here is what changes. Update now or later from the version button in the top bar.')}
+        description={t('Here is what changes. Update now, or later from the version button in the top bar; this reminder comes back tomorrow.')}
         footer={
           <>
             <Button variant="secondary" onClick={later}>

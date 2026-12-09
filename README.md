@@ -12,6 +12,7 @@ that hosts your websites. The panel (Go + React, a single binary) runs unprivile
 
 - **Dashboard**: realtime CPU, memory, disk, load, network and disk I/O of this server (WebSocket, every 2 s) plus 30-day history, with a getting-started checklist.
 - **Websites** (Nginx): PHP (generic, WordPress, Laravel presets), static HTML or reverse proxy to a local app (WebSockets supported). Each site gets its own Linux user, PHP-FPM pool with `open_basedir`, `/www/wwwroot/<domain>` folder and logs. Configs are validated (`nginx -t`, `php-fpm -t`) and rolled back on error. Group sites into **categories**.
+- **Per-website nginx**: editable document root, neutral error pages for nginx's own errors (default, custom HTML per status, or off), and an nginx config editor for admins (tested with `nginx -t`, rolled back on error).
 - **SSL**: free Let's Encrypt certificates via certbot (webroot), automatic renewal, force HTTPS + HSTS.
 - **Databases**: MariaDB/MySQL and PostgreSQL databases with a dedicated local user; passwords are shown once and never stored by the panel.
 - **Cron**: per-website jobs run as the site's user, system jobs as root; run-now and per-job log files.
@@ -27,6 +28,7 @@ that hosts your websites. The panel (Go + React, a single binary) runs unprivile
 - **FTP / SFTP accounts** per website (SFTP through OpenSSH, FTP/FTPS through Pure-FTPd), chrooted to the website folder.
 - **Backups** of websites, databases, the panel or the **whole server** (websites, databases with their users, panel data and server configs in one archive): on demand or daily/weekly with retention, download and restore all or part of it.
 - **Repair**: one click finds crashed services and broken configs, fixes what is safe and reports the rest.
+- **Clean up**: measures and frees disk space (package cache, unused packages, old journal and rotated logs, temp files, crash dumps, Docker leftovers, old backups, oversized website logs); only what you tick is deleted.
 - **Requests per website**: a 24-hour requests sparkline on every website row.
 - **Wildcard SSL** through DNS verification (Cloudflare, DigitalOcean).
 - **Terminal**: browser shell, also opened in a website's folder as the website user (xterm.js) for owners/admins, audited, closed after 30 minutes idle.

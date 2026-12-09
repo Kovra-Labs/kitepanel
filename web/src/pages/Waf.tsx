@@ -453,7 +453,7 @@ function Sites({ data, run }: { data: WAFData; run: ReturnType<typeof useJob> })
   return (
     <Card>
       <CardHeader title={t('Websites')} description={t('Turn the WAF on per website. New protections start in the mode you choose; try Log only first on busy sites.')} />
-      {data.sites.length === 0 ? <EmptyState icon={<Globe2 className="size-5" />} title={t('No websites yet')} /> : <DataTable rows={data.sites} columns={cols} rowKey={(s) => s.id} />}
+      {data.sites.length === 0 ? <EmptyState icon={<Globe2 className="size-5" />} title={t('No websites yet')} /> : <DataTable rows={data.sites} columns={cols} rowKey={(s) => s.id} onRowClick={setEdit} />}
       {edit && <SiteEditor site={edit} onClose={() => setEdit(null)} save={save} />}
     </Card>
   )

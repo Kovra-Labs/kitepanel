@@ -35,19 +35,25 @@ type Site struct {
 	Wildcard       bool              `json:"wildcard"`
 	SSLDNS         string            `json:"ssl_dns"`  // DNS account used for the certificate; "" = HTTP
 	SysUser        string            `json:"sys_user"` // Linux user the website runs as
+	ErrorPages     string            `json:"error_pages"`
+	ErrorHTML      map[string]string `json:"-"` // custom error pages, served by their own endpoint
+	DocRoot        string            `json:"doc_root"`
+	NginxConf      string            `json:"-"`
+	NginxCustom    bool              `json:"nginx_custom"`
 	CreatedAt      int64             `json:"created_at"`
 }
 
-const siteCols = `id, domain, aliases, type, preset, php_version, proxy_url, runtime_version, app_port, app_command, app_build, app_env, ssl, force_https, enabled, upload_mb, category_id, note, status, ssl_expires_at, created_at, wildcard, ssl_dns, sys_user`
+const siteCols = `id, domain, aliases, type, preset, php_version, proxy_url, runtime_version, app_port, app_command, app_build, app_env, ssl, force_https, enabled, upload_mb, category_id, note, status, ssl_expires_at, created_at, wildcard, ssl_dns, sys_user, error_pages, error_html, doc_root, nginx_conf`
 
 func scanSite(row interface{ Scan(...any) error }) (*Site, error) {
 	x := &Site{}
 	var aliases string
 	var cat sql.NullString
 	var exp sql.NullInt64
+	var errHTML string
 	err := row.Scan(&x.ID, &x.Domain, &aliases, &x.Type, &x.Preset, &x.PHPVersion, &x.ProxyURL,
 		&x.RuntimeVersion, &x.AppPort, &x.AppCommand, &x.AppBuild, &x.AppEnvSealed, &x.SSL, &x.ForceHTTPS, &x.Enabled,
-		&x.UploadMB, &cat, &x.Note, &x.Status, &exp, &x.CreatedAt, &x.Wildcard, &x.SSLDNS, &x.SysUser)
+		&x.UploadMB, &cat, &x.Note, &x.Status, &exp, &x.CreatedAt, &x.Wildcard, &x.SSLDNS, &x.SysUser, &x.ErrorPages, &errHTML, &x.DocRoot, &x.NginxConf)
 	if err != nil {
 		return nil, notFound(err)
 	}
@@ -57,6 +63,10 @@ func scanSite(row interface{ Scan(...any) error }) (*Site, error) {
 	if cat.Valid {
 		x.CategoryID = &cat.String
 	}
+	if errHTML != "" {
+		_ = json.Unmarshal([]byte(errHTML), &x.ErrorHTML)
+	}
+	x.NginxCustom = x.NginxConf != ""
 	if exp.Valid {
 		x.SSLExpiresAt = &exp.Int64
 	}
@@ -133,11 +143,14 @@ func (s *Store) CreateSite(ctx context.Context, x *Site) error {
 	al, _ := json.Marshal(x.Aliases)
 	x.ID = NewID()
 	x.SysUser = SysUserFor(x.ID)
+	if x.DocRoot == "" {
+		x.DocRoot = "public"
+	}
 	_, err := s.DB.ExecContext(ctx, `INSERT INTO sites(id, sys_user, domain, aliases, type, preset, php_version, proxy_url, runtime_version, app_port, app_command, app_build, app_env,
-		ssl, force_https, enabled, upload_mb, category_id, note, status, created_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, x.ID, x.SysUser, x.Domain, string(al), x.Type, x.Preset, x.PHPVersion, x.ProxyURL,
+		ssl, force_https, enabled, upload_mb, category_id, note, status, created_at, doc_root)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, x.ID, x.SysUser, x.Domain, string(al), x.Type, x.Preset, x.PHPVersion, x.ProxyURL,
 		x.RuntimeVersion, x.AppPort, x.AppCommand, x.AppBuild, x.AppEnvSealed, x.SSL, x.ForceHTTPS, x.Enabled,
-		x.UploadMB, x.CategoryID, x.Note, "pending", now())
+		x.UploadMB, x.CategoryID, x.Note, "pending", now(), x.DocRoot)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return ErrConflict
@@ -151,8 +164,24 @@ func (s *Store) CreateSite(ctx context.Context, x *Site) error {
 func (s *Store) UpdateSite(ctx context.Context, x *Site) error {
 	al, _ := json.Marshal(x.Aliases)
 	_, err := s.DB.ExecContext(ctx, `UPDATE sites SET aliases=?, type=?, preset=?, php_version=?, proxy_url=?, runtime_version=?, app_port=?, app_command=?, app_build=?, app_env=?,
-		ssl=?, force_https=?, enabled=?, upload_mb=?, category_id=?, note=?, status='pending' WHERE id=?`,
-		string(al), x.Type, x.Preset, x.PHPVersion, x.ProxyURL, x.RuntimeVersion, x.AppPort, x.AppCommand, x.AppBuild, x.AppEnvSealed, x.SSL, x.ForceHTTPS, x.Enabled, x.UploadMB, x.CategoryID, x.Note, x.ID)
+		ssl=?, force_https=?, enabled=?, upload_mb=?, category_id=?, note=?, doc_root=?, status='pending' WHERE id=?`,
+		string(al), x.Type, x.Preset, x.PHPVersion, x.ProxyURL, x.RuntimeVersion, x.AppPort, x.AppCommand, x.AppBuild, x.AppEnvSealed, x.SSL, x.ForceHTTPS, x.Enabled, x.UploadMB, x.CategoryID, x.Note, x.DocRoot, x.ID)
+	return err
+}
+
+// SetSiteErrorPages stores the error page mode and custom pages and marks the site pending.
+func (s *Store) SetSiteErrorPages(ctx context.Context, id, mode string, pages map[string]string) error {
+	b := []byte("")
+	if len(pages) > 0 {
+		b, _ = json.Marshal(pages)
+	}
+	_, err := s.DB.ExecContext(ctx, `UPDATE sites SET error_pages=?, error_html=?, status='pending' WHERE id=?`, mode, string(b), id)
+	return err
+}
+
+// SetSiteNginx stores an admin's own nginx config ("" = generated) and marks the site pending.
+func (s *Store) SetSiteNginx(ctx context.Context, id, conf string) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE sites SET nginx_conf=?, status='pending' WHERE id=?`, conf, id)
 	return err
 }
 

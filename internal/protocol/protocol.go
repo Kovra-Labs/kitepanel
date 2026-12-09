@@ -112,6 +112,7 @@ type JobState struct {
 // Request kinds (short, read-mostly calls answered by the agent's RPC handlers).
 const (
 	ReqSiteLog       = "site.log"        // tail a website log
+	ReqSiteVhost     = "site.vhost"      // the nginx config written for a website
 	ReqSiteAppStatus = "site.app_status" // systemd state of an app website
 
 	ReqLogSite            = "log.site"

@@ -7,6 +7,7 @@ import { ago, dateTime } from '../lib/format'
 import type { Job, JobStatus } from '../lib/types'
 import { Badge, EmptyState, Loading, Modal, Table } from './ui'
 import { tt, useT } from '../lib/i18n'
+import { rowProps } from './datatable'
 
 const statusMap: Record<JobStatus, { tone: 'neutral' | 'primary' | 'ok' | 'danger' | 'warn'; icon: typeof CheckCircle2; label: string }> = {
   queued: { tone: 'neutral', icon: CircleDashed, label: 'Queued' },
@@ -92,7 +93,7 @@ export function JobLogModal({ jobId, onClose }: { jobId: string | null; onClose:
             <JobStatusBadge status={job.status} />
             {job.error && <span className="text-[13px] text-danger-text">{job.error}</span>}
           </div>
-          <pre ref={box} className="h-[360px] overflow-auto rounded-lg bg-[#0f1020] p-3 font-mono text-xs leading-relaxed text-[#d6d7ec]" aria-live="polite">
+          <pre ref={box} className="h-[360px] overflow-auto rounded-lg bg-term p-3 font-mono text-xs leading-relaxed text-term-fg" aria-live="polite">
             {lines.length ? lines.join('\n') : 'Waiting for output…'}
           </pre>
         </div>
@@ -127,7 +128,7 @@ export function JobsTable({ siteId }: { siteId?: string }) {
         </thead>
         <tbody>
           {data.map((j) => (
-            <tr key={j.id} className="cursor-pointer" onClick={() => setOpen(j.id)}>
+            <tr key={j.id} {...rowProps(() => setOpen(j.id))}>
               <td>
                 <button type="button" className="text-left font-medium hover:text-primary-text" onClick={() => setOpen(j.id)}>
                   {describeJob(j)}
