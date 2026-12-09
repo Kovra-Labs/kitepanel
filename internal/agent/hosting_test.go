@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"math/big"
@@ -305,7 +306,7 @@ func TestVhostErrorPages(t *testing.T) {
 	}
 }
 
-// Flat websites serve their own folder and keep the panel's data in .kp/.
+// Flat websites serve their own folder and keep the panel's data in /www/sitedata/<domain>.
 func TestFlatSiteLayout(t *testing.T) {
 	s := spec.Site{ID: tid(1), User: "kp1", Domain: "a.example.com", Type: "php", PHPVersion: "8.4", Enabled: true, UploadMB: 1, DocRoot: ".", Flat: true}
 	s.Normalize()
@@ -314,14 +315,15 @@ func TestFlatSiteLayout(t *testing.T) {
 	}
 	p := SitePathsFor(s)
 	base := spec.SiteBase(s.Domain)
-	if p.Data != base+"/.kp" {
+	data := spec.SiteDataRoot + "/" + s.Domain
+	if p.Data != data {
 		t.Fatalf("data dir %q", p.Data)
 	}
 	if !strings.Contains(RenderVhost(s, p, false), "root "+base+";") {
 		t.Fatal("flat website does not serve its own folder")
 	}
 	pool := RenderFPMPool(s, p, "www-data")
-	for _, want := range []string{"session.save_path] = " + base + "/.kp/tmp", "error_log] = " + base + "/.kp/logs/php-error.log", "open_basedir] = " + base + "/"} {
+	for _, want := range []string{"session.save_path] = " + data + "/tmp", "error_log] = " + data + "/logs/php-error.log", "open_basedir] = " + base + "/:" + data + "/tmp/\n"} {
 		if !strings.Contains(pool, want) {
 			t.Errorf("pool lacks %q", want)
 		}
@@ -330,8 +332,8 @@ func TestFlatSiteLayout(t *testing.T) {
 	if appDir(app) != spec.SiteBase(app.Domain) || !strings.Contains(RenderAppUnit(app, "/x"), "WorkingDirectory="+spec.SiteBase(app.Domain)+"\n") {
 		t.Fatal("flat app does not run in the website folder")
 	}
-	if !slices.Contains(appEnv(app), "GOPATH="+spec.SiteBase(app.Domain)+"/.kp/go") {
-		t.Fatal("Go folders must stay in .kp")
+	if !slices.Contains(appEnv(app), "GOPATH="+spec.SiteDataRoot+"/"+app.Domain+"/go") {
+		t.Fatal("Go folders must stay out of the website folder")
 	}
 	legacy := app
 	legacy.Flat = false
@@ -357,10 +359,47 @@ func TestFlatSiteFolderStaysEmpty(t *testing.T) {
 		t.Fatal(err)
 	}
 	all := strings.Join(log, "\n")
-	if strings.Contains(all, p.Base+"/public") {
+	if strings.Contains(all, p.Base+"/public") || strings.Contains(all, "mkdir "+p.Base+"/") {
 		t.Fatalf("public/ was created:\n%s", all)
 	}
 	if !strings.Contains(all, "write "+p.Base+"/index.html") {
 		t.Fatalf("starter page not in the website folder:\n%s", all)
+	}
+}
+
+// TestSiteDataOutsideWebsite: a flat website's data folder is created under /www/sitedata.
+func TestSiteDataOutsideWebsite(t *testing.T) {
+	var log []string
+	e := &Executor{DryRun: true, Log: func(s string) { log = append(log, s) }}
+	if err := e.ensureSiteData("a.com", "kp1"); err != nil {
+		t.Fatal(err)
+	}
+	all := strings.Join(log, "\n")
+	for _, want := range []string{"mkdir " + spec.SiteDataRoot + " (711, root)", "mkdir " + spec.SiteDataRoot + "/a.com/tmp (700, kp1)"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("missing %q in\n%s", want, all)
+		}
+	}
+	if strings.Contains(all, spec.WebRoot) {
+		t.Errorf("data must stay out of the website folder:\n%s", all)
+	}
+}
+
+// TestStarterPageWritten runs a whole dry-run website creation with the starter page asked
+// for, decoded from the JSON the controller sends.
+func TestStarterPageWritten(t *testing.T) {
+	var s spec.Site
+	raw := `{"id":"` + tid(9) + `","user":"kp9","domain":"starter.example.com","type":"php","preset":"default","php_version":"8.4","enabled":true,"upload_mb":64,"doc_root":".","flat":true,"starter_page":true}`
+	if err := json.Unmarshal([]byte(raw), &s); err != nil {
+		t.Fatal(err)
+	}
+	var log []string
+	e := &Executor{DryRun: true, Log: func(s string) { log = append(log, s) }}
+	if _, err := e.SiteApply(t.Context(), s, false); err != nil {
+		t.Fatal(err)
+	}
+	all := strings.Join(log, "\n")
+	if !strings.Contains(all, "write "+spec.SiteBase(s.Domain)+"/index.html") {
+		t.Fatalf("starter page not written:\n%s", all)
 	}
 }

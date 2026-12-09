@@ -74,15 +74,23 @@ func (e *Executor) SiteApply(ctx context.Context, s spec.Site, issue bool) (json
 		}
 	}
 	nu := nginxUser()
-	if err := e.ensureSiteUser(ctx, s.User, p.Base, nu); err != nil {
+	home := p.Base
+	if p.Flat {
+		home = p.Data // shell history and dotfiles stay out of the website folder
+	}
+	if err := e.ensureSiteUser(ctx, s.User, home, nu); err != nil {
 		return nil, err
 	}
 	fresh := !fileExists(p.Base)
 	if err := e.ensureSiteDirs(s, p); err != nil {
 		return nil, err
 	}
-	if fresh && s.StarterPage && (s.Type == "php" || s.Type == "static") && docRoot(s) == "." {
-		if err := e.writeStarterPage(s, p); err != nil {
+	// The starter page is asked for only when the website is created; the folder may already
+	// exist (files kept from a deleted website), so only an index file of the user's stops it.
+	if s.StarterPage && (s.Type == "php" || s.Type == "static") && docRoot(s) == "." {
+		if fileExists(p.Base+"/index.html") || fileExists(p.Base+"/index.php") {
+			e.Log("starter page skipped: the website folder already has an index file")
+		} else if err := e.writeStarterPage(s, p); err != nil {
 			return nil, err
 		}
 	}
@@ -133,9 +141,14 @@ func (e *Executor) SiteApply(ctx context.Context, s spec.Site, issue bool) (json
 }
 
 func (e *Executor) ensureSiteUser(ctx context.Context, name, home, nginxUser string) error {
-	if _, err := user.Lookup(name); err != nil {
+	if u, err := user.Lookup(name); err != nil {
 		if err := e.cmd(ctx, "useradd", "--system", "--user-group", "--home-dir", home, "--no-create-home", "--shell", "/usr/sbin/nologin", name); err != nil {
 			return err
+		}
+	} else if u.HomeDir != home {
+		// Best effort: usermod refuses while the user runs processes (an app); the next save retries.
+		if err := e.cmd(ctx, "usermod", "--home", home, name); err != nil {
+			e.Log("home folder of " + name + " not changed: " + err.Error())
 		}
 	}
 	// Let nginx read the site's files through group membership (home is 0750).
@@ -150,23 +163,59 @@ func (e *Executor) ensureSiteDirs(s spec.Site, p SitePaths) error {
 		owner string
 	}{
 		{spec.WebRoot, 0o755, "root"}, {spec.SiteLogRoot, 0o750, "root"},
-		{p.Base, 0o750, owner}, {p.Data, 0o750, owner}, {p.Data + "/logs", 0o750, owner}, {p.Data + "/tmp", 0o700, owner},
-		{p.LogDir, 0o750, "root"}, {p.ACME, 0o755, "root"},
+		{p.Base, 0o750, owner}, {p.LogDir, 0o750, "root"}, {p.ACME, 0o755, "root"},
 	}
-	if !p.Flat {
+	if p.Flat {
+		if err := e.ensureSiteData(s.Domain, owner); err != nil {
+			return err
+		}
+	} else {
+		dirs = append(dirs, []struct {
+			path  string
+			mode  os.FileMode
+			owner string
+		}{{p.Data + "/logs", 0o750, owner}, {p.Data + "/tmp", 0o700, owner}}...)
 		dirs = append(dirs, struct {
 			path  string
 			mode  os.FileMode
 			owner string
 		}{p.Base + "/public", 0o755, owner})
 	}
-	// A flat website's folder stays empty: the panel's data is in the hidden .kp folder.
+	// A flat website's folder stays empty: the panel's data is in /www/sitedata/<domain>.
 	for _, d := range dirs {
 		if err := e.mkdirOwned(d.path, d.mode, d.owner); err != nil {
 			return err
 		}
 	}
 	return e.ensureLogrotate()
+}
+
+// ensureSiteData creates a flat website's data folder, moving the .kp folder of
+// 0.11.0-0.11.1 there first so the website folder is left empty.
+func (e *Executor) ensureSiteData(domain, owner string) error {
+	data := spec.SiteDataDir(domain, true)
+	if err := e.mkdirOwned(spec.SiteDataRoot, 0o711, "root"); err != nil {
+		return err
+	}
+	old := spec.SiteBase(domain) + "/" + spec.FlatDataDir
+	// Lstat: a symlink named .kp is the user's, not ours.
+	if fi, err := os.Lstat(old); err == nil && fi.IsDir() && !fileExists(data) {
+		e.Log("move " + old + " to " + data)
+		if !e.DryRun {
+			if err := os.Rename(old, data); err != nil {
+				e.Log("not moved: " + err.Error())
+			}
+		}
+	}
+	for _, d := range []struct {
+		path string
+		mode os.FileMode
+	}{{data, 0o750}, {data + "/logs", 0o750}, {data + "/tmp", 0o700}} {
+		if err := e.mkdirOwned(d.path, d.mode, owner); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // writeStarterPage puts index.html in a new website's folder to show that it works.
@@ -362,7 +411,11 @@ func (e *Executor) SiteDelete(ctx context.Context, d spec.SiteDelete) error {
 		e.Log("files kept in " + p.Base)
 		return nil
 	}
-	for _, dir := range []string{p.Base, p.LogDir} {
+	dirs := []string{p.Base, p.LogDir}
+	if p.Data != p.Base {
+		dirs = append(dirs, p.Data)
+	}
+	for _, dir := range dirs {
 		if err := e.removeAll(dir); err != nil {
 			return err
 		}
@@ -384,6 +437,13 @@ func (e *Executor) mkdirOwned(path string, mode os.FileMode, owner string) error
 	}
 	if err := os.MkdirAll(path, mode); err != nil {
 		return err
+	}
+	// Never chmod through a symlink a website user placed (os.Chmod follows it).
+	if fi, err := os.Lstat(path); err != nil {
+		return err
+	} else if fi.Mode()&os.ModeSymlink != 0 {
+		e.Log("kept symlink " + path)
+		return nil
 	}
 	if err := os.Chmod(path, mode); err != nil {
 		return err
@@ -419,7 +479,7 @@ func (e *Executor) removeFile(path string) error {
 func (e *Executor) removeAll(path string) error {
 	clean := filepath.Clean(path)
 	ok := false
-	for _, root := range []string{spec.WebRoot + "/", spec.SiteLogRoot + "/"} {
+	for _, root := range []string{spec.WebRoot + "/", spec.SiteLogRoot + "/", spec.SiteDataRoot + "/"} {
 		rest, found := strings.CutPrefix(clean+"/", root)
 		if found && rest != "" && !strings.Contains(strings.TrimSuffix(rest, "/"), "/") {
 			ok = true

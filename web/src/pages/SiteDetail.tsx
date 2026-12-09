@@ -47,7 +47,7 @@ function SettingsTab({ site, server, categories, onJob }: { site: Site; server?:
         <CardHeader title={t('Website settings')} description={t('Saving rewrites the Nginx and PHP-FPM configuration; it is validated first and rolled back on error.')} />
         <fieldset disabled={readOnly} className="space-y-4 p-5">
           {error && <Alert>{error}</Alert>}
-          <SiteFields value={form} onChange={setForm} server={server} categories={categories} isNew={false} canCategorize={can('sites.create')} />
+          <SiteFields value={form} onChange={setForm} server={server} categories={categories} isNew={false} canCategorize={can('sites.create')} siteId={can('files') ? site.id : undefined} />
           {!readOnly && (
             <div className="flex justify-end border-t border-border pt-4">
               <Button loading={busy} onClick={save}>

@@ -91,6 +91,7 @@ func New(o Options) *Server {
 		}
 		s.resyncDBTools(ctx)
 		s.resyncWAF(ctx)
+		s.moveSiteData(ctx)
 	}
 	return s
 }

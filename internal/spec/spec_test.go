@@ -87,7 +87,7 @@ func TestCron(t *testing.T) {
 		t.Fatalf("site cron: %+v", c)
 	}
 	c.SiteFlat = true
-	if c.LogPath() != "/www/wwwroot/a.com/.kp/logs/cron-"+tid(2)+".log" {
+	if c.LogPath() != "/www/sitedata/a.com/logs/cron-"+tid(2)+".log" {
 		t.Fatalf("flat site cron log: %s", c.LogPath())
 	}
 	if ValidDocRoot(".") != nil || ValidDocRoot("..") == nil || ValidDocRoot(".kp") == nil {
@@ -165,17 +165,5 @@ func TestErrorPagesValidate(t *testing.T) {
 	}
 	if p := DefaultErrorPage(404); !strings.Contains(p, "404") || strings.Contains(strings.ToLower(p), "nginx") || strings.Contains(p, "KitePanel") {
 		t.Fatal("default page is not neutral")
-	}
-}
-
-func TestLaravelDocRoot(t *testing.T) {
-	s := Site{ID: tid(1), User: "kp1", Domain: "l.example.com", Type: "php", PHPVersion: "8.4", Preset: "laravel", UploadMB: 1, Flat: true, DocRoot: "."}
-	s.Normalize()
-	if err := s.Validate(); err == nil || !strings.Contains(err.Error(), "public") {
-		t.Fatalf("Laravel must not serve its project folder: %v", err)
-	}
-	s.Preset = "default"
-	if err := s.Validate(); err != nil {
-		t.Fatalf("generic PHP may serve the website folder: %v", err)
 	}
 }

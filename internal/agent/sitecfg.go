@@ -16,7 +16,7 @@ type SitePaths struct {
 	CertDir string // /etc/letsencrypt/live/<domain>
 	FPMSock string // /run/php/kp-<domain>.sock
 	Errors  string // error pages served for this site ("" = nginx's own)
-	Data    string // holds logs/ and tmp/: the website folder, or its .kp folder when flat
+	Data    string // holds logs/ and tmp/: the website folder, or /www/sitedata/<domain> when flat
 	Flat    bool
 }
 
@@ -143,6 +143,14 @@ func siteBody(b *strings.Builder, s spec.Site, p SitePaths, acme string) {
 	}
 }
 
+// extraBasedir lets PHP reach a data folder kept outside the website folder (sessions, uploads).
+func extraBasedir(p SitePaths) string {
+	if p.Data == p.Base {
+		return ""
+	}
+	return ":" + p.Data + "/tmp/"
+}
+
 // RenderFPMPool builds an isolated PHP-FPM pool running as the site's own Linux user.
 func RenderFPMPool(s spec.Site, p SitePaths, nginxUser string) string {
 	user := s.User
@@ -158,7 +166,7 @@ pm.max_children = 10
 pm.process_idle_timeout = 30s
 pm.max_requests = 500
 chdir = /
-php_admin_value[open_basedir] = %[5]s/
+php_admin_value[open_basedir] = %[5]s/%[8]s
 php_admin_value[upload_tmp_dir] = %[7]s/tmp
 php_admin_value[sys_temp_dir] = %[7]s/tmp
 php_admin_value[session.save_path] = %[7]s/tmp
@@ -166,7 +174,7 @@ php_admin_value[upload_max_filesize] = %[6]dM
 php_admin_value[post_max_size] = %[6]dM
 php_admin_value[error_log] = %[7]s/logs/php-error.log
 php_admin_flag[log_errors] = on
-`, s.Domain, user, p.FPMSock, nginxUser, p.Base, s.UploadMB, p.Data)
+`, s.Domain, user, p.FPMSock, nginxUser, p.Base, s.UploadMB, p.Data, extraBasedir(p))
 }
 
 // PlaceholderPage is the page a new app website's sample app serves.

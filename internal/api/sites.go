@@ -247,9 +247,9 @@ func (s *Server) createSite(w http.ResponseWriter, r *http.Request) {
 	x := &store.Site{Domain: in.Domain, Aliases: in.Aliases, Type: in.Type, Preset: in.Preset, PHPVersion: in.PHPVersion, ProxyURL: in.ProxyURL,
 		RuntimeVersion: in.RuntimeVersion, AppPort: in.AppPort, AppCommand: in.AppCommand, AppBuild: in.AppBuild, Env: in.Env,
 		Enabled: true, UploadMB: in.UploadMB, CategoryID: in.CategoryID, Note: strings.TrimSpace(in.Note), DocRoot: in.DocRoot, Flat: true}
-	// New websites serve their own folder; Laravel serves the project's public/.
+	// New websites serve their own folder unless another one is chosen.
 	if strings.Trim(strings.TrimSpace(x.DocRoot), "/") == "" {
-		x.DocRoot = map[bool]string{true: "public", false: "."}[x.Preset == "laravel"]
+		x.DocRoot = "."
 	}
 	if x.UploadMB == 0 {
 		x.UploadMB = 64
@@ -547,6 +547,33 @@ type certMode struct {
 var pendingCerts sync.Map // job id -> certMode
 
 // onJobDone updates records once the agent has finished a job.
+// siteDataMovedKey marks that websites made by 0.11.0-0.11.1 were re-applied, which moves
+// their .kp folder out of the website folder (to /www/sitedata).
+const siteDataMovedKey = "sites.data_moved"
+
+// moveSiteData re-applies those websites once.
+func (s *Server) moveSiteData(ctx context.Context) {
+	kv, err := s.store.Settings(ctx)
+	if err != nil || kv[siteDataMovedKey] != "" {
+		return
+	}
+	sites, err := s.store.ListSites(ctx, nil)
+	if err != nil {
+		return
+	}
+	for _, x := range sites {
+		if !x.Flat || x.Status != "active" && x.Status != "error" {
+			continue
+		}
+		s.openEnv(x)
+		if _, err := s.queueJob(ctx, nil, &x.ID, spec.ActionSiteApply, "Update website "+x.Domain, "", siteSpec(x)); err != nil {
+			slog.Error("move website data", "site", x.Domain, "err", err)
+			return
+		}
+	}
+	_ = s.store.SetSettings(ctx, map[string]string{siteDataMovedKey: "1"})
+}
+
 func (s *Server) onJobDone(ctx context.Context, j *store.Job, res protocol.JobResult) {
 	var siteID string
 	if j.SiteID != nil {

@@ -9,6 +9,20 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.12.0] - 2026-12-09
+
+### Changed
+- **The website folder stays truly empty**: the panel's data for new websites (PHP sessions, uploads and logs, cron logs, Go cache) moved from the hidden `.kp` folder to `/www/sitedata/<domain>`, outside the website folder. The website user's home folder moved there too, so shell history from the terminal no longer lands in the website folder. Websites created with 0.11.0-0.11.1 are moved automatically once after updating (their `.kp` folder is moved, not deleted).
+- **Document root is free**: it starts at the website folder itself for every application, Laravel included. In website settings, click the field to pick one of the website's folders (and its subfolders), or type any path.
+
+### Fixed
+- The starter `index.html` was not created when the website folder already existed (for example files kept from a deleted website). It is now written unless the folder already has an `index.html` or `index.php`, and the job log says when it is skipped.
+- The website settings form was reformatted by mistake in 0.11.1; its code style is restored.
+
+### Security
+- The panel never changes permissions through a symlink a website user placed in a folder it manages.
+- PHP's `open_basedir` covers only the website folder and its own temp folder in `/www/sitedata`.
+
 ## [0.11.1] - 2026-12-09
 
 ### Fixed

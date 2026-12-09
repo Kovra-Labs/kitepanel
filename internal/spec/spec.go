@@ -120,15 +120,19 @@ type Site struct {
 	StarterPage bool `json:"starter_page,omitempty"`
 }
 
-// SiteDataDir holds a website's logs/ and tmp/ (PHP sessions, uploads) and app caches.
+// SiteDataDir holds a website's logs/ and tmp/ (PHP sessions, uploads) and app caches:
+// outside the website folder for flat websites, so that folder stays as the user left it.
 func SiteDataDir(domain string, flat bool) string {
 	if flat {
-		return SiteBase(domain) + "/" + FlatDataDir
+		return SiteDataRoot + "/" + domain
 	}
 	return SiteBase(domain)
 }
 
-// FlatDataDir is the hidden panel folder of a flat website.
+// SiteDataRoot holds the data folders of flat websites (0711 root: no listing).
+const SiteDataRoot = "/www/sitedata"
+
+// FlatDataDir is where 0.11.0-0.11.1 kept a flat website's data, inside its folder.
 const FlatDataDir = ".kp"
 
 // DNSAuth lets certbot prove domain ownership through the DNS provider's API.
@@ -215,10 +219,6 @@ func (s *Site) Validate() error {
 	if s.DocRoot == "." && !s.Flat {
 		// Older websites keep logs/ and tmp/ (PHP sessions) in the website folder.
 		return errors.New("this website keeps logs and tmp in its folder: choose a folder such as public")
-	}
-	if s.DocRoot == "." && s.Type == "php" && s.Preset == "laravel" {
-		// The project root holds .env, storage/ and vendor/: only public/ may be served.
-		return errors.New("Laravel serves its public folder: set the document root to public")
 	}
 	if s.Flat && (s.DocRoot == FlatDataDir || strings.HasPrefix(s.DocRoot, FlatDataDir+"/")) {
 		return errors.New("document root cannot be the logs or tmp folder")

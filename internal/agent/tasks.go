@@ -466,6 +466,12 @@ func (e *Executor) CronSync(ctx context.Context, cs spec.CronSync) error {
 				return fmt.Errorf("job %s: website user missing; re-save the website first", c.ID)
 			}
 		}
+		// The job's log folder must exist, or cron skips the job.
+		if c.SiteID != "" && c.SiteFlat {
+			if err := e.ensureSiteData(c.SiteDomain, c.RunAs()); err != nil {
+				return fmt.Errorf("job %s: %w", c.ID, err)
+			}
+		}
 	}
 	if err := e.mkdirOwned(spec.CronLogRoot, 0o750, "root"); err != nil {
 		return err
