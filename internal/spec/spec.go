@@ -116,6 +116,9 @@ type Site struct {
 	// Flat websites keep their files in the website folder itself (no public/, app/, logs/,
 	// tmp/); the panel's data lives in the hidden .kp folder.
 	Flat bool `json:"flat,omitempty"`
+	// DockerAccess puts the website user in the docker group, so its terminal can run docker.
+	// Docker access is root access to the server: off by default, set by Docker admins.
+	DockerAccess bool `json:"docker_access,omitempty"`
 	// StarterPage writes a sample page or app into a new website (creation only).
 	StarterPage bool `json:"starter_page,omitempty"`
 }

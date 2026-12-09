@@ -169,7 +169,12 @@ func termUser(runAs string) (*syscall.Credential, string, string, error) {
 	if uid == 0 || gid == 0 {
 		return nil, "", "", errors.New("refusing a privileged user")
 	}
-	return &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid), Groups: []uint32{}}, u.HomeDir, runAs, nil
+	// Only the docker group is kept, when the website was given Docker access.
+	groups := []uint32{}
+	if g, ok := dockerMember(u); ok {
+		groups = append(groups, g)
+	}
+	return &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid), Groups: groups}, u.HomeDir, runAs, nil
 }
 
 // termDir checks the start folder: an existing absolute directory, else the home folder.

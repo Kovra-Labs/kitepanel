@@ -40,11 +40,12 @@ type Site struct {
 	DocRoot        string            `json:"doc_root"`
 	NginxConf      string            `json:"-"`
 	NginxCustom    bool              `json:"nginx_custom"`
-	Flat           bool              `json:"flat"` // files in the website folder itself, panel data in .kp/
+	Flat           bool              `json:"flat"`          // files in the website folder itself, panel data in /www/sitedata
+	DockerAccess   bool              `json:"docker_access"` // the site user is in the docker group
 	CreatedAt      int64             `json:"created_at"`
 }
 
-const siteCols = `id, domain, aliases, type, preset, php_version, proxy_url, runtime_version, app_port, app_command, app_build, app_env, ssl, force_https, enabled, upload_mb, category_id, note, status, ssl_expires_at, created_at, wildcard, ssl_dns, sys_user, error_pages, error_html, doc_root, nginx_conf, flat`
+const siteCols = `id, domain, aliases, type, preset, php_version, proxy_url, runtime_version, app_port, app_command, app_build, app_env, ssl, force_https, enabled, upload_mb, category_id, note, status, ssl_expires_at, created_at, wildcard, ssl_dns, sys_user, error_pages, error_html, doc_root, nginx_conf, flat, docker_access`
 
 func scanSite(row interface{ Scan(...any) error }) (*Site, error) {
 	x := &Site{}
@@ -54,7 +55,7 @@ func scanSite(row interface{ Scan(...any) error }) (*Site, error) {
 	var errHTML string
 	err := row.Scan(&x.ID, &x.Domain, &aliases, &x.Type, &x.Preset, &x.PHPVersion, &x.ProxyURL,
 		&x.RuntimeVersion, &x.AppPort, &x.AppCommand, &x.AppBuild, &x.AppEnvSealed, &x.SSL, &x.ForceHTTPS, &x.Enabled,
-		&x.UploadMB, &cat, &x.Note, &x.Status, &exp, &x.CreatedAt, &x.Wildcard, &x.SSLDNS, &x.SysUser, &x.ErrorPages, &errHTML, &x.DocRoot, &x.NginxConf, &x.Flat)
+		&x.UploadMB, &cat, &x.Note, &x.Status, &exp, &x.CreatedAt, &x.Wildcard, &x.SSLDNS, &x.SysUser, &x.ErrorPages, &errHTML, &x.DocRoot, &x.NginxConf, &x.Flat, &x.DockerAccess)
 	if err != nil {
 		return nil, notFound(err)
 	}
@@ -165,8 +166,8 @@ func (s *Store) CreateSite(ctx context.Context, x *Site) error {
 func (s *Store) UpdateSite(ctx context.Context, x *Site) error {
 	al, _ := json.Marshal(x.Aliases)
 	_, err := s.DB.ExecContext(ctx, `UPDATE sites SET aliases=?, type=?, preset=?, php_version=?, proxy_url=?, runtime_version=?, app_port=?, app_command=?, app_build=?, app_env=?,
-		ssl=?, force_https=?, enabled=?, upload_mb=?, category_id=?, note=?, doc_root=?, status='pending' WHERE id=?`,
-		string(al), x.Type, x.Preset, x.PHPVersion, x.ProxyURL, x.RuntimeVersion, x.AppPort, x.AppCommand, x.AppBuild, x.AppEnvSealed, x.SSL, x.ForceHTTPS, x.Enabled, x.UploadMB, x.CategoryID, x.Note, x.DocRoot, x.ID)
+		ssl=?, force_https=?, enabled=?, upload_mb=?, category_id=?, note=?, doc_root=?, docker_access=?, status='pending' WHERE id=?`,
+		string(al), x.Type, x.Preset, x.PHPVersion, x.ProxyURL, x.RuntimeVersion, x.AppPort, x.AppCommand, x.AppBuild, x.AppEnvSealed, x.SSL, x.ForceHTTPS, x.Enabled, x.UploadMB, x.CategoryID, x.Note, x.DocRoot, x.DockerAccess, x.ID)
 	return err
 }
 

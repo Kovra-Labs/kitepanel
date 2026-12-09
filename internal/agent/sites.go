@@ -13,6 +13,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -81,6 +82,7 @@ func (e *Executor) SiteApply(ctx context.Context, s spec.Site, issue bool) (json
 	if err := e.ensureSiteUser(ctx, s.User, home, nu); err != nil {
 		return nil, err
 	}
+	e.applyDockerAccess(ctx, s)
 	fresh := !fileExists(p.Base)
 	if err := e.ensureSiteDirs(s, p); err != nil {
 		return nil, err
@@ -145,6 +147,45 @@ func (e *Executor) SiteApply(ctx context.Context, s spec.Site, issue bool) (json
 	}
 	b, _ := json.Marshal(out)
 	return b, nil
+}
+
+// dockerMember returns the docker group id when u belongs to it.
+func dockerMember(u *user.User) (uint32, bool) {
+	g, err := user.LookupGroup("docker")
+	if err != nil {
+		return 0, false
+	}
+	ids, _ := u.GroupIds()
+	if !slices.Contains(ids, g.Gid) {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(g.Gid, 10, 32)
+	return uint32(n), err == nil && n != 0
+}
+
+// applyDockerAccess adds the website user to the docker group, or takes it out.
+// Docker access is root access to the server, so it is off unless a Docker admin turned it on.
+func (e *Executor) applyDockerAccess(ctx context.Context, s spec.Site) {
+	if _, err := user.LookupGroup("docker"); err != nil {
+		if s.DockerAccess {
+			e.Log("Docker is not installed: Docker access applies once it is installed and the website is saved again")
+		}
+		return
+	}
+	member := false
+	if u, err := user.Lookup(s.User); err == nil {
+		_, member = dockerMember(u)
+	}
+	switch {
+	case s.DockerAccess && (!member || e.DryRun):
+		if err := e.cmd(ctx, "gpasswd", "-a", s.User, "docker"); err != nil {
+			e.Log("could not give " + s.User + " Docker access: " + err.Error())
+		}
+	case !s.DockerAccess && member:
+		if err := e.cmd(ctx, "gpasswd", "-d", s.User, "docker"); err != nil {
+			e.Log("could not remove Docker access of " + s.User + ": " + err.Error())
+		}
+	}
 }
 
 func (e *Executor) ensureSiteUser(ctx context.Context, name, home, nginxUser string) error {

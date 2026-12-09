@@ -9,6 +9,15 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.15.0] - 2026-12-09
+
+### Added
+- **Allow Docker in the terminal** (website > Settings, Docker admins only, off by default): adds the website's Linux user to the `docker` group, so `docker` and `docker compose` work in the website's terminal (open a new terminal after saving). Turning it off removes the user from the group. Every change is in the audit log.
+
+### Security
+- Docker access is root access to the server: with this option, anyone who controls the website (a hacked PHP script, its cron jobs, its terminal) can take over the server. Turn it on only for trusted websites.
+- The website terminal keeps only the `docker` group, and only when the website was given Docker access; other supplementary groups are still dropped.
+
 ## [0.14.0] - 2026-12-09
 
 ### Changed

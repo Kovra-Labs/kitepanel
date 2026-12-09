@@ -114,13 +114,14 @@ type siteInput struct {
 	Note           string            `json:"note"`
 	DocRoot        string            `json:"doc_root"`
 	StarterPage    bool              `json:"starter_page"`
+	DockerAccess   *bool             `json:"docker_access"`
 }
 
 func siteSpec(x *store.Site) spec.Site {
 	return spec.Site{ID: x.ID, Domain: x.Domain, Aliases: x.Aliases, Type: x.Type, Preset: x.Preset, PHPVersion: x.PHPVersion,
 		ProxyURL: x.ProxyURL, SSL: x.SSL, ForceHTTPS: x.ForceHTTPS, Enabled: x.Enabled, UploadMB: x.UploadMB,
 		RuntimeVersion: x.RuntimeVersion, AppPort: x.AppPort, AppCommand: x.AppCommand, AppBuild: x.AppBuild, Env: x.Env, Wildcard: x.Wildcard, User: x.SysUser,
-		ErrorPages: x.ErrorPages, ErrorHTML: x.ErrorHTML, DocRoot: x.DocRoot, NginxConf: x.NginxConf, Flat: x.Flat}
+		ErrorPages: x.ErrorPages, ErrorHTML: x.ErrorHTML, DocRoot: x.DocRoot, NginxConf: x.NginxConf, Flat: x.Flat, DockerAccess: x.DockerAccess}
 }
 
 // App environment variables may hold secrets, so they are encrypted at rest.
@@ -313,6 +314,16 @@ func (s *Server) updateSite(w http.ResponseWriter, r *http.Request) {
 	if in.DocRoot != "" {
 		x.DocRoot = in.DocRoot
 	}
+	// Docker access is root access: only those trusted with Docker change it.
+	dockerChanged := false
+	if in.DockerAccess != nil && *in.DockerAccess != x.DockerAccess {
+		if !auth.Can(userFrom(r.Context()).Role, auth.PermDocker) {
+			writeErr(w, 403, "you may not change Docker access")
+			return
+		}
+		x.DockerAccess = *in.DockerAccess
+		dockerChanged = true
+	}
 	if code, err := s.checkSite(r.Context(), x); err != nil {
 		if code == 500 {
 			internalErr(w, r, err)
@@ -337,6 +348,9 @@ func (s *Server) updateSite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, "site.updated", x.Domain)
+	if dockerChanged {
+		s.audit(r, map[bool]string{true: "site.docker_access_on", false: "site.docker_access_off"}[x.DockerAccess], x.Domain)
+	}
 	x.Status = "pending"
 	writeJSON(w, 200, map[string]any{"site": x, "job": job})
 }

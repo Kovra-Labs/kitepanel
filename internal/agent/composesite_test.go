@@ -3,6 +3,7 @@ package agent
 import (
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -125,5 +126,21 @@ func TestComposeSiteApply(t *testing.T) {
 	}
 	if strings.Contains(all, "fpm/pool.d/kp-c.example.com.conf ---") {
 		t.Error("compose websites need no PHP")
+	}
+}
+
+// TestDockerAccess: the website user joins the docker group only when asked.
+func TestDockerAccess(t *testing.T) {
+	if _, err := user.LookupGroup("docker"); err != nil {
+		t.Skip("no docker group on this machine")
+	}
+	for _, on := range []bool{true, false} {
+		var log []string
+		e := &Executor{DryRun: true, Log: func(s string) { log = append(log, s) }}
+		e.applyDockerAccess(t.Context(), spec.Site{User: "kp-none", DockerAccess: on})
+		got := strings.Contains(strings.Join(log, "\n"), "gpasswd -a kp-none docker")
+		if got != on {
+			t.Errorf("docker_access=%v: gpasswd -a logged=%v", on, got)
+		}
 	}
 }

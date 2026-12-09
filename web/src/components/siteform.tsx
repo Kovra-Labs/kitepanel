@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Boxes, Code2, CornerLeftUp, FileCode2, Folder, Globe, Plus, Server as ServerIcon, Trash2 } from 'lucide-react'
 import { useApi } from '../lib/hooks'
+import { useAuth } from '../lib/auth'
 import type { Category, Server, Site, SiteType } from '../lib/types'
 import { Alert, Checkbox, Field, IconButton, Input, Select, Textarea, cx } from './ui'
 import { tt, useT } from '../lib/i18n'
@@ -21,6 +22,7 @@ export interface SiteFormValue {
   doc_root: string
   /** New layout: an empty document root means the website folder itself. */
   flat: boolean
+  docker_access: boolean
   category_id: string | null
   note: string
   enabled: boolean
@@ -44,6 +46,7 @@ export function siteToForm(s: Site): SiteFormValue {
     upload_mb: s.upload_mb,
     doc_root: s.doc_root === '.' ? '' : s.doc_root || 'public',
     flat: !!s.flat,
+    docker_access: !!s.docker_access,
     category_id: s.category_id,
     note: s.note,
     enabled: s.enabled,
@@ -69,6 +72,7 @@ export function emptySiteForm(server?: Server): SiteFormValue {
     upload_mb: 64,
     doc_root: '',
     flat: true,
+    docker_access: false,
     category_id: null,
     note: '',
     enabled: true,
@@ -202,6 +206,7 @@ export function SiteFields({
   siteId?: string
 }) {
   const tr = useT()
+  const canDocker = useAuth().can('docker.manage')
   const set = <K extends keyof SiteFormValue>(k: K, v: SiteFormValue[K]) => onChange({ ...value, [k]: v })
   const php = phpVersions(server)
   const www = value.domain && !value.domain.startsWith('www.') ? `www.${value.domain.trim()}` : ''
@@ -339,6 +344,16 @@ export function SiteFields({
             <Input id="site-note" value={value.note} maxLength={500} onChange={(e) => set('note', e.target.value)} />
           </Field>
           <Checkbox label={tr('Website enabled')} description={tr('When disabled, visitors see a 503 page and nothing else is served.')} checked={value.enabled} onChange={(e) => set('enabled', e.target.checked)} />
+          {canDocker && (
+            <div className={cx('rounded-lg border p-3', value.docker_access ? 'border-danger bg-danger-soft' : 'border-border')}>
+              <Checkbox
+                label={tr('Allow Docker in the terminal')}
+                description={tr('Adds the website user to the docker group, so docker and docker compose work in its terminal (open a new terminal after saving). Docker access is root access to the whole server: anyone who controls this website, including a hacked script, can take over the server.')}
+                checked={value.docker_access}
+                onChange={(e) => set('docker_access', e.target.checked)}
+              />
+            </div>
+          )}
         </>
       )}
     </div>

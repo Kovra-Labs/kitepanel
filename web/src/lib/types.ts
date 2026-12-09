@@ -192,6 +192,7 @@ export interface Site {
   nginx_custom?: boolean
   /** Files live in the website folder itself; the panel's data is in .kp/. */
   flat?: boolean
+  docker_access?: boolean
   created_at: number
 }
 
