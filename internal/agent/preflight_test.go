@@ -10,6 +10,7 @@ import (
 
 	"github.com/kitepanel/kitepanel/internal/catalog"
 	"github.com/kitepanel/kitepanel/internal/protocol"
+	"github.com/kitepanel/kitepanel/internal/spec"
 )
 
 func noApps(context.Context) []protocol.InstalledApp { return nil }
@@ -198,5 +199,41 @@ func TestMySQLOtherBranch(t *testing.T) {
 	set(map[string]string{"mysql-community-client": "8.4.13.1-1ubuntu26.04"})
 	if mysqlOtherBranch(context.Background(), "9.7") == nil {
 		t.Fatal("8.4 packages must block 9.7")
+	}
+}
+
+// A my.cnf written by another panel after the install blocks starts and config changes with
+// its reason, instead of a bare "systemctl start failed"; stopping still works.
+func TestServiceControlForeignMyCnf(t *testing.T) {
+	old := foreignMyCnf
+	defer func() { foreignMyCnf = old }()
+	foreignMyCnf = filepath.Join(t.TempDir(), "my.cnf")
+	os.WriteFile(foreignMyCnf, []byte("[mysqld]\ndatadir = /www/server/data\n"), 0o644)
+
+	var log []string
+	e := &Executor{DryRun: true, Log: func(s string) { log = append(log, s) }}
+	ctx := context.Background()
+	for _, op := range []string{"start", "restart", "reload"} {
+		err := e.ServiceControl(ctx, spec.Service{App: "mariadb", Version: "11.8", Op: op})
+		if err == nil || !strings.Contains(err.Error(), "/www/server/data") {
+			t.Fatalf("%s: %v", op, err)
+		}
+	}
+	if len(log) != 0 {
+		t.Fatalf("systemctl ran: %q", log)
+	}
+	if err := e.ServiceControl(ctx, spec.Service{App: "mariadb", Version: "11.8", Op: "stop"}); err != nil {
+		t.Fatalf("stop must not be blocked: %v", err)
+	}
+	if err := e.AppConfig(ctx, spec.AppConfig{App: "mariadb", Version: "11.8", Values: map[string]string{}}); err == nil ||
+		!strings.Contains(err.Error(), "my.cnf") {
+		t.Fatalf("config: %v", err)
+	}
+	if myCnfConflict("redis") != nil {
+		t.Fatal("other apps are not affected")
+	}
+	os.Remove(foreignMyCnf)
+	if err := e.ServiceControl(ctx, spec.Service{App: "mariadb", Version: "11.8", Op: "start"}); err != nil {
+		t.Fatalf("no file: %v", err)
 	}
 }

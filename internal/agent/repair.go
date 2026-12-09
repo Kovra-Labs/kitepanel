@@ -110,6 +110,16 @@ func journalTail(ctx context.Context, unit string, n int) []string {
 	return tail(out, n)
 }
 
+// logJournal copies a failed unit's last log lines into the job log, where the cause shows.
+func (e *Executor) logJournal(ctx context.Context, unit string) {
+	if e.DryRun {
+		return
+	}
+	for _, l := range journalTail(ctx, unit, 15) {
+		e.Log("  " + l)
+	}
+}
+
 // repairServices checks every service of installed software and of app websites.
 // It returns the units it looked at.
 func (e *Executor) repairServices(ctx context.Context, r *repairReport, sites []spec.Site) map[string]bool {
@@ -154,6 +164,10 @@ func (e *Executor) repairService(ctx context.Context, r *repairReport, name stri
 	active, enabled := serviceState(ctx, name)
 	switch {
 	case active == "active" || active == "reloading" || active == "activating":
+		if err := myCnfConflict(name); err != nil {
+			r.add(spec.RepairItem{Area: "services", Name: name, Status: spec.RepairWarn, Detail: "running, but its next restart will fail: " + err.Error()})
+			return
+		}
 		r.add(spec.RepairItem{Area: "services", Name: name, Status: spec.RepairOK, Detail: "running"})
 		return
 	case active != "failed" && enabled != "enabled":
@@ -161,6 +175,11 @@ func (e *Executor) repairService(ctx context.Context, r *repairReport, name stri
 		return
 	}
 	logs := journalTail(ctx, name, 20)
+	// Restarting would fail the same way: the fix is moving the other panel's file.
+	if err := myCnfConflict(name); err != nil {
+		r.add(spec.RepairItem{Area: "services", Name: name, Status: spec.RepairFail, Detail: err.Error() + ". It was not restarted", Log: logs})
+		return
+	}
 	if t := configTest(name); t != nil && haveCmd(t[0]) {
 		if out, err := output(ctx, t[0], t[1:]...); err != nil {
 			r.add(spec.RepairItem{Area: "services", Name: name, Status: spec.RepairFail,

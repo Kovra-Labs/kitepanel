@@ -9,6 +9,15 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.7.2] - 2026-12-09
+
+### Added
+- Line numbers in the file editor (Files) and in the app configuration file editor (App Store). Long lines no longer wrap, so the numbers stay aligned; scroll sideways to read them.
+
+### Fixed
+- MariaDB or MySQL stopped starting ("systemctl start mariadb failed") when another control panel (BT/aaPanel) wrote `/etc/my.cnf` after the install, pointing the server to that panel's data folder. Starting, restarting or reloading the database, saving its settings and Repair now stop with a clear message and the command to move the file away, instead of a bare failure. Repair also warns while the server still runs, since its next restart would fail.
+- When a service fails to start or restart, the job log now shows the last lines of its system log, so the real cause is visible in the panel.
+
 ## [0.7.1] - 2026-12-09
 
 ### Fixed

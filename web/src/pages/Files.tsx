@@ -29,7 +29,7 @@ import { useApi, useDocumentTitle } from '../lib/hooks'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import { bytes, dateTime } from '../lib/format'
 import type { Job } from '../lib/types'
-import { ActionMenu, Alert, Button, Card, Checkbox, ConfirmModal, EmptyState, Field, IconButton, Input, Modal, PageHeader, Select, cx, useToast } from '../components/ui'
+import { ActionMenu, Alert, Button, Card, Checkbox, CodeArea, ConfirmModal, EmptyState, Field, IconButton, Input, Modal, PageHeader, Select, cx, useToast } from '../components/ui'
 import { DataTable, type Column } from '../components/datatable'
 import { tt, useT } from '../lib/i18n'
 import { useFileTabs } from '../lib/filetabs'
@@ -132,10 +132,9 @@ function Editor({ scope, path, onClose, onSaved }: { scope: Scope; path: string;
       {res.data?.binary && <Alert tone="info">{tr('This is a binary file. Download it instead.')}</Alert>}
       {res.data?.too_large && <Alert tone="info">{tr('This file is {n1}; the editor opens files up to 5 MB. Download it instead.', { n1: bytes(res.data.size) })}</Alert>}
       {readable && (
-        <textarea
+        <CodeArea
           aria-label={tr('File contents')}
-          spellCheck={false}
-          className="h-[60vh] w-full resize-none rounded-lg border border-border bg-[#0f1020] p-3 font-mono text-xs leading-relaxed text-[#d6d7ec] outline-none focus:border-primary"
+          className="h-[60vh]"
           value={value}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {

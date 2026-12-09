@@ -220,6 +220,9 @@ func (e *Executor) withRollback(ctx context.Context, path string, data []byte, m
 	}
 	if len(apply) > 0 {
 		if err := e.cmd(ctx, apply[0], apply[1:]...); err != nil {
+			if apply[0] == "systemctl" {
+				e.logJournal(ctx, apply[len(apply)-1])
+			}
 			restore()
 			_ = e.cmd(ctx, apply[0], apply[1:]...)
 			return fmt.Errorf("%s failed, previous config restored", strings.Join(apply, " "))

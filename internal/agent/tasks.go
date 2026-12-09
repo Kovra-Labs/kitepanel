@@ -189,12 +189,18 @@ func (e *Executor) ServiceControl(ctx context.Context, s spec.Service) error {
 	if err != nil {
 		return err
 	}
+	if s.Op != "stop" {
+		if err := myCnfConflict(s.App); err != nil {
+			return err
+		}
+	}
 	op := s.Op
 	if op == "reload" {
 		op = "reload-or-restart"
 	}
 	if err := e.cmd(ctx, "systemctl", op, name); err != nil {
-		return fmt.Errorf("systemctl %s %s failed", s.Op, name)
+		e.logJournal(ctx, name)
+		return fmt.Errorf("systemctl %s %s failed: the job log shows why", s.Op, name)
 	}
 	if s.Op == "start" {
 		_ = e.cmd(ctx, "systemctl", "enable", name)
@@ -211,6 +217,9 @@ func (e *Executor) AppConfig(ctx context.Context, c spec.AppConfig) error {
 		return errors.New("this app has no settings")
 	}
 	if err := app.Validate(c.Version, nil); err != nil {
+		return err
+	}
+	if err := myCnfConflict(c.App); err != nil {
 		return err
 	}
 	cfg := app.Config

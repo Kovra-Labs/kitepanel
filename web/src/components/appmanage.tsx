@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { ArrowLeft, FileCode2, Play, RefreshCw, RotateCcw, RotateCw, SlidersHorizontal, Square, Trash2 } from 'lucide-react'
 import { api, errorMessage } from '../lib/api'
 import type { AppConfig, Catalog, CatalogApp, InstalledApp, Server } from '../lib/types'
-import { Alert, Badge, Button, cx, Field, Input, Loading, Modal, Select, useToast } from './ui'
+import { Alert, Badge, Button, CodeArea, cx, Field, Input, Loading, Modal, Select, useToast } from './ui'
 import { tt, useT } from '../lib/i18n'
 
 function ServiceBadge({ status }: { status?: string }) {
@@ -187,10 +187,9 @@ function ConfigFiles({ app, version, onBack, onJob }: { app: CatalogApp; version
           {orig === null ? (
             !error && <Loading />
           ) : (
-            <textarea
+            <CodeArea
               aria-label={t('Contents of {path}', { path })}
-              spellCheck={false}
-              className="h-[50vh] w-full resize-y rounded-lg border border-border bg-[#0f1020] p-3 font-mono text-xs leading-relaxed text-[#d6d7ec] outline-none focus:border-primary"
+              className="h-[50vh] resize-y"
               value={text}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => {

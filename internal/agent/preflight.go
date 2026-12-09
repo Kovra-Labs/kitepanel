@@ -41,6 +41,15 @@ func preflight(ctx context.Context, app *catalog.App) error {
 	if err := foreignDataDir(app.ID); err != nil {
 		return err
 	}
+	return myCnfConflict(app.ID)
+}
+
+// myCnfConflict reports a foreign /etc/my.cnf for MariaDB and MySQL: it can appear after the
+// install (another panel writes it) and makes every later start fail on that panel's datadir.
+func myCnfConflict(appID string) error {
+	if appID != "mariadb" && appID != "mysql" {
+		return nil
+	}
 	f, err := os.Open(foreignMyCnf)
 	if err != nil {
 		return nil
