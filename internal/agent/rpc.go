@@ -58,7 +58,7 @@ func NewRPC(dryRun bool) *RPC {
 		protocol.ReqDockerInspect: dockerInspect, protocol.ReqDockerLogs: dockerLogs, protocol.ReqDockerImages: dockerImages,
 		protocol.ReqDockerImageRemove: dockerImageRemove, protocol.ReqDockerVolumes: dockerVolumes, protocol.ReqDockerVolumeRemove: dockerVolumeRemove,
 		protocol.ReqDockerNetworks: dockerNetworks, protocol.ReqDockerNetworkRemove: dockerNetworkRemove, protocol.ReqDockerProjects: dockerProjects,
-		protocol.ReqDockerProjectGet: projectGet, protocol.ReqDockerProjectSave: projectSave,
+		protocol.ReqDockerProjectGet: projectGet,
 	} {
 		r.handlers[kind] = r.docker(fn)
 	}

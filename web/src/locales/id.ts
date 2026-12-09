@@ -1680,6 +1680,10 @@ const id: Record<string, string> = {
   'Last 300 lines of every container.': '300 baris terakhir dari setiap container.',
   'you may not run Docker projects': 'Anda tidak diizinkan menjalankan project Docker',
   'Docker is not installed: install it from the App Store': 'Docker belum terpasang: pasang dari App Store',
+  'Monitor containers, read their logs and remove them. Run containers with a Docker Compose website.': 'Pantau container, baca log-nya, dan hapus. Jalankan container lewat website Docker Compose.',
+  'Website (see its App tab)': 'Website (lihat tab App-nya)',
+  'Running Compose projects. To run a project, create a Docker Compose website: its folder holds compose.yaml.': 'Project Compose yang berjalan. Untuk menjalankan project, buat website Docker Compose: foldernya berisi compose.yaml.',
+  'Create a Docker Compose website to run one.': 'Buat website Docker Compose untuk menjalankannya.',
 }
 
 export default id

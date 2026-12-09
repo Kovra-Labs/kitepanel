@@ -33,10 +33,11 @@ func (s *Server) dockerGet(kind string) http.HandlerFunc {
 	}
 }
 
-func (s *Server) dockerContainerAction(w http.ResponseWriter, r *http.Request) {
-	id, action := r.PathValue("id"), r.PathValue("action")
-	if s.dockerCall(w, r, protocol.ReqDockerAction, map[string]any{"id": id, "action": action}) {
-		s.audit(r, "docker.container."+action, id)
+// The Docker page monitors and deletes only: containers are run by Docker Compose websites.
+func (s *Server) dockerContainerRemove(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if s.dockerCall(w, r, protocol.ReqDockerAction, map[string]any{"id": id, "action": "remove"}) {
+		s.audit(r, "docker.container.remove", id)
 	}
 }
 
@@ -46,24 +47,6 @@ func (s *Server) dockerRemove(kind, what string) http.HandlerFunc {
 		if s.dockerCall(w, r, kind, map[string]any{"id": id}) {
 			s.audit(r, "docker."+what+".remove", id)
 		}
-	}
-}
-
-func (s *Server) dockerProjectSave(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		File string `json:"file"`
-		Env  string `json:"env"`
-	}
-	if !readJSONLimit(w, r, &in, 512<<10) {
-		return
-	}
-	name := r.PathValue("name")
-	if !spec.ValidComposeName(name) {
-		writeErr(w, 400, "project names use a-z, 0-9, - and _ (max 48)")
-		return
-	}
-	if s.dockerCall(w, r, protocol.ReqDockerProjectSave, map[string]any{"name": name, "file": in.File, "env": in.Env}) {
-		s.audit(r, "docker.project.save", name)
 	}
 }
 
@@ -82,30 +65,15 @@ func (s *Server) dockerJob(j spec.DockerJob, title, auditAction, target string, 
 	writeJSON(w, 202, job)
 }
 
-func (s *Server) dockerProjectOp(w http.ResponseWriter, r *http.Request) {
+func (s *Server) dockerProjectDelete(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Volumes bool `json:"volumes"`
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
-	name, op := r.PathValue("name"), r.PathValue("op")
-	titles := map[string]string{"up": "Start", "down": "Stop", "pull": "Pull images for", "restart": "Restart", "delete": "Delete"}
-	if titles[op] == "" {
-		writeErr(w, 404, "unknown operation")
-		return
-	}
-	s.dockerJob(spec.DockerJob{Op: "compose_" + op, Project: name, Volumes: in.Volumes}, titles[op]+" project "+name, "docker.project."+op, name, w, r)
-}
-
-func (s *Server) dockerPull(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Image string `json:"image"`
-	}
-	if !readJSON(w, r, &in) {
-		return
-	}
-	s.dockerJob(spec.DockerJob{Op: "pull", Image: in.Image}, "Pull "+in.Image, "docker.image.pull", in.Image, w, r)
+	name := r.PathValue("name")
+	s.dockerJob(spec.DockerJob{Op: "compose_delete", Project: name, Volumes: in.Volumes}, "Delete project "+name, "docker.project.delete", name, w, r)
 }
 
 func (s *Server) dockerPrune(w http.ResponseWriter, r *http.Request) {

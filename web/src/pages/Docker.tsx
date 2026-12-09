@@ -1,13 +1,13 @@
 import { useCallback, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
-import { Box, Download, Eraser, FileCode, Pause, Play, Plus, RefreshCw, RotateCw, ScrollText, Square, Trash2 } from 'lucide-react'
+import { Box, Eraser, RefreshCw, ScrollText, Trash2 } from 'lucide-react'
 import { api, errorMessage } from '../lib/api'
 import { useBranding } from '../lib/branding'
 import { useApi, useDocumentTitle } from '../lib/hooks'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import { bytes, ago } from '../lib/format'
 import type { Job } from '../lib/types'
-import { Alert, Badge, Button, Card, CardHeader, Checkbox, ConfirmModal, EmptyState, Field, IconButton, Input, Loading, Modal, PageHeader, Tabs, Textarea, cx, useToast } from '../components/ui'
+import { Alert, Badge, Button, Card, CardHeader, Checkbox, ConfirmModal, EmptyState, IconButton, Loading, Modal, PageHeader, Tabs, cx, useToast } from '../components/ui'
 import { DataTable, type Column } from '../components/datatable'
 import { tt, useT } from '../lib/i18n'
 
@@ -64,14 +64,6 @@ interface Project {
 type Tab = 'containers' | 'compose' | 'images' | 'volumes' | 'networks'
 
 const stateTone = (s: string) => (s === 'running' ? 'ok' : s === 'paused' || s === 'restarting' ? 'warn' : s === 'dead' ? 'danger' : 'neutral')
-
-const sampleCompose = `services:
-  app:
-    image: nginx:1.27-alpine
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:8080:80"   # bind to localhost, then proxy a website to it
-`
 
 /** Tracks queued jobs and reloads when they finish. */
 function useJobs(onDone: () => void) {
@@ -146,7 +138,6 @@ function Containers() {
   const act = useAction(list.reload)
   const [logs, setLogs] = useState<string | null>(null)
   const [remove, setRemove] = useState<Container | null>(null)
-  const call = (c: Container, a: string) => act(() => api.post(`/docker/containers/${encodeURIComponent(c.id)}/${a}`))
   const cols: Column<Container>[] = [
     {
       key: 'name',
@@ -169,23 +160,6 @@ function Containers() {
       align: 'right',
       cell: (c) => (
         <span className="inline-flex gap-0.5">
-          {c.state === 'running' ? (
-            <>
-              <IconButton label={t('Stop {name}', { name: c.name })} onClick={() => call(c, 'stop')}>
-                <Square className="size-4" />
-              </IconButton>
-              <IconButton label={t('Pause {name}', { name: c.name })} onClick={() => call(c, 'pause')}>
-                <Pause className="size-4" />
-              </IconButton>
-            </>
-          ) : (
-            <IconButton label={t('Start {name}', { name: c.name })} onClick={() => call(c, c.state === 'paused' ? 'unpause' : 'start')}>
-              <Play className="size-4" />
-            </IconButton>
-          )}
-          <IconButton label={t('Restart {name}', { name: c.name })} onClick={() => call(c, 'restart')}>
-            <RotateCw className="size-4" />
-          </IconButton>
           <IconButton label={t('Logs of {name}', { name: c.name })} onClick={() => setLogs(c.id)}>
             <ScrollText className="size-4" />
           </IconButton>
@@ -200,7 +174,7 @@ function Containers() {
     <Card>
       <CardHeader
         title={t('Containers')}
-        description={t('Create containers with a Compose project; manage any container here.')}
+        description={t('Monitor containers, read their logs and remove them. Run containers with a Docker Compose website.')}
         actions={
           <IconButton label={t('Refresh')} onClick={list.reload}>
             <RefreshCw className={cx('size-4', list.loading && 'animate-spin')} />
@@ -223,105 +197,14 @@ function Containers() {
   )
 }
 
-function ProjectEditor({ name, onClose, onSaved }: { name: string | null; onClose: () => void; onSaved: (name: string, start: boolean) => void }) {
-  const tr = useT()
-  const existing = useApi<{ file: string; env: string; dir: string }>(name ? `/docker/projects/${name}` : null)
-  const [pname, setPname] = useState(name ?? '')
-  const [file, setFile] = useState<string | null>(name ? null : sampleCompose)
-  const [env, setEnv] = useState<string | null>(name ? null : '')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const [warning, setWarning] = useState('')
-  const fileVal = file ?? existing.data?.file ?? ''
-  const envVal = env ?? existing.data?.env ?? ''
-  const save = async (start: boolean) => {
-    setBusy(true)
-    setError('')
-    setWarning('')
-    try {
-      const r = await api.put<{ warning?: string }>(`/docker/projects/${pname.trim()}`, { file: fileVal, env: envVal })
-      if (r.warning) {
-        setWarning(r.warning)
-        return
-      }
-      onSaved(pname.trim(), start)
-    } catch (e) {
-      setError(errorMessage(e))
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <Modal
-      open
-      size="lg"
-      onClose={onClose}
-      title={name ? tr('Edit {name}', { name }) : tr('New Compose project')}
-      description={tr('Saved to /opt/kitepanel/compose/{v0}/compose.yaml. Only root can read these files.', { v0: pname || '<name>' })}
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose}>
-            {tr('Cancel')}
-          </Button>
-          <Button variant="secondary" loading={busy} disabled={!pname.trim() || !fileVal.trim()} onClick={() => save(false)}>
-            {tr('Save')}
-          </Button>
-          <Button loading={busy} disabled={!pname.trim() || !fileVal.trim()} onClick={() => save(true)}>
-            {tr('Save & start')}
-          </Button>
-        </>
-      }
-    >
-      <div className="space-y-4">
-        {error && <Alert>{error}</Alert>}
-        {warning && <Alert tone="warn">{warning}</Alert>}
-        {existing.error && <Alert>{existing.error}</Alert>}
-        {!name && (
-          <Field label={tr('Project name')} htmlFor="pj-name" hint={tr('Lowercase letters, digits, - and _.')}>
-            <Input id="pj-name" className="font-mono text-[13px]" value={pname} maxLength={48} onChange={(e) => setPname(e.target.value.toLowerCase())} />
-          </Field>
-        )}
-        {name && existing.loading && !existing.data ? (
-          <Loading />
-        ) : (
-          <>
-            <Field label="compose.yaml" htmlFor="pj-file">
-              <Textarea
-                id="pj-file"
-                spellCheck={false}
-                className="h-72 font-mono text-xs"
-                value={fileVal}
-                onChange={(e) => setFile(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Tab') {
-                    e.preventDefault()
-                    const t = e.currentTarget
-                    const a = t.selectionStart
-                    setFile(fileVal.slice(0, a) + '  ' + fileVal.slice(t.selectionEnd))
-                    requestAnimationFrame(() => t.setSelectionRange(a + 2, a + 2))
-                  }
-                }}
-              />
-            </Field>
-            <Field label={tr('.env (optional)')} htmlFor="pj-env" hint={tt('KEY=value per line; referenced as ${KEY} in compose.yaml.')}>
-              <Textarea id="pj-env" spellCheck={false} className="h-24 font-mono text-xs" value={envVal} onChange={(e) => setEnv(e.target.value)} />
-            </Field>
-          </>
-        )}
-      </div>
-    </Modal>
-  )
-}
-
 function Compose() {
   const t = useT()
   const list = useApi<Project[]>('/docker/projects')
   const queue = useJobs(list.reload)
   const act = useAction(list.reload)
-  const [edit, setEdit] = useState<string | null | undefined>(undefined)
   const [del, setDel] = useState<Project | null>(null)
   const [delVolumes, setDelVolumes] = useState(false)
-  const op = (p: string, o: string, body: object = {}) => act(() => queue(`/docker/projects/${p}/${o}`, body))
+  const remove = (p: string, body: object) => act(() => queue(`/docker/projects/${p}/delete`, body))
   const cols: Column<Project>[] = [
     {
       key: 'name',
@@ -346,28 +229,11 @@ function Compose() {
       align: 'right',
       cell: (p) =>
         p.managed ? (
-          <span className="inline-flex gap-0.5">
-            <IconButton label={t('Edit {name}', { name: p.name })} onClick={() => setEdit(p.name)}>
-              <FileCode className="size-4" />
-            </IconButton>
-            <IconButton label={t('Start {name}', { name: p.name })} onClick={() => op(p.name, 'up')}>
-              <Play className="size-4" />
-            </IconButton>
-            <IconButton label={t('Stop {name}', { name: p.name })} onClick={() => op(p.name, 'down')}>
-              <Square className="size-4" />
-            </IconButton>
-            <IconButton label={t('Restart {name}', { name: p.name })} onClick={() => op(p.name, 'restart')}>
-              <RotateCw className="size-4" />
-            </IconButton>
-            <IconButton label={t('Pull images for {name}', { name: p.name })} onClick={() => op(p.name, 'pull')}>
-              <Download className="size-4" />
-            </IconButton>
-            <IconButton label={t('Delete {name}', { name: p.name })} onClick={() => setDel(p)}>
-              <Trash2 className="size-4" />
-            </IconButton>
-          </span>
+          <IconButton label={t('Delete {name}', { name: p.name })} onClick={() => setDel(p)}>
+            <Trash2 className="size-4" />
+          </IconButton>
         ) : (
-          <span className="text-xs text-subtle">{t('Managed outside the panel')}</span>
+          <span className="text-xs text-subtle">{p.name.startsWith('kp_') ? t('Website (see its App tab)') : t('Managed outside the panel')}</span>
         ),
     },
   ]
@@ -375,29 +241,13 @@ function Compose() {
     <Card>
       <CardHeader
         title={t('Compose projects')}
-        description={t('Each project is a compose.yaml run with docker compose. Bind ports to 127.0.0.1 and put a proxy website in front.')}
-        actions={
-          <Button size="sm" icon={<Plus className="size-4" />} onClick={() => setEdit(null)}>
-            {t('New project')}
-          </Button>
-        }
+        description={t('Running Compose projects. To run a project, create a Docker Compose website: its folder holds compose.yaml.')}
       />
       {list.error && <div className="p-4"><Alert>{list.error}</Alert></div>}
       {list.data && list.data.length === 0 ? (
-        <EmptyState icon={<Box className="size-5" />} title={t('No projects yet')} description={t('Create one from a compose.yaml.')} />
+        <EmptyState icon={<Box className="size-5" />} title={t('No projects yet')} description={t('Create a Docker Compose website to run one.')} />
       ) : (
-        <DataTable rows={list.data ?? []} columns={cols} rowKey={(p) => p.name} onRowClick={(p) => setEdit(p.name)} loading={list.loading} />
-      )}
-      {edit !== undefined && (
-        <ProjectEditor
-          name={edit}
-          onClose={() => setEdit(undefined)}
-          onSaved={(n, start) => {
-            setEdit(undefined)
-            if (start) op(n, 'up')
-            else list.reload()
-          }}
-        />
+        <DataTable rows={list.data ?? []} columns={cols} rowKey={(p) => p.name} loading={list.loading} />
       )}
       <ConfirmModal
         open={!!del}
@@ -414,7 +264,7 @@ function Compose() {
           setDel(null)
           setDelVolumes(false)
         }}
-        onConfirm={() => (del ? op(del.name, 'delete', { volumes: delVolumes }) : undefined)}
+        onConfirm={() => (del ? remove(del.name, { volumes: delVolumes }) : undefined)}
       />
     </Card>
   )
@@ -425,7 +275,6 @@ function Images() {
   const list = useApi<Image[]>('/docker/images')
   const queue = useJobs(list.reload)
   const act = useAction(list.reload)
-  const [image, setImage] = useState('')
   const [del, setDel] = useState<Image | null>(null)
   const [prune, setPrune] = useState(false)
   const [pruneVolumes, setPruneVolumes] = useState(false)
@@ -453,27 +302,15 @@ function Images() {
   ]
   return (
     <div className="space-y-6">
-      <Card className="p-5">
-        <form
-          className="flex flex-wrap items-end gap-3"
-          onSubmit={(e) => {
-            e.preventDefault()
-            act(() => queue('/docker/pull', { image: image.trim() })).then(() => setImage(''))
-          }}
-        >
-          <Field label={t('Pull an image')} htmlFor="pull" hint={t('e.g. nginx:1.27-alpine or ghcr.io/owner/app:tag')}>
-            <Input id="pull" className="w-full font-mono text-[13px] sm:w-96" value={image} onChange={(e) => setImage(e.target.value)} />
-          </Field>
-          <Button type="submit" icon={<Download className="size-4" />} disabled={!image.trim()}>
-            {t('Pull')}
-          </Button>
-          <Button type="button" variant="secondary" className="sm:ml-auto" icon={<Eraser className="size-4" />} onClick={() => setPrune(true)}>
-            {t('Clean up')}
-          </Button>
-        </form>
-      </Card>
       <Card>
-        <CardHeader title={t('Images')} />
+        <CardHeader
+          title={t('Images')}
+          actions={
+            <Button size="sm" variant="secondary" icon={<Eraser className="size-4" />} onClick={() => setPrune(true)}>
+              {t('Clean up')}
+            </Button>
+          }
+        />
         {list.error && <div className="p-4"><Alert>{list.error}</Alert></div>}
         <DataTable rows={list.data ?? []} columns={cols} rowKey={(i) => i.id} loading={list.loading} empty={t('No images.')} />
       </Card>

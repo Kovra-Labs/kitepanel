@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -263,22 +262,14 @@ func dockerContainers(ctx context.Context, _ dockerReq) (any, error) {
 	return out, nil
 }
 
-var containerActions = []string{"start", "stop", "restart", "pause", "unpause", "kill", "remove"}
+// containerActions: the Docker page only deletes; containers are run by Compose websites.
+var containerActions = []string{"remove"}
 
 func dockerAction(ctx context.Context, q dockerReq) (any, error) {
 	if q.ID == "" || !slices.Contains(containerActions, q.Action) {
 		return nil, userErr("invalid action")
 	}
-	path := "/containers/" + url.PathEscape(q.ID)
-	var err error
-	switch q.Action {
-	case "remove":
-		err = dockerDo(ctx, "DELETE", path, url.Values{"force": {"1"}}, nil)
-	case "stop", "restart":
-		err = dockerDo(ctx, "POST", path+"/"+q.Action, url.Values{"t": {"10"}}, nil)
-	default:
-		err = dockerDo(ctx, "POST", path+"/"+q.Action, nil, nil)
-	}
+	err := dockerDo(ctx, "DELETE", "/containers/"+url.PathEscape(q.ID), url.Values{"force": {"1"}}, nil)
 	return map[string]any{"ok": err == nil}, err
 }
 
@@ -567,45 +558,6 @@ func projectGet(_ context.Context, q dockerReq) (any, error) {
 	return map[string]any{"name": q.Name, "file": string(file), "env": string(env), "dir": filepath.Join(spec.ComposeRoot, q.Name)}, nil
 }
 
-// projectSave writes compose.yaml and .env, then asks Compose to validate them.
-func projectSave(ctx context.Context, q dockerReq) (any, error) {
-	if !spec.ValidComposeName(q.Name) {
-		return nil, userErr("project names use a-z, 0-9, - and _")
-	}
-	if len(q.File) == 0 || len(q.File) > 256<<10 || len(q.Env) > 64<<10 {
-		return nil, userErr("compose file must be 1 byte to 256 KB")
-	}
-	dir := composeDir(q.Name)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
-	}
-	write := func(name, body string, mode os.FileMode) error {
-		tmp := filepath.Join(dir, "."+name+".tmp")
-		if err := os.WriteFile(tmp, []byte(body), mode); err != nil {
-			return err
-		}
-		return os.Rename(tmp, filepath.Join(dir, name))
-	}
-	if err := write("compose.yaml", q.File, 0o600); err != nil {
-		return nil, err
-	}
-	if err := write(".env", q.Env, 0o600); err != nil {
-		return nil, err
-	}
-	if fsSandbox != "" {
-		return map[string]any{"ok": true}, nil
-	}
-	c := exec.CommandContext(ctx, "docker", "compose", "--project-directory", dir, "-p", q.Name, "config", "--quiet")
-	if out, err := c.CombinedOutput(); err != nil {
-		msg := strings.TrimSpace(string(out))
-		if len(msg) > 600 {
-			msg = msg[:600]
-		}
-		return map[string]any{"ok": true, "warning": "saved, but Compose reports a problem: " + msg}, nil
-	}
-	return map[string]any{"ok": true}, nil
-}
-
 // DockerRun executes a docker.job.
 func (e *Executor) DockerRun(ctx context.Context, j spec.DockerJob) error {
 	if err := j.Validate(); err != nil {
@@ -622,27 +574,15 @@ func (e *Executor) DockerRun(ctx context.Context, j spec.DockerJob) error {
 		return e.cmd(ctx, "docker", append([]string{"compose", "--project-directory", dir, "-p", j.Project}, args...)...)
 	}
 	switch j.Op {
-	case "pull":
-		return e.cmd(ctx, "docker", "pull", j.Image)
-	case "compose_up":
-		return compose("up", "-d", "--remove-orphans")
-	case "compose_pull":
-		return compose("pull")
-	case "compose_restart":
-		return compose("restart")
-	case "compose_down", "compose_delete":
+	case "compose_delete":
 		args := []string{"down", "--remove-orphans"}
 		if j.Volumes {
 			args = append(args, "--volumes")
 		}
-		if err := compose(args...); err != nil && j.Op == "compose_down" {
-			return err
-		}
-		if j.Op == "compose_delete" {
-			e.Log("remove " + filepath.Join(spec.ComposeRoot, j.Project))
-			if fsSandbox != "" || !e.DryRun {
-				return os.RemoveAll(composeDir(j.Project))
-			}
+		_ = compose(args...)
+		e.Log("remove " + filepath.Join(spec.ComposeRoot, j.Project))
+		if fsSandbox != "" || !e.DryRun {
+			return os.RemoveAll(composeDir(j.Project))
 		}
 		return nil
 	case "prune":
@@ -712,16 +652,7 @@ func (f *fakeDaemon) handle(kind string, q dockerReq) (any, error) {
 		if i < 0 || !slices.Contains(containerActions, q.Action) {
 			return nil, userErr("not found")
 		}
-		switch q.Action {
-		case "remove":
-			f.containers = slices.Delete(f.containers, i, i+1)
-		case "stop", "kill":
-			f.containers[i].State, f.containers[i].Status = "exited", "Exited (0) just now"
-		case "pause":
-			f.containers[i].State, f.containers[i].Status = "paused", "Up (Paused)"
-		default:
-			f.containers[i].State, f.containers[i].Status = "running", "Up 1 second"
-		}
+		f.containers = slices.Delete(f.containers, i, i+1)
 		return map[string]any{"ok": true}, nil
 	case protocol.ReqDockerInspect:
 		i := slices.IndexFunc(f.containers, func(c DContainer) bool { return c.ID == q.ID || c.Name == q.ID })
@@ -774,8 +705,6 @@ func (f *fakeDaemon) handle(kind string, q dockerReq) (any, error) {
 		return projectList(f.containers), nil
 	case protocol.ReqDockerProjectGet:
 		return projectGet(context.Background(), q)
-	case protocol.ReqDockerProjectSave:
-		return projectSave(context.Background(), q)
 	}
 	return nil, userErr("unknown request")
 }

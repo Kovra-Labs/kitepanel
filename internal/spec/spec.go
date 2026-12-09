@@ -616,20 +616,16 @@ func ValidDockerID(id string) bool {
 }
 
 // DockerJob is the payload of docker.job: long-running Docker work.
+// The Docker page only monitors and deletes: containers are run by Docker Compose websites.
 type DockerJob struct {
-	Op      string `json:"op"`                // pull | compose_up | compose_down | compose_pull | compose_restart | compose_delete | prune
-	Image   string `json:"image,omitempty"`   // pull
-	Project string `json:"project,omitempty"` // compose_*
-	Volumes bool   `json:"volumes,omitempty"` // compose_down/delete, prune: also remove volumes
+	Op      string `json:"op"`                // compose_delete | prune
+	Project string `json:"project,omitempty"` // compose_delete
+	Volumes bool   `json:"volumes,omitempty"` // also remove volumes
 }
 
 func (j DockerJob) Validate() error {
 	switch j.Op {
-	case "pull":
-		if !ValidImageRef(j.Image) {
-			return errors.New("invalid image name")
-		}
-	case "compose_up", "compose_down", "compose_pull", "compose_restart", "compose_delete":
+	case "compose_delete":
 		if !ValidComposeName(j.Project) {
 			return errors.New("invalid project name")
 		}

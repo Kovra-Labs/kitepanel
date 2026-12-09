@@ -9,6 +9,11 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.14.0] - 2026-12-09
+
+### Changed
+- **The Docker page only monitors and deletes.** It lists containers (with logs), Compose projects, images, volumes and networks, and can remove them or clean up. Starting, stopping, pausing and restarting containers, pulling images, and creating, editing or running Compose projects were removed: containers are run by **Docker Compose websites**, whose compose file is checked first. Compose projects made on the Docker page before keep running; they can only be deleted from the panel now. The limit is enforced by the server agent, not only hidden in the page.
+
 ## [0.13.1] - 2026-12-09
 
 ### Fixed

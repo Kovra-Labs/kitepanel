@@ -24,7 +24,8 @@ func TestDockerValidation(t *testing.T) {
 			t.Errorf("id %q accepted", bad)
 		}
 	}
-	if (DockerJob{Op: "shell"}).Validate() == nil || (DockerJob{Op: "compose_up", Project: "--x"}).Validate() == nil {
+	if (DockerJob{Op: "shell"}).Validate() == nil || (DockerJob{Op: "compose_delete", Project: "--x"}).Validate() == nil ||
+		(DockerJob{Op: "compose_up", Project: "web"}).Validate() == nil || (DockerJob{Op: "pull"}).Validate() == nil {
 		t.Error("bad job accepted")
 	}
 }

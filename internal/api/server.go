@@ -257,10 +257,9 @@ func (s *Server) Handler() http.Handler {
 	p("GET /api/docker/containers", d, s.dockerGet(protocol.ReqDockerContainers))
 	p("GET /api/docker/containers/{id}", d, s.dockerGet(protocol.ReqDockerInspect))
 	p("GET /api/docker/containers/{id}/logs", d, s.dockerGet(protocol.ReqDockerLogs))
-	p("POST /api/docker/containers/{id}/{action}", d, s.dockerContainerAction)
+	p("POST /api/docker/containers/{id}/remove", d, s.dockerContainerRemove)
 	p("GET /api/docker/images", d, s.dockerGet(protocol.ReqDockerImages))
 	p("DELETE /api/docker/images/{id}", d, s.dockerRemove(protocol.ReqDockerImageRemove, "image"))
-	p("POST /api/docker/pull", d, s.dockerPull)
 	p("POST /api/docker/prune", d, s.dockerPrune)
 	p("GET /api/docker/volumes", d, s.dockerGet(protocol.ReqDockerVolumes))
 	p("DELETE /api/docker/volumes/{id}", d, s.dockerRemove(protocol.ReqDockerVolumeRemove, "volume"))
@@ -268,8 +267,7 @@ func (s *Server) Handler() http.Handler {
 	p("DELETE /api/docker/networks/{id}", d, s.dockerRemove(protocol.ReqDockerNetworkRemove, "network"))
 	p("GET /api/docker/projects", d, s.dockerGet(protocol.ReqDockerProjects))
 	p("GET /api/docker/projects/{name}", d, s.dockerGet(protocol.ReqDockerProjectGet))
-	p("PUT /api/docker/projects/{name}", d, s.dockerProjectSave)
-	p("POST /api/docker/projects/{name}/{op}", d, s.dockerProjectOp)
+	p("POST /api/docker/projects/{name}/delete", d, s.dockerProjectDelete)
 
 	sec := auth.PermSecurity
 	p("GET /api/security", sec, s.securityOverview)

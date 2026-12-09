@@ -147,7 +147,6 @@ const (
 	ReqDockerNetworkRemove = "docker.network_remove"
 	ReqDockerProjects      = "docker.projects"
 	ReqDockerProjectGet    = "docker.project_get"
-	ReqDockerProjectSave   = "docker.project_save"
 
 	ReqSecurityOverview = "security.overview"
 	ReqSecurityBan      = "security.ban"
