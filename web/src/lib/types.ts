@@ -190,6 +190,8 @@ export interface Site {
   error_pages?: 'panel' | 'custom' | 'off'
   doc_root?: string
   nginx_custom?: boolean
+  /** Files live in the website folder itself; the panel's data is in .kp/. */
+  flat?: boolean
   created_at: number
 }
 

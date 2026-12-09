@@ -258,7 +258,7 @@ func (e *Executor) repairSites(ctx context.Context, r *repairReport, sites []spe
 		}
 		domain := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(m[1]), "kp-"), ".conf")
 		if s, ok := known[domain]; ok {
-			p := DefaultSitePaths(s.Domain)
+			p := SitePathsFor(s)
 			_ = e.ensureErrorPages(s, p)
 			_ = e.writeFile(m[1], []byte(SiteVhost(s, p, s.SSL && fileExists(p.CertDir+"/fullchain.pem"))), 0o644)
 			r.add(spec.RepairItem{Area: "websites", Name: domain, Status: spec.RepairFixed, Detail: "broken nginx config rewritten", Log: tail(out, 8)})
@@ -277,7 +277,7 @@ func (e *Executor) repairSites(ctx context.Context, r *repairReport, sites []spe
 }
 
 func (e *Executor) repairSite(ctx context.Context, r *repairReport, s spec.Site) {
-	p := DefaultSitePaths(s.Domain)
+	p := SitePathsFor(s)
 	var problems []string
 	if _, err := user.Lookup(s.User); err != nil {
 		problems = append(problems, "Linux user "+s.User+" missing")

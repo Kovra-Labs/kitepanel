@@ -298,7 +298,7 @@ func (s *Server) saveCron(w http.ResponseWriter, r *http.Request) {
 		sc.ID = store.NewID() // not assigned yet; only for validation
 	}
 	if site != nil {
-		sc.SiteID, sc.SiteDomain, sc.SiteUser = site.ID, site.Domain, site.SysUser
+		sc.SiteID, sc.SiteDomain, sc.SiteUser, sc.SiteFlat = site.ID, site.Domain, site.SysUser, site.Flat
 	}
 	if err := sc.Validate(); err != nil {
 		writeErr(w, 422, err.Error())
@@ -343,7 +343,7 @@ func (s *Server) runCron(w http.ResponseWriter, r *http.Request) {
 }
 
 func cronSpec(c *store.Cron) spec.Cron {
-	sc := spec.Cron{ID: c.ID, Schedule: c.Schedule, Command: c.Command, Enabled: c.Enabled, SiteDomain: c.SiteDomain, SiteUser: c.SiteUser}
+	sc := spec.Cron{ID: c.ID, Schedule: c.Schedule, Command: c.Command, Enabled: c.Enabled, SiteDomain: c.SiteDomain, SiteUser: c.SiteUser, SiteFlat: c.SiteFlat}
 	if c.SiteID != nil {
 		sc.SiteID = *c.SiteID
 	}

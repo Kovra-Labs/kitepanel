@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -301,5 +302,40 @@ func TestVhostErrorPages(t *testing.T) {
 	s.NginxConf = "server { listen 80; }\n"
 	if SiteVhost(s, p, false) != s.NginxConf {
 		t.Fatal("custom nginx config not used")
+	}
+}
+
+// Flat websites serve their own folder and keep the panel's data in .kp/.
+func TestFlatSiteLayout(t *testing.T) {
+	s := spec.Site{ID: tid(1), User: "kp1", Domain: "a.example.com", Type: "php", PHPVersion: "8.4", Enabled: true, UploadMB: 1, DocRoot: ".", Flat: true}
+	s.Normalize()
+	if err := s.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	p := SitePathsFor(s)
+	base := spec.SiteBase(s.Domain)
+	if p.Data != base+"/.kp" {
+		t.Fatalf("data dir %q", p.Data)
+	}
+	if !strings.Contains(RenderVhost(s, p, false), "root "+base+";") {
+		t.Fatal("flat website does not serve its own folder")
+	}
+	pool := RenderFPMPool(s, p, "www-data")
+	for _, want := range []string{"session.save_path] = " + base + "/.kp/tmp", "error_log] = " + base + "/.kp/logs/php-error.log", "open_basedir] = " + base + "/"} {
+		if !strings.Contains(pool, want) {
+			t.Errorf("pool lacks %q", want)
+		}
+	}
+	app := spec.Site{ID: tid(2), User: "kp2", Domain: "b.example.com", Type: "go", RuntimeVersion: "1.23", AppPort: 3001, Flat: true}
+	if appDir(app) != spec.SiteBase(app.Domain) || !strings.Contains(RenderAppUnit(app, "/x"), "WorkingDirectory="+spec.SiteBase(app.Domain)+"\n") {
+		t.Fatal("flat app does not run in the website folder")
+	}
+	if !slices.Contains(appEnv(app), "GOPATH="+spec.SiteBase(app.Domain)+"/.kp/go") {
+		t.Fatal("Go folders must stay in .kp")
+	}
+	legacy := app
+	legacy.Flat = false
+	if appDir(legacy) != spec.SiteBase(app.Domain)+"/app" || SitePathsFor(legacy).Data != spec.SiteBase(app.Domain) {
+		t.Fatal("existing websites must keep their layout")
 	}
 }

@@ -100,8 +100,8 @@ func (e *Executor) tarSite(ctx context.Context, base, part string) error {
 	if !fileExists(base) {
 		return errors.New("the website folder does not exist")
 	}
-	e.Log("$ tar -czf " + part + " --exclude=./tmp -C " + base + " .")
-	c := exec.CommandContext(ctx, "tar", "--create", "--gzip", "--file", part, "--exclude=./tmp", "--warning=no-file-changed", "-C", base, ".")
+	e.Log("$ tar -czf " + part + " --exclude=./tmp --exclude=./.kp/tmp -C " + base + " .")
+	c := exec.CommandContext(ctx, "tar", "--create", "--gzip", "--file", part, "--exclude=./tmp", "--exclude=./.kp/tmp", "--warning=no-file-changed", "-C", base, ".")
 	var out bytes.Buffer
 	c.Stdout, c.Stderr = &out, &out
 	err := c.Run()

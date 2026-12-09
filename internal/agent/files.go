@@ -75,7 +75,7 @@ var protectedPaths = []string{".", "bin", "boot", "dev", "etc", "home", "lib", "
 
 func protected(s FSScope, p string) bool {
 	if s.Site() {
-		return p == "." || p == "app" || p == "public" || p == "logs" || p == "tmp"
+		return p == "." || p == "app" || p == "public" || p == "logs" || p == "tmp" || p == spec.FlatDataDir
 	}
 	return slices.Contains(protectedPaths, p)
 }

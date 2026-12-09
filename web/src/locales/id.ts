@@ -1637,6 +1637,12 @@ const id: Record<string, string> = {
   'could not read the config from the server agent': 'config tidak bisa dibaca dari agent server',
   'Server error': 'Error server',
   // Website delete & file moves
+  'Create a sample app': 'Buat contoh aplikasi',
+  'Create a starter page (index.html)': 'Buat halaman awal (index.html)',
+  'Shows a "{domain} is ready" page so you can check the website works. Leave it off to start with an empty folder.': 'Menampilkan halaman "{domain} is ready" untuk mengecek website sudah jalan. Biarkan mati untuk memulai dengan folder kosong.',
+  'Folder served to visitors, inside /www/wwwroot/{domain}/. Leave empty to serve the website folder itself; Laravel uses public.': 'Folder yang ditampilkan ke pengunjung, di dalam /www/wwwroot/{domain}/. Kosongkan untuk memakai folder website itu sendiri; Laravel memakai public.',
+  '(website folder)': '(folder website)',
+  'this website keeps logs and tmp in its folder: choose a folder such as public': 'website ini menyimpan logs dan tmp di foldernya: pilih folder seperti public',
   '{domain} was deleted. Its databases are being deleted.': '{domain} berhasil dihapus. Database-nya sedang dihapus.',
   '{domain} was deleted.': '{domain} berhasil dihapus.',
   'Could not delete {domain}: {v0}': 'Gagal menghapus {domain}: {v0}',

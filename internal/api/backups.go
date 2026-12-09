@@ -351,7 +351,7 @@ func (s *Server) startFullBackup(ctx context.Context, userID *string, keep int) 
 	}
 	for _, x := range sites {
 		if x.Status == "active" || x.Status == "error" {
-			j.Sites = append(j.Sites, spec.FullSite{Domain: x.Domain, User: x.SysUser})
+			j.Sites = append(j.Sites, spec.FullSite{Domain: x.Domain, User: x.SysUser, Flat: x.Flat})
 		}
 	}
 	dbs, err := s.store.ListDatabases(ctx, nil)

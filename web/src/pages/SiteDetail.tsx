@@ -62,7 +62,7 @@ function SettingsTab({ site, server, categories, onJob }: { site: Site; server?:
         <div className="space-y-4 p-5 text-[13px]">
           {site.type !== 'proxy' && (
             <Field label={isAppType(site.type) ? t('App folder') : t('Document root')} hint={t('Upload your website here with Files, SFTP or the Terminal.')}>
-              <CopyField value={`/www/wwwroot/${site.domain}/${isAppType(site.type) ? 'app' : 'public'}`} />
+              <CopyField value={sitePath(site)} />
             </Field>
           )}
           <Field label={t('Linux user')} hint={isAppType(site.type) ? t('The app, its build and this website\'s cron jobs run as this user.') : t('PHP and this website\'s cron jobs run as this user.')}>
@@ -398,6 +398,14 @@ function AppTab({ site, onJob }: { site: Site; onJob: (id: string) => void }) {
       </Card>
     </div>
   )
+}
+
+/** Folder holding the website's code. */
+function sitePath(site: Site) {
+  const base = `/www/wwwroot/${site.domain}`
+  if (isAppType(site.type)) return site.flat ? base : `${base}/app`
+  const root = site.doc_root || 'public'
+  return root === '.' ? base : `${base}/${root}`
 }
 
 function DangerTab({ site }: { site: Site }) {

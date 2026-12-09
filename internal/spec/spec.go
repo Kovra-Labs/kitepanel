@@ -113,7 +113,23 @@ type Site struct {
 	DocRoot string `json:"doc_root,omitempty"`
 	// NginxConf replaces the generated nginx config when set (edited by an admin).
 	NginxConf string `json:"nginx_conf,omitempty"`
+	// Flat websites keep their files in the website folder itself (no public/, app/, logs/,
+	// tmp/); the panel's data lives in the hidden .kp folder.
+	Flat bool `json:"flat,omitempty"`
+	// StarterPage writes a sample page or app into a new website (creation only).
+	StarterPage bool `json:"starter_page,omitempty"`
 }
+
+// SiteDataDir holds a website's logs/ and tmp/ (PHP sessions, uploads) and app caches.
+func SiteDataDir(domain string, flat bool) string {
+	if flat {
+		return SiteBase(domain) + "/" + FlatDataDir
+	}
+	return SiteBase(domain)
+}
+
+// FlatDataDir is the hidden panel folder of a flat website.
+const FlatDataDir = ".kp"
 
 // DNSAuth lets certbot prove domain ownership through the DNS provider's API.
 type DNSAuth struct {
@@ -195,6 +211,13 @@ func (s *Site) Validate() error {
 	}
 	if err := ValidDocRoot(s.DocRoot); err != nil {
 		return err
+	}
+	if s.DocRoot == "." && !s.Flat {
+		// Older websites keep logs/ and tmp/ (PHP sessions) in the website folder.
+		return errors.New("this website keeps logs and tmp in its folder: choose a folder such as public")
+	}
+	if s.Flat && (s.DocRoot == FlatDataDir || strings.HasPrefix(s.DocRoot, FlatDataDir+"/")) {
+		return errors.New("document root cannot be the logs or tmp folder")
 	}
 	if len(s.NginxConf) > MaxNginxConf || !utf8.ValidString(s.NginxConf) || strings.ContainsRune(s.NginxConf, 0) {
 		return errors.New("the nginx config must be UTF-8 text of at most 64 KB")
@@ -381,6 +404,7 @@ type Cron struct {
 	SiteID     string `json:"site_id"` // "" = system job (root)
 	SiteDomain string `json:"site_domain,omitempty"`
 	SiteUser   string `json:"site_user,omitempty"`
+	SiteFlat   bool   `json:"site_flat,omitempty"`
 	Schedule   string `json:"schedule"`
 	Command    string `json:"command"`
 	Enabled    bool   `json:"enabled"`
@@ -436,7 +460,7 @@ func (c *Cron) RunAs() string {
 // LogPath is where the job's output is appended.
 func (c *Cron) LogPath() string {
 	if c.SiteID != "" {
-		return SiteBase(c.SiteDomain) + "/logs/cron-" + c.ID + ".log"
+		return SiteDataDir(c.SiteDomain, c.SiteFlat) + "/logs/cron-" + c.ID + ".log"
 	}
 	return CronLogRoot + "/" + c.ID + ".log"
 }
@@ -1090,6 +1114,7 @@ var FullParts = []string{"sites", "databases", "configs"}
 type FullSite struct {
 	Domain string `json:"domain"`
 	User   string `json:"user"`
+	Flat   bool   `json:"flat,omitempty"`
 }
 
 type FullDB struct {

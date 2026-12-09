@@ -16,6 +16,8 @@ type SitePaths struct {
 	CertDir string // /etc/letsencrypt/live/<domain>
 	FPMSock string // /run/php/kp-<domain>.sock
 	Errors  string // error pages served for this site ("" = nginx's own)
+	Data    string // holds logs/ and tmp/: the website folder, or its .kp folder when flat
+	Flat    bool
 }
 
 func DefaultSitePaths(domain string) SitePaths {
@@ -26,7 +28,15 @@ func DefaultSitePaths(domain string) SitePaths {
 		CertDir: "/etc/letsencrypt/live/" + domain,
 		FPMSock: "/run/php/kp-" + domain + ".sock",
 		Errors:  spec.ErrorPageRoot + "/default",
+		Data:    spec.SiteBase(domain),
 	}
+}
+
+// SitePathsFor is DefaultSitePaths with the website's folder layout applied.
+func SitePathsFor(s spec.Site) SitePaths {
+	p := DefaultSitePaths(s.Domain)
+	p.Data, p.Flat = spec.SiteDataDir(s.Domain, s.Flat), s.Flat
+	return p
 }
 
 const managedHeader = "# Managed by KitePanel. Manual changes are overwritten.\n"
@@ -109,10 +119,10 @@ func siteBody(b *strings.Builder, s spec.Site, p SitePaths, acme string) {
     }
 `, s.ProxyURL)
 	case "static":
-		fmt.Fprintf(b, "    root %s/%s;\n    index index.html index.htm;\n", p.Base, docRoot(s))
+		fmt.Fprintf(b, "    root %s;\n    index index.html index.htm;\n", docRootPath(s, p))
 		b.WriteString("    location / {\n        try_files $uri $uri/ =404;\n    }\n")
 	case "php":
-		fmt.Fprintf(b, "    root %s/%s;\n    index index.php index.html;\n", p.Base, docRoot(s))
+		fmt.Fprintf(b, "    root %s;\n    index index.php index.html;\n", docRootPath(s, p))
 		if s.Preset == "wordpress" {
 			b.WriteString("    location / {\n        try_files $uri $uri/ /index.php?$args;\n    }\n")
 			b.WriteString("    location = /xmlrpc.php {\n        deny all;\n    }\n")
@@ -149,14 +159,14 @@ pm.process_idle_timeout = 30s
 pm.max_requests = 500
 chdir = /
 php_admin_value[open_basedir] = %[5]s/
-php_admin_value[upload_tmp_dir] = %[5]s/tmp
-php_admin_value[sys_temp_dir] = %[5]s/tmp
-php_admin_value[session.save_path] = %[5]s/tmp
+php_admin_value[upload_tmp_dir] = %[7]s/tmp
+php_admin_value[sys_temp_dir] = %[7]s/tmp
+php_admin_value[session.save_path] = %[7]s/tmp
 php_admin_value[upload_max_filesize] = %[6]dM
 php_admin_value[post_max_size] = %[6]dM
-php_admin_value[error_log] = %[5]s/logs/php-error.log
+php_admin_value[error_log] = %[7]s/logs/php-error.log
 php_admin_flag[log_errors] = on
-`, s.Domain, user, p.FPMSock, nginxUser, p.Base, s.UploadMB)
+`, s.Domain, user, p.FPMSock, nginxUser, p.Base, s.UploadMB, p.Data)
 }
 
 // PlaceholderPage is the page a new app website's sample app serves.
@@ -164,7 +174,7 @@ func PlaceholderPage(domain string) string {
 	return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>` + domain + `</title><style>body{font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;background:#f6f6fb;color:#1b1c33}
 main{text-align:center}h1{font-size:1.6rem;margin:0 0 .5rem}p{color:#585a73}</style></head>
-<body><main><h1>` + domain + ` is ready</h1><p>Upload your website to <code>public/</code>. Managed by KitePanel.</p></main></body></html>
+<body><main><h1>` + domain + ` is ready</h1><p>This website works. Upload your own files to replace this page. Managed by KitePanel.</p></main></body></html>
 `
 }
 
@@ -199,6 +209,14 @@ func docRoot(s spec.Site) string {
 		return spec.DefaultDocRoot
 	}
 	return s.DocRoot
+}
+
+// docRootPath is the absolute folder nginx serves.
+func docRootPath(s spec.Site, p SitePaths) string {
+	if d := docRoot(s); d != "." {
+		return p.Base + "/" + d
+	}
+	return p.Base
 }
 
 // SiteVhost is the nginx config written for a site: the admin's own, or the generated one.

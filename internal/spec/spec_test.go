@@ -86,6 +86,13 @@ func TestCron(t *testing.T) {
 	if c.Validate() != nil || c.RunAs() != "kp3" || c.LogPath() != "/www/wwwroot/a.com/logs/cron-"+tid(2)+".log" {
 		t.Fatalf("site cron: %+v", c)
 	}
+	c.SiteFlat = true
+	if c.LogPath() != "/www/wwwroot/a.com/.kp/logs/cron-"+tid(2)+".log" {
+		t.Fatalf("flat site cron log: %s", c.LogPath())
+	}
+	if ValidDocRoot(".") != nil || ValidDocRoot("..") == nil || ValidDocRoot(".kp") == nil {
+		t.Fatal("document root rules")
+	}
 }
 
 // tid makes a fixed test id.

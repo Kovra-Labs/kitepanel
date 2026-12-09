@@ -9,6 +9,17 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.11.0] - 2026-12-09
+
+### Changed
+- **New websites start with an empty folder**: `/www/wwwroot/<domain>` no longer gets `public/`, `logs/`, `tmp/` or `app/`. Website files (or the Node.js, Python or Go app code) go straight into the website folder. PHP sessions, uploads and logs, cron logs and the Go cache live in the hidden `.kp/` folder, which nginx never serves and Files will not delete. The Laravel preset still uses `public/`. Existing websites keep their current layout.
+
+### Added
+- **Starter page option** when creating a website: *Create a starter page (index.html)* for PHP and static websites, or *Create a sample app* for Node.js, Python and Go, to check the website works. Off by default.
+
+### Security
+- A website using the old layout cannot use its own folder as document root (it would expose `logs/` and `tmp/`), and `.kp` can never be a document root.
+
 ## [0.10.0] - 2026-12-09
 
 ### Added

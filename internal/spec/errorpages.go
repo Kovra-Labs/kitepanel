@@ -112,9 +112,12 @@ const (
 
 var docRootSeg = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$`)
 
-// ValidDocRoot accepts a folder inside the website folder. logs/ and tmp/ (PHP sessions,
-// uploads) are never served, and hidden or ".." segments are refused.
+// ValidDocRoot accepts "." (the website folder itself) or a folder inside it. logs/ and
+// tmp/ (PHP sessions, uploads) are never served, and hidden or ".." segments are refused.
 func ValidDocRoot(p string) error {
+	if p == "." {
+		return nil
+	}
 	segs := strings.Split(p, "/")
 	if p == "" || len(segs) > 6 {
 		return errors.New("invalid document root")

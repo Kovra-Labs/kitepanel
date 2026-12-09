@@ -54,7 +54,7 @@ func (e *Executor) SiteApply(ctx context.Context, s spec.Site, issue bool) (json
 	if err := s.Validate(); err != nil {
 		return nil, err
 	}
-	p := DefaultSitePaths(s.Domain)
+	p := SitePathsFor(s)
 	if !e.DryRun {
 		if _, err := exec.LookPath("nginx"); err != nil {
 			return nil, errors.New("nginx is not installed: install it from the App Store")
@@ -81,8 +81,18 @@ func (e *Executor) SiteApply(ctx context.Context, s spec.Site, issue bool) (json
 	if err := e.ensureSiteDirs(s, p); err != nil {
 		return nil, err
 	}
+	if fresh && s.StarterPage && (s.Type == "php" || s.Type == "static") {
+		if err := e.writeStarterPage(ctx, s, p); err != nil {
+			return nil, err
+		}
+	}
 	if s.IsApp() {
-		if err := e.applyApp(ctx, s, p, fresh || !fileExists(appDir(s.Domain))); err != nil {
+		// Flat websites get the sample app only when asked; older ones when app/ is new.
+		sample := fresh && s.StarterPage
+		if !s.Flat {
+			sample = fresh || !fileExists(appDir(s))
+		}
+		if err := e.applyApp(ctx, s, p, sample); err != nil {
 			return nil, err
 		}
 	} else {
@@ -140,16 +150,35 @@ func (e *Executor) ensureSiteDirs(s spec.Site, p SitePaths) error {
 		owner string
 	}{
 		{spec.WebRoot, 0o755, "root"}, {spec.SiteLogRoot, 0o750, "root"},
-		{p.Base, 0o750, owner}, {p.Base + "/public", 0o755, owner}, {p.Base + "/logs", 0o750, owner}, {p.Base + "/tmp", 0o700, owner},
+		{p.Base, 0o750, owner}, {p.Data, 0o750, owner}, {p.Data + "/logs", 0o750, owner}, {p.Data + "/tmp", 0o700, owner},
 		{p.LogDir, 0o750, "root"}, {p.ACME, 0o755, "root"},
 	}
+	if !p.Flat {
+		dirs = append(dirs, struct {
+			path  string
+			mode  os.FileMode
+			owner string
+		}{p.Base + "/public", 0o755, owner})
+	}
+	// A flat website's folder stays empty: the panel's data is in the hidden .kp folder.
 	for _, d := range dirs {
 		if err := e.mkdirOwned(d.path, d.mode, d.owner); err != nil {
 			return err
 		}
 	}
-	// A new website's public folder is left empty for the owner's own files.
 	return e.ensureLogrotate()
+}
+
+// writeStarterPage puts a page in a new website's document root to show that it works.
+func (e *Executor) writeStarterPage(ctx context.Context, s spec.Site, p SitePaths) error {
+	if err := e.ensureDocRoot(ctx, s, p); err != nil {
+		return err
+	}
+	path := docRootPath(s, p) + "/index.html"
+	if err := e.writeFile(path, []byte(PlaceholderPage(s.Domain)), 0o644); err != nil {
+		return err
+	}
+	return e.chown(path, s.User)
 }
 
 // applyPool writes the site's PHP-FPM pool (or removes it) and drops pools left in other PHP versions.
@@ -317,7 +346,7 @@ func (e *Executor) SiteDelete(ctx context.Context, d spec.SiteDelete) error {
 	if err := s.Validate(); err != nil {
 		return err
 	}
-	p := DefaultSitePaths(s.Domain)
+	p := SitePathsFor(s)
 	e.removeApp(ctx, s.Domain)
 	// A stale WAF file would be included by a future site with this name.
 	_ = e.removeFile(wafSiteConf(s.Domain))
@@ -428,7 +457,7 @@ func certExpiry(path string) int64 {
 // ensureDocRoot creates a missing document root as the website user, so a symlink the
 // user placed in the path can never make root create or chown a folder elsewhere.
 func (e *Executor) ensureDocRoot(ctx context.Context, s spec.Site, p SitePaths) error {
-	dir := p.Base + "/" + docRoot(s)
+	dir := docRootPath(s, p)
 	if s.Type != "php" && s.Type != "static" || fileExists(dir) {
 		return nil
 	}

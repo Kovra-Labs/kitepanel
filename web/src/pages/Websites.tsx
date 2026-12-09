@@ -11,7 +11,7 @@ import { dateTime } from '../lib/format'
 import type { Category, Database, Job, Server, Site } from '../lib/types'
 import { dbEngines, freeDbName, siteDbBase } from '../lib/dbname'
 import { Credentials } from '../components/dbcredentials'
-import { emptySiteForm, formToBody, runtimeInfo, SiteFields, type SiteFormValue } from '../components/siteform'
+import { emptySiteForm, formToBody, isAppType, runtimeInfo, SiteFields, type SiteFormValue } from '../components/siteform'
 import { JobLogModal } from '../components/jobs'
 import { DeleteSiteModal } from '../components/sitedelete'
 import { Sparkline } from '../components/charts'
@@ -70,6 +70,7 @@ function CreateSite({
   const [error, setError] = useState('')
   const engines = dbEngines(server)
   const canDb = can('sites.manage') && engines.length > 0
+  const [starter, setStarter] = useState(false)
   const [db, setDb] = useState({ on: false, engine: engines[0]?.engine ?? 'mysql', name: '', edited: false })
   const existing = useApi<{ databases: Database[] }>(canDb ? '/databases' : null)
   const taken = (existing.data?.databases ?? []).flatMap((d) => [d.name, d.username])
@@ -79,7 +80,7 @@ function CreateSite({
     setBusy(true)
     setError('')
     try {
-      const r = await api.post<{ site: Site; job: Job }>('/sites', formToBody(form))
+      const r = await api.post<{ site: Site; job: Job }>('/sites', { ...formToBody(form), starter_page: starter && form.type !== 'proxy' })
       let created: NewDb | undefined
       let dbError: string | undefined
       if (db.on && canDb) {
@@ -124,6 +125,16 @@ function CreateSite({
       >
         {error && <Alert>{t(error)}</Alert>}
         <SiteFields value={form} onChange={setForm} server={server} categories={categories} isNew canCategorize />
+        {form.type !== 'proxy' && (
+          <div className="rounded-lg border border-border p-3">
+            <Checkbox
+              label={isAppType(form.type) ? t('Create a sample app') : t('Create a starter page (index.html)')}
+              description={t('Shows a "{domain} is ready" page so you can check the website works. Leave it off to start with an empty folder.', { domain: form.domain.trim() || 'domain' })}
+              checked={starter}
+              onChange={(e) => setStarter(e.target.checked)}
+            />
+          </div>
+        )}
         {canDb && (
           <div className="space-y-3 rounded-lg border border-border p-3">
             <Checkbox

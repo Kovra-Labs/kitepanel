@@ -22,7 +22,14 @@ func appUnitName(domain string) string { return "kp-app-" + domain + ".service" 
 func appUnitPath(domain string) string { return "/etc/systemd/system/" + appUnitName(domain) }
 func appScript(domain string) string   { return appConfDir + "/" + domain + ".sh" }
 func appEnvFile(domain string) string  { return appConfDir + "/" + domain + ".env" }
-func appDir(domain string) string      { return spec.SiteBase(domain) + "/app" }
+
+// appDir is where the app's code lives: the website folder itself when flat, else app/.
+func appDir(s spec.Site) string {
+	if s.Flat {
+		return spec.SiteBase(s.Domain)
+	}
+	return spec.SiteBase(s.Domain) + "/app"
+}
 
 // runtimeBin returns the bin directory of the runtime a site uses.
 func runtimeBin(s spec.Site) string {
@@ -44,7 +51,9 @@ func runtimeBin(s spec.Site) string {
 
 // appEnv is the environment every app process (service and build) gets.
 func appEnv(s spec.Site) []string {
-	dir := appDir(s.Domain)
+	dir := appDir(s)
+	// HOME and Go's folders go to the hidden data folder so a flat website stays clean.
+	home := spec.SiteDataDir(s.Domain, s.Flat)
 	path := []string{}
 	switch s.Type {
 	case "node":
@@ -52,12 +61,12 @@ func appEnv(s spec.Site) []string {
 	case "python":
 		path = append(path, dir+"/.venv/bin")
 	case "go":
-		path = append(path, spec.SiteBase(s.Domain)+"/go/bin")
+		path = append(path, home+"/go/bin")
 	}
 	path = append(path, runtimeBin(s), "/usr/local/bin", "/usr/bin", "/bin")
 	env := []string{
 		"PATH=" + strings.Join(path, ":"),
-		"HOME=" + spec.SiteBase(s.Domain),
+		"HOME=" + home,
 		"USER=" + s.User,
 		"PORT=" + strconv.Itoa(s.AppPort),
 		"HOST=127.0.0.1",
@@ -69,8 +78,7 @@ func appEnv(s spec.Site) []string {
 	case "python":
 		env = append(env, "PYTHONUNBUFFERED=1")
 	case "go":
-		base := spec.SiteBase(s.Domain)
-		env = append(env, "GOPATH="+base+"/go", "GOCACHE="+base+"/.cache/go-build", "GOTOOLCHAIN=local")
+		env = append(env, "GOPATH="+home+"/go", "GOCACHE="+home+"/.cache/go-build", "GOTOOLCHAIN=local")
 	}
 	return env
 }
@@ -80,7 +88,7 @@ func RenderAppUnit(s spec.Site, logDir string) string {
 	var b strings.Builder
 	b.WriteString(managedHeader)
 	fmt.Fprintf(&b, "[Unit]\nDescription=KitePanel app %s\nAfter=network.target\n\n[Service]\nType=simple\n", s.Domain)
-	fmt.Fprintf(&b, "User=%[1]s\nGroup=%[1]s\nWorkingDirectory=%[2]s\n", s.User, appDir(s.Domain))
+	fmt.Fprintf(&b, "User=%[1]s\nGroup=%[1]s\nWorkingDirectory=%[2]s\n", s.User, appDir(s))
 	for _, e := range appEnv(s) {
 		fmt.Fprintf(&b, "Environment=%s\n", e)
 	}
@@ -94,7 +102,7 @@ func RenderAppUnit(s spec.Site, logDir string) string {
 
 // RenderAppScript is the start script; the command runs as the site user, never as root.
 func RenderAppScript(s spec.Site) string {
-	return "#!/bin/sh\n" + managedHeader + "cd " + appDir(s.Domain) + " || exit 1\n" + s.AppCommand + "\n"
+	return "#!/bin/sh\n" + managedHeader + "cd " + appDir(s) + " || exit 1\n" + s.AppCommand + "\n"
 }
 
 // RenderAppEnv writes user variables in systemd EnvironmentFile syntax (double-quoted, escaped).
@@ -114,20 +122,21 @@ func RenderAppEnv(env map[string]string) string {
 }
 
 // applyApp writes and (re)starts the service, or stops it when the site is disabled.
-func (e *Executor) applyApp(ctx context.Context, s spec.Site, p SitePaths, fresh bool) error {
+// sample writes the sample app (and builds the Go one) first.
+func (e *Executor) applyApp(ctx context.Context, s spec.Site, p SitePaths, sample bool) error {
 	if !e.DryRun && !fileExists(runtimeBin(s)) {
 		return fmt.Errorf("%s %s is not installed: install it from the App Store", spec.RuntimeApp[s.Type], s.RuntimeVersion)
 	}
 	owner := s.User
-	if err := e.mkdirOwned(appDir(s.Domain), 0o750, owner); err != nil {
+	if err := e.mkdirOwned(appDir(s), 0o750, owner); err != nil {
 		return err
 	}
 	if err := e.mkdirOwned(appConfDir, 0o755, "root"); err != nil {
 		return err
 	}
-	if fresh {
+	if sample {
 		for name, body := range sampleApp(s) {
-			path := appDir(s.Domain) + "/" + name
+			path := appDir(s) + "/" + name
 			if err := e.writeFile(path, []byte(body), 0o644); err != nil {
 				return err
 			}
@@ -207,7 +216,7 @@ func (e *Executor) AppBuild(ctx context.Context, s spec.Site) error {
 	if e.DryRun {
 		return nil
 	}
-	if err := e.cmdEnv(ctx, env, "runuser", "-u", s.User, "--", "/bin/sh", "-c", "cd "+appDir(s.Domain)+" && "+s.AppBuild); err != nil {
+	if err := e.cmdEnv(ctx, env, "runuser", "-u", s.User, "--", "/bin/sh", "-c", "cd "+appDir(s)+" && "+s.AppBuild); err != nil {
 		return errors.New("build failed (see log)")
 	}
 	return nil
@@ -215,7 +224,7 @@ func (e *Executor) AppBuild(ctx context.Context, s spec.Site) error {
 
 // sampleApp is a minimal "it works" app so a new website answers right away.
 func sampleApp(s spec.Site) map[string]string {
-	page := strings.ReplaceAll(PlaceholderPage(s.Domain), "<code>public/</code>", "<code>app/</code>")
+	page := PlaceholderPage(s.Domain)
 	switch s.Type {
 	case "node":
 		return map[string]string{"server.js": "// Sample app created by KitePanel: replace it with your own.\nconst http = require('http')\nconst page = " + strconv.Quote(page) + "\n" +

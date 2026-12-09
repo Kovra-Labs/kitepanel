@@ -113,13 +113,14 @@ type siteInput struct {
 	CategoryID     *string           `json:"category_id"`
 	Note           string            `json:"note"`
 	DocRoot        string            `json:"doc_root"`
+	StarterPage    bool              `json:"starter_page"`
 }
 
 func siteSpec(x *store.Site) spec.Site {
 	return spec.Site{ID: x.ID, Domain: x.Domain, Aliases: x.Aliases, Type: x.Type, Preset: x.Preset, PHPVersion: x.PHPVersion,
 		ProxyURL: x.ProxyURL, SSL: x.SSL, ForceHTTPS: x.ForceHTTPS, Enabled: x.Enabled, UploadMB: x.UploadMB,
 		RuntimeVersion: x.RuntimeVersion, AppPort: x.AppPort, AppCommand: x.AppCommand, AppBuild: x.AppBuild, Env: x.Env, Wildcard: x.Wildcard, User: x.SysUser,
-		ErrorPages: x.ErrorPages, ErrorHTML: x.ErrorHTML, DocRoot: x.DocRoot, NginxConf: x.NginxConf}
+		ErrorPages: x.ErrorPages, ErrorHTML: x.ErrorHTML, DocRoot: x.DocRoot, NginxConf: x.NginxConf, Flat: x.Flat}
 }
 
 // App environment variables may hold secrets, so they are encrypted at rest.
@@ -245,7 +246,11 @@ func (s *Server) createSite(w http.ResponseWriter, r *http.Request) {
 	}
 	x := &store.Site{Domain: in.Domain, Aliases: in.Aliases, Type: in.Type, Preset: in.Preset, PHPVersion: in.PHPVersion, ProxyURL: in.ProxyURL,
 		RuntimeVersion: in.RuntimeVersion, AppPort: in.AppPort, AppCommand: in.AppCommand, AppBuild: in.AppBuild, Env: in.Env,
-		Enabled: true, UploadMB: in.UploadMB, CategoryID: in.CategoryID, Note: strings.TrimSpace(in.Note), DocRoot: in.DocRoot}
+		Enabled: true, UploadMB: in.UploadMB, CategoryID: in.CategoryID, Note: strings.TrimSpace(in.Note), DocRoot: in.DocRoot, Flat: true}
+	// New websites serve their own folder; Laravel serves the project's public/.
+	if strings.Trim(strings.TrimSpace(x.DocRoot), "/") == "" {
+		x.DocRoot = map[bool]string{true: "public", false: "."}[x.Preset == "laravel"]
+	}
 	if x.UploadMB == 0 {
 		x.UploadMB = 64
 	}
@@ -269,7 +274,9 @@ func (s *Server) createSite(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	job, err := s.queueJob(r.Context(), actorID(r), &x.ID, spec.ActionSiteApply, "Create website "+x.Domain, "", siteSpec(x))
+	sp := siteSpec(x)
+	sp.StarterPage = in.StarterPage
+	job, err := s.queueJob(r.Context(), actorID(r), &x.ID, spec.ActionSiteApply, "Create website "+x.Domain, "", sp)
 	if err != nil {
 		_ = s.store.DeleteSite(r.Context(), x.ID)
 		jobErr(w, r, err)

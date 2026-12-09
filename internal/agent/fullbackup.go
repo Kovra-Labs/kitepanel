@@ -504,7 +504,7 @@ func (e *Executor) restoreFullSite(ctx context.Context, s spec.FullSite, r io.Re
 		e.Log("would restore " + spec.SiteBase(s.Domain))
 		return nil
 	}
-	if err := e.ensureSiteDirs(spec.Site{Domain: s.Domain, User: s.User, Type: "proxy"}, DefaultSitePaths(s.Domain)); err != nil {
+	if err := e.ensureSiteDirs(spec.Site{Domain: s.Domain, User: s.User, Type: "proxy", Flat: s.Flat}, SitePathsFor(spec.Site{Domain: s.Domain, Flat: s.Flat})); err != nil {
 		return err
 	}
 	return e.restoreSiteFiles(ctx, s.User, spec.SiteBase(s.Domain), r)

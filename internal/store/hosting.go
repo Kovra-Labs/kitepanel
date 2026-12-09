@@ -40,10 +40,11 @@ type Site struct {
 	DocRoot        string            `json:"doc_root"`
 	NginxConf      string            `json:"-"`
 	NginxCustom    bool              `json:"nginx_custom"`
+	Flat           bool              `json:"flat"` // files in the website folder itself, panel data in .kp/
 	CreatedAt      int64             `json:"created_at"`
 }
 
-const siteCols = `id, domain, aliases, type, preset, php_version, proxy_url, runtime_version, app_port, app_command, app_build, app_env, ssl, force_https, enabled, upload_mb, category_id, note, status, ssl_expires_at, created_at, wildcard, ssl_dns, sys_user, error_pages, error_html, doc_root, nginx_conf`
+const siteCols = `id, domain, aliases, type, preset, php_version, proxy_url, runtime_version, app_port, app_command, app_build, app_env, ssl, force_https, enabled, upload_mb, category_id, note, status, ssl_expires_at, created_at, wildcard, ssl_dns, sys_user, error_pages, error_html, doc_root, nginx_conf, flat`
 
 func scanSite(row interface{ Scan(...any) error }) (*Site, error) {
 	x := &Site{}
@@ -53,7 +54,7 @@ func scanSite(row interface{ Scan(...any) error }) (*Site, error) {
 	var errHTML string
 	err := row.Scan(&x.ID, &x.Domain, &aliases, &x.Type, &x.Preset, &x.PHPVersion, &x.ProxyURL,
 		&x.RuntimeVersion, &x.AppPort, &x.AppCommand, &x.AppBuild, &x.AppEnvSealed, &x.SSL, &x.ForceHTTPS, &x.Enabled,
-		&x.UploadMB, &cat, &x.Note, &x.Status, &exp, &x.CreatedAt, &x.Wildcard, &x.SSLDNS, &x.SysUser, &x.ErrorPages, &errHTML, &x.DocRoot, &x.NginxConf)
+		&x.UploadMB, &cat, &x.Note, &x.Status, &exp, &x.CreatedAt, &x.Wildcard, &x.SSLDNS, &x.SysUser, &x.ErrorPages, &errHTML, &x.DocRoot, &x.NginxConf, &x.Flat)
 	if err != nil {
 		return nil, notFound(err)
 	}
@@ -147,10 +148,10 @@ func (s *Store) CreateSite(ctx context.Context, x *Site) error {
 		x.DocRoot = "public"
 	}
 	_, err := s.DB.ExecContext(ctx, `INSERT INTO sites(id, sys_user, domain, aliases, type, preset, php_version, proxy_url, runtime_version, app_port, app_command, app_build, app_env,
-		ssl, force_https, enabled, upload_mb, category_id, note, status, created_at, doc_root)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, x.ID, x.SysUser, x.Domain, string(al), x.Type, x.Preset, x.PHPVersion, x.ProxyURL,
+		ssl, force_https, enabled, upload_mb, category_id, note, status, created_at, doc_root, flat)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, x.ID, x.SysUser, x.Domain, string(al), x.Type, x.Preset, x.PHPVersion, x.ProxyURL,
 		x.RuntimeVersion, x.AppPort, x.AppCommand, x.AppBuild, x.AppEnvSealed, x.SSL, x.ForceHTTPS, x.Enabled,
-		x.UploadMB, x.CategoryID, x.Note, "pending", now(), x.DocRoot)
+		x.UploadMB, x.CategoryID, x.Note, "pending", now(), x.DocRoot, x.Flat)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return ErrConflict
@@ -318,6 +319,7 @@ type Cron struct {
 	SiteID     *string `json:"site_id"`
 	SiteDomain string  `json:"site_domain"`
 	SiteUser   string  `json:"-"`
+	SiteFlat   bool    `json:"-"`
 	Name       string  `json:"name"`
 	Schedule   string  `json:"schedule"`
 	Command    string  `json:"command"`
@@ -327,7 +329,7 @@ type Cron struct {
 
 // ListCrons returns all jobs (system included), or only those of the given websites.
 func (s *Store) ListCrons(ctx context.Context, allowSites []string) ([]*Cron, error) {
-	q := `SELECT c.id, c.site_id, COALESCE(s.domain,''), COALESCE(s.sys_user,''), c.name, c.schedule, c.command, c.enabled, c.created_at FROM crons c LEFT JOIN sites s ON s.id=c.site_id`
+	q := `SELECT c.id, c.site_id, COALESCE(s.domain,''), COALESCE(s.sys_user,''), COALESCE(s.flat,0), c.name, c.schedule, c.command, c.enabled, c.created_at FROM crons c LEFT JOIN sites s ON s.id=c.site_id`
 	args := []any{}
 	if allowSites != nil {
 		q += ` WHERE c.site_id IN (SELECT value FROM json_each(?))`
@@ -342,7 +344,7 @@ func (s *Store) ListCrons(ctx context.Context, allowSites []string) ([]*Cron, er
 	for rows.Next() {
 		c := &Cron{}
 		var site sql.NullString
-		if err := rows.Scan(&c.ID, &site, &c.SiteDomain, &c.SiteUser, &c.Name, &c.Schedule, &c.Command, &c.Enabled, &c.CreatedAt); err != nil {
+		if err := rows.Scan(&c.ID, &site, &c.SiteDomain, &c.SiteUser, &c.SiteFlat, &c.Name, &c.Schedule, &c.Command, &c.Enabled, &c.CreatedAt); err != nil {
 			return nil, err
 		}
 		if site.Valid {
