@@ -164,7 +164,15 @@ func (e *Executor) step(ctx context.Context, app *catalog.App, env catalog.Env, 
 			return errors.New("invalid apt source")
 		}
 		*needUpdate = true
-		return e.writeAptFile("/etc/apt/sources.list.d/kitepanel-"+s.File+".list", []byte(s.Line+"\n"))
+		own := "/etc/apt/sources.list.d/kitepanel-" + s.File + ".list"
+		// apt refuses the same repository twice with different keys: keep one set up by hand.
+		if uri, suite := aptLineRepo(s.Line); uri != "" {
+			if f := aptRepoDefined(aptRoot, uri, suite, own); f != "" {
+				e.Log("using the " + uri + " " + suite + " repository already set up in " + f)
+				return nil
+			}
+		}
+		return e.writeAptFile(own, []byte(s.Line+"\n"))
 	case "apt_install", "apt_upgrade", "apt_remove":
 		pkgs, err := e.packages(ctx, s.Packages, s.Op != "apt_install")
 		if err != nil {
@@ -363,6 +371,71 @@ func (e *Executor) cmdEnv(ctx context.Context, env []string, name string, args .
 }
 
 // writeAptFile writes an apt source or key and remembers it when it is new.
+// aptRoot is /etc/apt (a variable for tests).
+var aptRoot = "/etc/apt"
+
+// aptLineRepo returns the URI and suite of a one-line "deb [options] URI suite ..." source.
+func aptLineRepo(line string) (uri, suite string) {
+	f := strings.Fields(line)
+	if len(f) == 0 || f[0] != "deb" {
+		return "", ""
+	}
+	f = f[1:]
+	if len(f) > 0 && strings.HasPrefix(f[0], "[") {
+		for len(f) > 0 && !strings.HasSuffix(f[0], "]") {
+			f = f[1:]
+		}
+		if len(f) > 0 {
+			f = f[1:]
+		}
+	}
+	if len(f) < 2 {
+		return "", ""
+	}
+	return strings.TrimSuffix(f[0], "/"), f[1]
+}
+
+// aptRepoDefined returns the file (other than skip) that already enables uri with suite,
+// in one-line (.list) or deb822 (.sources) format.
+func aptRepoDefined(root, uri, suite, skip string) string {
+	files, _ := filepath.Glob(root + "/sources.list.d/*.list")
+	more, _ := filepath.Glob(root + "/sources.list.d/*.sources")
+	files = append(append([]string{root + "/sources.list"}, files...), more...)
+	for _, f := range files {
+		if f == skip {
+			continue
+		}
+		b, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		if strings.HasSuffix(f, ".sources") {
+			for _, st := range strings.Split(string(b), "\n\n") {
+				fields := map[string][]string{}
+				for _, l := range strings.Split(st, "\n") {
+					if k, v, ok := strings.Cut(l, ":"); ok && !strings.HasPrefix(strings.TrimSpace(l), "#") {
+						fields[strings.ToLower(strings.TrimSpace(k))] = strings.Fields(v)
+					}
+				}
+				if slices.Contains(fields["enabled"], "no") || !slices.Contains(fields["types"], "deb") {
+					continue
+				}
+				hasURI := slices.ContainsFunc(fields["uris"], func(u string) bool { return strings.TrimSuffix(u, "/") == uri })
+				if hasURI && slices.Contains(fields["suites"], suite) {
+					return f
+				}
+			}
+			continue
+		}
+		for _, l := range strings.Split(string(b), "\n") {
+			if u, su := aptLineRepo(strings.TrimSpace(l)); u == uri && su == suite {
+				return f
+			}
+		}
+	}
+	return ""
+}
+
 func (e *Executor) writeAptFile(path string, data []byte) error {
 	_, err := os.Stat(path)
 	isNew := errors.Is(err, os.ErrNotExist)

@@ -9,6 +9,11 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.13.1] - 2026-12-09
+
+### Fixed
+- **Installing Docker (or another app with its own repository) failed with `Conflicting values set for option Signed-By`** when the server already had that repository set up by hand with another key. The App Store now uses the repository that is already there instead of adding a second copy.
+
 ## [0.13.0] - 2026-12-09
 
 ### Added
