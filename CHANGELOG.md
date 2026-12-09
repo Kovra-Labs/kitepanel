@@ -9,6 +9,15 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.11.1] - 2026-12-09
+
+### Fixed
+- **Document root could not be left empty** for Laravel websites: the field silently went back to `public`. Leaving it empty now serves the website folder itself for every preset except Laravel, which shows a warning and keeps `public` (its folder holds `.env`, `storage/` and `vendor/`).
+
+### Changed
+- New websites no longer get a `public/` folder, not even Laravel (its project brings `public/`, and `composer create-project` needs an empty folder). The panel does not create the document root folder of a new website.
+- The optional starter `index.html` is written to the website folder itself, and is offered only when the website serves its own folder.
+
 ## [0.11.0] - 2026-12-09
 
 ### Changed

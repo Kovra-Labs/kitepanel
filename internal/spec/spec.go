@@ -216,6 +216,10 @@ func (s *Site) Validate() error {
 		// Older websites keep logs/ and tmp/ (PHP sessions) in the website folder.
 		return errors.New("this website keeps logs and tmp in its folder: choose a folder such as public")
 	}
+	if s.DocRoot == "." && s.Type == "php" && s.Preset == "laravel" {
+		// The project root holds .env, storage/ and vendor/: only public/ may be served.
+		return errors.New("Laravel serves its public folder: set the document root to public")
+	}
 	if s.Flat && (s.DocRoot == FlatDataDir || strings.HasPrefix(s.DocRoot, FlatDataDir+"/")) {
 		return errors.New("document root cannot be the logs or tmp folder")
 	}

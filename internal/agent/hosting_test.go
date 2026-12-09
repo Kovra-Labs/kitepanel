@@ -339,3 +339,28 @@ func TestFlatSiteLayout(t *testing.T) {
 		t.Fatal("existing websites must keep their layout")
 	}
 }
+
+// TestFlatSiteFolderStaysEmpty: a new website gets no public/ (not even Laravel) and the
+// starter page goes into the website folder itself.
+func TestFlatSiteFolderStaysEmpty(t *testing.T) {
+	var log []string
+	e := &Executor{DryRun: true, Log: func(s string) { log = append(log, s) }}
+	s := spec.Site{ID: tid(1), User: "kp1", Domain: "l.example.com", Type: "php", PHPVersion: "8.4", Preset: "laravel", DocRoot: "public", Flat: true}
+	p := SitePathsFor(s)
+	if err := e.ensureSiteDirs(s, p); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.ensureDocRoot(t.Context(), s, p); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.writeStarterPage(s, p); err != nil {
+		t.Fatal(err)
+	}
+	all := strings.Join(log, "\n")
+	if strings.Contains(all, p.Base+"/public") {
+		t.Fatalf("public/ was created:\n%s", all)
+	}
+	if !strings.Contains(all, "write "+p.Base+"/index.html") {
+		t.Fatalf("starter page not in the website folder:\n%s", all)
+	}
+}

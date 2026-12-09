@@ -80,7 +80,7 @@ function CreateSite({
     setBusy(true)
     setError('')
     try {
-      const r = await api.post<{ site: Site; job: Job }>('/sites', { ...formToBody(form), starter_page: starter && form.type !== 'proxy' })
+      const r = await api.post<{ site: Site; job: Job }>('/sites', { ...formToBody(form), starter_page: starter && (isAppType(form.type) || formToBody(form).doc_root === '.') })
       let created: NewDb | undefined
       let dbError: string | undefined
       if (db.on && canDb) {
@@ -125,7 +125,7 @@ function CreateSite({
       >
         {error && <Alert>{t(error)}</Alert>}
         <SiteFields value={form} onChange={setForm} server={server} categories={categories} isNew canCategorize />
-        {form.type !== 'proxy' && (
+        {(isAppType(form.type) || (formToBody(form).doc_root === '.' && form.type !== 'proxy')) && (
           <div className="rounded-lg border border-border p-3">
             <Checkbox
               label={isAppType(form.type) ? t('Create a sample app') : t('Create a starter page (index.html)')}

@@ -167,3 +167,15 @@ func TestErrorPagesValidate(t *testing.T) {
 		t.Fatal("default page is not neutral")
 	}
 }
+
+func TestLaravelDocRoot(t *testing.T) {
+	s := Site{ID: tid(1), User: "kp1", Domain: "l.example.com", Type: "php", PHPVersion: "8.4", Preset: "laravel", UploadMB: 1, Flat: true, DocRoot: "."}
+	s.Normalize()
+	if err := s.Validate(); err == nil || !strings.Contains(err.Error(), "public") {
+		t.Fatalf("Laravel must not serve its project folder: %v", err)
+	}
+	s.Preset = "default"
+	if err := s.Validate(); err != nil {
+		t.Fatalf("generic PHP may serve the website folder: %v", err)
+	}
+}

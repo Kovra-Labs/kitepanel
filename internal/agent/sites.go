@@ -81,8 +81,8 @@ func (e *Executor) SiteApply(ctx context.Context, s spec.Site, issue bool) (json
 	if err := e.ensureSiteDirs(s, p); err != nil {
 		return nil, err
 	}
-	if fresh && s.StarterPage && (s.Type == "php" || s.Type == "static") {
-		if err := e.writeStarterPage(ctx, s, p); err != nil {
+	if fresh && s.StarterPage && (s.Type == "php" || s.Type == "static") && docRoot(s) == "." {
+		if err := e.writeStarterPage(s, p); err != nil {
 			return nil, err
 		}
 	}
@@ -169,12 +169,9 @@ func (e *Executor) ensureSiteDirs(s spec.Site, p SitePaths) error {
 	return e.ensureLogrotate()
 }
 
-// writeStarterPage puts a page in a new website's document root to show that it works.
-func (e *Executor) writeStarterPage(ctx context.Context, s spec.Site, p SitePaths) error {
-	if err := e.ensureDocRoot(ctx, s, p); err != nil {
-		return err
-	}
-	path := docRootPath(s, p) + "/index.html"
+// writeStarterPage puts index.html in a new website's folder to show that it works.
+func (e *Executor) writeStarterPage(s spec.Site, p SitePaths) error {
+	path := p.Base + "/index.html"
 	if err := e.writeFile(path, []byte(PlaceholderPage(s.Domain)), 0o644); err != nil {
 		return err
 	}
@@ -456,9 +453,10 @@ func certExpiry(path string) int64 {
 
 // ensureDocRoot creates a missing document root as the website user, so a symlink the
 // user placed in the path can never make root create or chown a folder elsewhere.
+// A flat website's folder is left as the user made it (Laravel's public/ comes with the project).
 func (e *Executor) ensureDocRoot(ctx context.Context, s spec.Site, p SitePaths) error {
 	dir := docRootPath(s, p)
-	if s.Type != "php" && s.Type != "static" || fileExists(dir) {
+	if s.Flat || s.Type != "php" && s.Type != "static" || fileExists(dir) {
 		return nil
 	}
 	return e.cmd(ctx, "runuser", "-u", s.User, "--", "mkdir", "-p", "--", dir)
