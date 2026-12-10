@@ -1,47 +1,190 @@
 <p align="center"><img src="docs/logo.png" width="96" alt="KitePanel logo"></p>
 <h1 align="center">KitePanel</h1>
-<p align="center">Open-source, self-hosted control panel for running websites on your own Ubuntu/Debian server.</p>
+<p align="center">A free, open-source control panel for running websites on your own Ubuntu or Debian server.</p>
 
 ---
 
-KitePanel is a lightweight alternative to aaPanel for **one server**: you install it on the machine
-that hosts your websites. The panel (Go + React, a single binary) runs unprivileged; a small local
-`kite-agent` does the privileged work and installs software from its **official upstream sources**.
+> [!WARNING]
+> **Test KitePanel on your own test server first.**
+> KitePanel is still young (version 0.x). Before you use it on a server that runs real websites,
+> install it on a **fresh, empty test server** that you own (a cheap VPS or a virtual machine),
+> try the things you need (websites, SSL, databases, backups) and check that everything works.
+> Do not install it on a server that already hosts websites or another control panel: it changes
+> Nginx, PHP, database and firewall settings. Always keep your own backups.
+
+## What is KitePanel?
+
+KitePanel lets you manage a Linux server from your browser instead of the command line.
+You install it on the same server that hosts your websites. From the panel you can:
+
+- install software (Nginx, PHP, MariaDB/MySQL, PostgreSQL, Redis, Node.js, Docker, …) from its official sources,
+- add websites and get free SSL certificates,
+- create databases, FTP/SFTP accounts and cron jobs,
+- manage files, backups, the firewall and a web application firewall (WAF),
+- watch CPU, memory, disk and traffic in real time.
+
+It is a lightweight alternative to aaPanel for **one server**. The panel itself never runs as root:
+a small helper program (`kite-agent`) does the work that needs root, and it only accepts checked requests.
+
+## Requirements
+
+- A server with **Ubuntu 22.04, 24.04 or 26.04**, or **Debian 12 or 13**
+- **amd64** (x86_64) or **arm64** processor
+- **root** access (or a user that can run `sudo`)
+- A fresh server is strongly recommended (see the warning above)
+
+## Install, step by step
+
+### Step 1: Get a test server
+
+Create a new, empty server at your cloud provider (or a virtual machine at home) with one of the
+supported systems above. 1 CPU and 1 GB of memory is enough to try it.
+
+### Step 2: Connect to the server
+
+From your computer, open a terminal and log in with SSH:
+
+```bash
+ssh root@YOUR_SERVER_IP
+```
+
+### Step 3: Run the installer
+
+Copy and paste this single command:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Kovra-Labs/kitepanel/main/scripts/install.sh | sudo bash
+```
+
+It downloads the latest release, checks its checksum and installs the panel and its agent.
+It does **not** install a web server or a database yet; you choose those later in the panel.
+
+To use a fixed panel port instead of a random one, run it like this:
+`curl -fsSL https://raw.githubusercontent.com/Kovra-Labs/kitepanel/main/scripts/install.sh | sudo KITEPANEL_PORT=8443 bash`
+
+### Step 4: Write down your login details
+
+When the installer finishes, it prints something like this:
+
+```
+  Panel URL:  https://203.0.113.10:41234/Ab3dEf7hJk
+  Username:   kpa2b3c4
+  Password:   ********
+```
+
+Save these details somewhere safe. The URL contains a random port and a secret path: without the
+secret path the panel cannot be found. The same details are stored in
+`/var/lib/kitepanel/initial-credentials` until you delete that file.
+
+### Step 5: Open the ports in your cloud firewall
+
+If your cloud provider has its own firewall (security group), allow these ports:
+
+| Port | Used for |
+|------|----------|
+| the panel port (printed by the installer) | KitePanel |
+| 80 and 443 | your websites |
+| your SSH port (22 by default) | SSH and SFTP accounts |
+| 888 (only if you publish it) | phpMyAdmin / pgAdmin |
+| 21 and 39000-39999 (only if Pure-FTPd is installed) | FTP / FTPS |
+
+If UFW is active on the server, the installer opens the panel port for you.
+
+### Step 6: Log in
+
+1. Open the **Panel URL** in your browser.
+2. Your browser warns that the certificate is not trusted. This is expected: the panel uses a
+   self-signed certificate. Accept it to continue.
+3. Log in with the username and password from step 4.
+
+### Step 7: Secure your account
+
+1. Open **Profile** and choose **Change password**.
+2. On the same page, turn on **Two-factor authentication** (an app such as Google Authenticator or Aegis).
+3. Delete the file with the first login details:
+
+   ```bash
+   sudo rm /var/lib/kitepanel/initial-credentials
+   ```
+
+### Step 8: Install your software
+
+Nothing is installed by default. Open the **App Store** (or follow the checklist on the Dashboard) and
+install what you need, for example:
+
+1. **Nginx** (web server)
+2. **PHP** (one or more versions)
+3. **MariaDB** or **MySQL** (databases)
+4. **Certbot** (free SSL certificates)
+
+You can change their settings later under **Manage → Configure**.
+
+### Step 9: Add your first website
+
+1. Point your domain's DNS **A record** to your server's IP address.
+2. Open **Websites → Add website** and enter the domain.
+3. Choose the type: PHP, WordPress, Laravel, static HTML, or a reverse proxy to an app.
+4. Open the website and request a free SSL certificate. This works only after the DNS change from
+   step 1 is live.
+
+Done. Test everything you need on this test server before you move on to a real server.
+
+## Updating KitePanel
+
+Click the version number in the panel, then **Check for updates**. Updates are downloaded from the
+signed GitHub releases and checked before they are installed. If something goes wrong, use
+**Roll back** to return to the previous version. The *What's new* list shows what changed.
+
+## Forgot your password?
+
+Log in to the server with SSH and run (replace `USERNAME` with your panel username):
+
+```bash
+sudo -u kitepanel /opt/kitepanel/panel/kitepanel reset-password USERNAME -data /var/lib/kitepanel
+```
+
+It prints a new random password.
+
+## Where KitePanel keeps its files
+
+| Path | What it is |
+|------|------------|
+| `/opt/kitepanel/panel/kitepanel` | the panel program (runs as the `kitepanel` user) |
+| `/opt/kitepanel/bin` | the agent, which runs as root |
+| `/var/lib/kitepanel` | panel data (database, settings, keys) |
+| `/etc/kitepanel/env` | panel address and data folder |
+| `/www/wwwroot/<domain>` | the files of each website |
 
 ## Features
 
-- **Dashboard**: realtime CPU, memory, disk, load, network and disk I/O of this server (WebSocket, every 2 s) plus 30-day history, with a getting-started checklist.
-- **Websites** (Nginx): PHP (generic, WordPress, Laravel presets), static HTML or reverse proxy to a local app (WebSockets supported). Each site gets its own Linux user, PHP-FPM pool with `open_basedir`, `/www/wwwroot/<domain>` folder and logs. Configs are validated (`nginx -t`, `php-fpm -t`) and rolled back on error.
-- **Per-website nginx**: editable document root, neutral error pages for nginx's own errors (default, custom HTML per status, or off), and an nginx config editor for admins (tested with `nginx -t`, rolled back on error).
-- **SSL**: free Let's Encrypt certificates via certbot (webroot), automatic renewal, force HTTPS + HSTS.
-- **Databases**: MariaDB/MySQL and PostgreSQL databases with a dedicated local user; passwords are shown once and never stored by the panel.
-- **Cron**: per-website jobs run as the site's user, system jobs as root; run-now and per-job log files.
-- **Apps**: Node.js, Python and Go websites run as systemd services (own Linux user, hardened unit) behind Nginx, with encrypted environment variables, build command and app logs.
-- **Files**: file manager and editor with chunked upload/download, permissions, zip/tar.gz. Admins see the whole server; developers only their websites, acting as the website user.
-- **Logs**: panel activity, website access/error/app/WAF logs, SSH logins, system audit logs (journal, syslog, auth, kernel, packages, firewall) and software logs, with filters and CSV export. A read-only **Logs API** (`/api/v1/logs/...`) with scoped, IP-restricted, expiring API keys feeds SIEMs and monitoring.
-- **Docker**: containers, Compose projects (editor + up/down/pull), images, volumes and networks.
-- **WAF** (native Nginx, no modules): SQL injection, XSS, path traversal, scanner and bad-bot rules, custom rules, per-IP rate limiting, block/allow lists, country blocking, auto-ban, log-only mode, traffic overview and attack map.
-- **Security**: security score, UFW firewall rules, SSH hardening checked with `sshd -t`, Fail2ban jail, bans, listening ports. The SSH and panel ports always stay reachable.
-- **Config files**: edit nginx.conf, php.ini, my.cnf, postgresql.conf, redis.conf and more from the App Store, with backup, validation and automatic rollback; start / stop / restart / reload every service.
-- **Website monitoring**: requests, visitors, bandwidth, errors, top pages and referrers per website.
-- **phpMyAdmin / pgAdmin** one click from Databases, on a separate HTTPS port under a secret path.
-- **FTP / SFTP accounts** per website (SFTP through OpenSSH, FTP/FTPS through Pure-FTPd), chrooted to the website folder.
-- **Backups** of websites, databases, the panel or the **whole server** (websites, databases with their users, panel data and server configs in one archive): on demand or daily/weekly with retention, download and restore all or part of it.
+- **Dashboard**: live CPU, memory, disk, load, network and disk I/O (updated every 2 seconds), 30-day history and a getting-started checklist.
+- **Websites** (Nginx): PHP (generic, WordPress and Laravel presets), static HTML, or a reverse proxy to a local app (WebSockets supported). Each website gets its own Linux user, its own PHP-FPM pool with `open_basedir`, a `/www/wwwroot/<domain>` folder and its own logs. Every config is tested (`nginx -t`, `php-fpm -t`) and undone if the test fails.
+- **Per-website Nginx settings**: document root, error pages (built-in, your own HTML per status code, or off) and an Nginx config editor for admins, tested and undone on error.
+- **SSL**: free Let's Encrypt certificates, automatic renewal, force HTTPS and HSTS. Wildcard certificates through DNS (Cloudflare, DigitalOcean).
+- **Databases**: MariaDB/MySQL and PostgreSQL, each with its own local user. Passwords are shown once and never stored by the panel. phpMyAdmin and pgAdmin open in one click, on a separate HTTPS port under a secret path.
+- **Apps**: Node.js, Python and Go apps run as systemd services (own Linux user, hardened unit) behind Nginx, with encrypted environment variables, a build command and app logs.
+- **Files**: file manager and editor with large uploads and downloads, permissions, zip and tar.gz. Admins see the whole server; developers see only their websites.
+- **FTP / SFTP accounts** per website (SFTP through OpenSSH, FTP/FTPS through Pure-FTPd), locked to the website folder.
+- **Cron jobs**: website jobs run as the website user, system jobs as root; run now and see each job's log.
+- **Backups** of websites, databases, the panel or the **whole server**, on demand or daily/weekly with automatic clean-up of old backups. Download and restore all or part of a backup.
+- **WAF** (built on Nginx, no extra modules): blocks SQL injection, XSS, path traversal, scanners and bad bots; custom rules, rate limits per IP, block/allow lists, country blocking, automatic bans, log-only mode, a traffic overview and an attack map.
+- **Security**: security score, UFW firewall rules, SSH hardening, Fail2ban, bans and open ports. The SSH and panel ports always stay reachable, so you cannot lock yourself out.
+- **Logs**: panel activity, website access/error/app/WAF logs, SSH logins, system logs and software logs, with filters and CSV export. A read-only **Logs API** (`/api/v1/logs/...`) with limited, IP-restricted, expiring API keys can feed monitoring tools.
+- **Docker**: containers, Compose projects (editor, up/down/pull), images, volumes and networks.
+- **App Store**: install, configure (upload limits, memory, timeouts, …), start/stop and update Nginx, Apache, OpenLiteSpeed, Caddy, PHP 8.0–8.6 side by side, MariaDB, MySQL, PostgreSQL, Redis, Memcached, Node.js, Python, Composer, phpMyAdmin, Docker, Supervisor, Fail2ban, UFW and Certbot.
+- **Config files**: edit nginx.conf, php.ini, my.cnf, postgresql.conf, redis.conf and more, with a backup, a test and automatic undo on error.
+- **Official sources only**: software comes from nginx.org, sury.org / Ondřej PPA, dlm.mariadb.com, repo.mysql.com, apt.postgresql.org, packages.redis.io, nodejs.org, download.docker.com and so on. Repository keys are pinned and downloads are checked with SHA-256.
+- **Automatic updates**: shows new versions and end-of-life dates; optional daily security/patch updates.
 - **Repair**: one click finds crashed services and broken configs, fixes what is safe and reports the rest.
-- **Clean up**: measures and frees disk space (package cache, unused packages, old journal and rotated logs, temp files, crash dumps, Docker leftovers, old backups, oversized website logs); only what you tick is deleted.
-- **Requests per website**: a 24-hour requests sparkline on every website row.
-- **Wildcard SSL** through DNS verification (Cloudflare, DigitalOcean).
-- **Terminal**: browser shell, also opened in a website's folder as the website user (xterm.js) for owners/admins, audited, closed after 30 minutes idle.
-- **App Store**: nothing is preinstalled; everything (Nginx, Apache, OpenLiteSpeed, Caddy, PHP 8.0–8.6 side by side, MariaDB, MySQL, PostgreSQL, Redis, Memcached, Node.js, Python, Composer, phpMyAdmin, Docker, Supervisor, Fail2ban, UFW, Certbot) is installed from here and can be **configured** (upload limits, memory, timeouts, …), started/stopped and updated.
-- **Official sources only**: nginx.org, sury.org / Ondřej PPA, dlm.mariadb.com, repo.mysql.com, apt.postgresql.org, packages.redis.io, nodejs.org, download.docker.com, … Repository keys are pinned per repo (`signed-by`) and direct downloads are SHA-256 verified.
-- **Auto updates**: upstream versions and end-of-life status via endoflife.date; optional daily patch updates.
-- **Panel self-update** from signed GitHub releases (ed25519), with one-click rollback.
-- **Multi-user**: owner, admin, developer and viewer roles; developers manage only the websites assigned to them (settings, SSL, databases, cron), viewers are read-only. 2FA (TOTP), audit log.
-- **Languages**: English (default) and Bahasa Indonesia.
-- **Theming**: dark/light/system mode per user; configurable theme colour that the whole UI (logo included) follows.
-- **Security**: unique access URL (random port + secret entrance path) and random owner account on install, login captcha after failed attempts, IP allow-list, CSRF protection, strict CSP, login throttling, privilege separation (the panel never runs as root).
+- **Clean up**: shows and frees disk space (package cache, old logs, temp files, Docker leftovers, old backups, …); only what you tick is deleted.
+- **Website statistics**: requests, visitors, bandwidth, errors, top pages and referrers per website.
+- **Terminal** in the browser for owners and admins, also inside a website's folder as the website user; recorded in the audit log and closed after 30 minutes without activity.
+- **Users and roles**: owner, admin, developer and viewer. Developers manage only the websites given to them; viewers can only look. Two-factor login and an audit log.
+- **Languages**: English and Bahasa Indonesia.
+- **Themes**: dark, light or system mode per user, and a theme colour of your choice.
+- **Login protection**: random port and secret URL path, a captcha after failed logins, login throttling, IP allow-list, CSRF protection and a strict Content Security Policy.
 
-## Architecture
+## How it works
 
 ```
  Browser ──HTTPS/WSS──► kitepanel (panel, user "kitepanel", SQLite)
@@ -50,109 +193,106 @@ that hosts your websites. The panel (Go + React, a single binary) runs unprivile
                         kite-agent (root) ──► nginx, php-fpm, databases, cron, certbot
 ```
 
-- App installs: the panel only sends *app id + version + options*; install recipes are compiled into the agent (`internal/catalog/catalog.json`).
-- Website, database, cron and config changes are sent as typed payloads that the agent validates again (`internal/spec`) before rendering files from its own templates.
-- Exceptions by design: the **Terminal** and **system cron jobs** run commands chosen by an owner/admin as root. Both require the `terminal` / admin permission and are audited.
+- The panel does not send shell commands to the agent. For an install it sends only *app id + version + options*; the install steps are built into the agent (`internal/catalog/catalog.json`).
+- Website, database, cron and config changes are sent as structured data. The agent checks the data again (`internal/spec`) and writes the files from its own templates.
+- Two exceptions, on purpose: the **Terminal** and **system cron jobs** run commands chosen by an owner or admin as root. Both need the right permission and are recorded in the audit log.
 
-## Requirements
+## For developers
 
-Ubuntu 22.04 / 24.04 / 26.04 or Debian 12 / 13, amd64 or arm64, systemd.
+You need Go 1.26 or newer and Node.js 22 or newer.
 
-## Install
+### Run the code on your computer (dry run)
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/Kovra-Labs/kitepanel/main/scripts/install.sh | sudo bash
-```
+In dry-run mode the agent only prints the commands it would run, so nothing on your computer changes.
 
-The installer only sets up the panel and its agent; it does not install a web server or database.
-It prints the URL and the initial `admin` password. Then open **App Store** (or follow the checklist on the
-Dashboard) to install Nginx, PHP, a database and Certbot, and configure them from **Manage → Configure**.
+1. Start the panel: `make dev-panel` (opens on https://127.0.0.1:7800, data in `./.dev-data`).
+2. In a second terminal, start the frontend: `make dev-web` (http://localhost:5173).
+3. Connect the agent once:
 
-Files: panel binary `/opt/kitepanel/panel/kitepanel` (owned by `kitepanel`), root-run binaries in `/opt/kitepanel/bin`
-(owned by root), data in `/var/lib/kitepanel`. Reset a password:
+   ```bash
+   go run ./cmd/kitepanel add-server dev -data ./.dev-data
+   go run ./cmd/kite-agent enroll --url https://127.0.0.1:7800 --token <token> --fingerprint <fp> --config ./.dev-data/agent.json
+   ```
 
-```bash
-sudo -u kitepanel /opt/kitepanel/panel/kitepanel reset-password admin -data /var/lib/kitepanel
-```
+4. Start the agent: `make dev-agent`.
 
-## Development
-
-Requires Go ≥ 1.26 and Node.js ≥ 22.
+Other commands:
 
 ```bash
-make dev-panel     # controller on https://127.0.0.1:7800 (data in ./.dev-data)
-make dev-web       # Vite dev server on http://localhost:5173 (proxies /api)
-# enroll the local agent once, in dry-run mode (logs commands instead of running them):
-go run ./cmd/kitepanel add-server dev -data ./.dev-data
-go run ./cmd/kite-agent enroll --url https://127.0.0.1:7800 --token <token> --fingerprint <fp> --config ./.dev-data/agent.json
-make dev-agent
-make test          # go vet + go test + TypeScript check
-make build         # bin/kitepanel + bin/kite-agent-linux-amd64 (frontend embedded)
+make test    # go vet + go test + TypeScript check
+make build   # bin/kitepanel + bin/kite-agent-linux-amd64 (frontend included)
 ```
 
 ### Local test server (everything real)
 
-The dry-run agent above only logs commands. To test for real (nginx, PHP, MySQL, website users,
-files, cron, terminal) without touching your machine, run the current code in an Ubuntu 24.04
-container with systemd, installed by `scripts/install.sh` exactly as on a VPS. Needs Docker.
+To test for real (Nginx, PHP, MySQL, website users, files, cron, terminal) without touching your own
+machine, run the current code in an Ubuntu 24.04 container with systemd. It is installed by
+`scripts/install.sh`, exactly like on a VPS. You need Docker.
 
-```bash
-make dev-server          # build, start the container, install; prints the panel URL and login
-make dev-server-update   # rebuild and reinstall after code changes (data is kept)
-scripts/dev-server.sh info | shell | logs | stop | start
-make dev-server-down     # delete the server and its data
-```
+1. Start it: `make dev-server` (builds, starts the container, installs, then prints the panel URL and login).
+2. After code changes: `make dev-server-update` (rebuilds and reinstalls; your data is kept).
+3. Other actions: `scripts/dev-server.sh info | shell | logs | stop | start`.
+4. Remove it with all its data: `make dev-server-down`.
 
 Ports on 127.0.0.1: panel 34000, websites 8080 (HTTP) and 8443 (HTTPS), database tools 8888.
-Open a website by adding `127.0.0.1 test.local` to `/etc/hosts` and browsing `http://test.local:8080`.
-Let's Encrypt cannot reach a local machine, so SSL certificates cannot be issued. The container
-runs `--privileged` (systemd, Docker inside): use it for local testing only.
+To open a test website, add `127.0.0.1 test.local` to `/etc/hosts` and browse to `http://test.local:8080`.
+Let's Encrypt cannot reach your computer, so SSL certificates cannot be issued here. The container
+runs `--privileged` (for systemd and Docker inside it): use it only for local testing.
 
-## Versioning
+### Version numbers
 
-Versions are `MAJOR.MINOR.PATCH`: **MAJOR** for big updates that may need manual steps, **MINOR** for new features, **PATCH** for fixes only.
-The number lives in [`VERSION`](VERSION) and every change is listed in [`CHANGELOG.md`](CHANGELOG.md) (also shown in the panel under the version button → *What's new*).
-To release, bump `VERSION`, add a dated section at the top of the changelog (a test checks that both match), then build.
+Versions look like `MAJOR.MINOR.PATCH`:
 
-## Releasing
+- **MAJOR**: big changes that may need manual steps,
+- **MINOR**: new features,
+- **PATCH**: bug fixes only.
 
-```bash
-openssl genpkey -algorithm ed25519 -out release-key.pem          # once; keep it secret
-PUB=$(openssl pkey -in release-key.pem -pubout -outform DER | tail -c 32 | base64)
-make release PUBKEY=$PUB                                       # version from the VERSION file
-scripts/sign-release.sh release-key.pem dist/kitepanel_linux_*.tar.gz
-# upload dist/*.tar.gz, *.sig and *.sha256 to a GitHub release tagged v$(cat VERSION)
-```
+The current number is in [`VERSION`](VERSION). Every change is listed in [`CHANGELOG.md`](CHANGELOG.md),
+which the panel also shows under *What's new*.
 
-## Project layout
+### Making a release
+
+1. Create a signing key once and keep it secret (never commit it):
+
+   ```bash
+   openssl genpkey -algorithm ed25519 -out release-key.pem
+   ```
+
+2. Update [`VERSION`](VERSION) and add a dated section at the top of [`CHANGELOG.md`](CHANGELOG.md). A test checks that both match.
+3. Build the release with the public key built in:
+
+   ```bash
+   PUB=$(openssl pkey -in release-key.pem -pubout -outform DER | tail -c 32 | base64)
+   make release PUBKEY=$PUB
+   ```
+
+4. Sign the files:
+
+   ```bash
+   scripts/sign-release.sh release-key.pem dist/kitepanel_linux_*.tar.gz
+   ```
+
+5. Create a GitHub release tagged `v<version>` (for example `v0.22.0`) and upload `dist/*.tar.gz`, `*.sig` and `*.sha256`.
+
+### Project layout
 
 | Path | Purpose |
 |---|---|
-| `cmd/kitepanel` | panel binary (serve, reset-password, add-server for the local agent) |
-| `cmd/kite-agent` | agent binary (enroll, run) |
+| `cmd/kitepanel` | panel program (serve, reset-password, add-server) |
+| `cmd/kite-agent` | agent program (enroll, run) |
 | `internal/api` | HTTP API, WebSockets, middleware |
-| `internal/hub` | agent connections, job dispatch, realtime fan-out |
-| `internal/catalog` | App Store catalog, recipes, upstream version checks |
-| `internal/agent` | metrics, recipes, websites, apps, databases, cron, terminal, files, logs, Docker, security, WAF |
-| `internal/spec` | payloads + validation shared by panel and agent |
+| `internal/hub` | agent connections, jobs, live updates to the browser |
+| `internal/catalog` | App Store list, install steps, version checks |
+| `internal/agent` | everything the agent does: metrics, installs, websites, apps, databases, cron, terminal, files, logs, Docker, security, WAF |
+| `internal/spec` | request formats and checks shared by the panel and the agent |
 | `internal/store` | SQLite storage and migrations |
 | `web/` | React + Vite + Tailwind frontend |
 
-See [docs/ROADMAP.md](docs/ROADMAP.md) for what is planned next and [SECURITY.md](SECURITY.md) to report vulnerabilities.
+See [docs/ROADMAP.md](docs/ROADMAP.md) for what is planned next. To report a security problem, see [SECURITY.md](SECURITY.md).
 
 ## License
 
 [MIT](LICENSE)
 
-Third-party data: IP-to-country data by [DB-IP](https://db-ip.com) (CC BY 4.0), downloaded on demand by the agent.
+Third-party data: IP-to-country data by [DB-IP](https://db-ip.com) (CC BY 4.0), downloaded and updated automatically by the agent.
 World map from [Natural Earth](https://www.naturalearthdata.com) (public domain) via [world-atlas](https://github.com/topojson/world-atlas) (ISC), pre-projected into `web/src/assets/world.json`.
-
-### Ports to open in your cloud firewall
-
-| Port | Used for |
-|------|----------|
-| panel port (random, printed by the installer) | KitePanel |
-| 80, 443 | websites |
-| SSH port (22 by default) | SSH and SFTP accounts |
-| 888 (if published) | phpMyAdmin / pgAdmin |
-| 21, 39000-39999 (if Pure-FTPd is installed) | FTP / FTPS |
