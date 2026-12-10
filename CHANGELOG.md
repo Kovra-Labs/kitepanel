@@ -9,6 +9,14 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.19.1] - 2026-12-10
+
+### Fixed
+- **Full restore brings back deleted websites and databases**: a restored website or database that the panel no longer lists is added again with its settings, Linux user, cron jobs, WAF settings and SFTP/FTP accounts (their passwords included, so they log in as before). Everything still in the panel is kept as it is: only missing items come back, and restoring twice adds nothing. All of it stays in the one `server_*.tar` file. Websites from backups made before 0.19.1 come back as static websites (change the type afterwards).
+- New SFTP accounts could not log in: the password was never set for the SFTP login (only for FTP).
+- Restoring a deleted website failed with "group exists" / "unknown user": the leftover group is reused, and deleting a website now removes its group too.
+- `nginx -t` failed after a full restore with `unknown log format "kp_waf"`: the WAF's shared nginx file is now part of full backups, and the WAF is re-synced after a restore.
+
 ## [0.19.0] - 2026-12-10
 
 ### Added

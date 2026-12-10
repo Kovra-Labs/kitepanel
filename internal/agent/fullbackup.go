@@ -35,7 +35,7 @@ const fullFormat = 1
 
 // fullConfigGlobs are the files KitePanel writes; only these are ever restored.
 var fullConfigGlobs = []string{
-	"/etc/nginx/conf.d/kp-*.conf", "/etc/nginx/conf.d/kitepanel-*.conf", "/etc/nginx/kitepanel",
+	"/etc/nginx/conf.d/kp-*.conf", "/etc/nginx/conf.d/kitepanel-*.conf", "/etc/nginx/conf.d/00-kitepanel-*.conf", "/etc/nginx/kitepanel",
 	"/etc/php/*/fpm/pool.d/kp-*.conf",
 	"/etc/letsencrypt",
 	"/etc/cron.d/kitepanel", "/etc/logrotate.d/kitepanel",
@@ -55,15 +55,16 @@ var fullSystemGlobs = []string{
 }
 
 type fullManifest struct {
-	Format    int             `json:"format"`
-	Created   int64           `json:"created"`
-	Hostname  string          `json:"hostname"`
-	Sites     []spec.FullSite `json:"sites"`
-	Databases []spec.FullDB   `json:"databases"`
-	DBUsers   []dbUser        `json:"db_users"`
-	Panel     string          `json:"panel,omitempty"`
-	Configs   []string        `json:"configs"`
-	Warnings  []string        `json:"warnings,omitempty"`
+	Format    int                   `json:"format"`
+	Created   int64                 `json:"created"`
+	Hostname  string                `json:"hostname"`
+	Sites     []spec.FullSite       `json:"sites"`
+	Databases []spec.FullDB         `json:"databases"`
+	DBUsers   []dbUser              `json:"db_users"`
+	Panel     string                `json:"panel,omitempty"`
+	Logins    map[string][]ftpLogin `json:"logins,omitempty"` // SFTP/FTP logins by domain
+	Configs   []string              `json:"configs"`
+	Warnings  []string              `json:"warnings,omitempty"`
 }
 
 // dbUser keeps a database login so it can be recreated with the same password.
@@ -170,6 +171,12 @@ func (e *Executor) FullBackup(ctx context.Context, j spec.FullBackupJob) (json.R
 			continue
 		}
 		m.Sites = append(m.Sites, s)
+		if l := captureLogins(s.Domain); len(l) > 0 {
+			if m.Logins == nil {
+				m.Logins = map[string][]ftpLogin{}
+			}
+			m.Logins[s.Domain] = l
+		}
 	}
 	if len(m.Sites) > 0 {
 		names = append(names, "sites")
@@ -388,6 +395,9 @@ func (e *Executor) FullRestore(ctx context.Context, j spec.FullBackupJob) (json.
 	defer f.Close()
 	want := func(part string) bool { return slices.Contains(j.Parts, part) }
 	var restored, warnings []string
+	var sites []spec.FullSite // restored, with the panel rows
+	sftpRestored := false
+	var dbs []spec.FullDB
 	warn := func(msg string) {
 		warnings = append(warnings, msg)
 		e.Log("warning: " + msg)
@@ -452,6 +462,7 @@ func (e *Executor) FullRestore(ctx context.Context, j spec.FullBackupJob) (json.
 				continue
 			}
 			restored = append(restored, "database "+d.Name)
+			dbs = append(dbs, d)
 		case strings.HasPrefix(name, "sites/") && want("sites"):
 			domain := strings.TrimSuffix(strings.TrimPrefix(name, "sites/"), ".tar.gz")
 			s, ok := manifestSite(m, domain)
@@ -464,10 +475,21 @@ func (e *Executor) FullRestore(ctx context.Context, j spec.FullBackupJob) (json.
 				continue
 			}
 			restored = append(restored, "website "+domain)
+			sites = append(sites, s)
+			if sftp, err := e.restoreLogins(ctx, s, m.Logins[domain]); err != nil {
+				warn("website " + domain + " logins: " + err.Error())
+			} else if sftp {
+				sftpRestored = true
+			}
 		}
 	}
 	if m == nil {
 		return nil, errors.New("this is not a KitePanel full backup")
+	}
+	if sftpRestored {
+		if err := e.syncSFTPFromSystem(ctx); err != nil {
+			warn("SFTP config: " + err.Error())
+		}
 	}
 	if want("configs") || want("sites") {
 		e.reloadAfterRestore(ctx, &warnings)
@@ -475,7 +497,7 @@ func (e *Executor) FullRestore(ctx context.Context, j spec.FullBackupJob) (json.
 	if m.Panel != "" {
 		e.Log("panel data is inside the archive (" + m.Panel + "): restore it with `kitepanel restore " + p + "`")
 	}
-	out, _ := json.Marshal(map[string]any{"restored": restored, "warnings": warnings})
+	out, _ := json.Marshal(map[string]any{"restored": restored, "warnings": warnings, "sites": sites, "databases": dbs})
 	return out, nil
 }
 

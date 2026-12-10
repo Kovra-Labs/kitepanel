@@ -103,6 +103,10 @@ func (e *Executor) FTPAccountJob(ctx context.Context, j spec.FTPJob) error {
 			if err := e.createSFTPUser(ctx, a, uid, gid); err != nil {
 				return err
 			}
+			if err := e.runInput(ctx, a.Username+":"+j.Password+"\n", "chpasswd"); err != nil {
+				_ = e.deleteSFTPUser(ctx, a.Username)
+				return errors.New("could not set the SFTP password")
+			}
 		}
 		if a.FTP {
 			if !e.DryRun && pureUserExists(ctx, a.Username) {

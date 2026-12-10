@@ -4,6 +4,7 @@
 package spec
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -1209,16 +1210,20 @@ const (
 var FullParts = []string{"sites", "databases", "configs"}
 
 type FullSite struct {
-	Domain string `json:"domain"`
-	User   string `json:"user"`
-	Flat   bool   `json:"flat,omitempty"`
+	Domain string          `json:"domain"`
+	User   string          `json:"user"`
+	Flat   bool            `json:"flat,omitempty"`
+	Record json.RawMessage `json:"record,omitempty"` // the panel's row, re-added after a restore
 }
 
 type FullDB struct {
-	Engine string `json:"engine"`
-	Name   string `json:"name"`
-	User   string `json:"user"`
+	Engine string          `json:"engine"`
+	Name   string          `json:"name"`
+	User   string          `json:"user"`
+	Record json.RawMessage `json:"record,omitempty"`
 }
+
+const maxRecord = 1 << 20
 
 type FullBackupJob struct {
 	Sites     []FullSite `json:"sites"`
@@ -1237,11 +1242,14 @@ func (j *FullBackupJob) Validate(restore bool) error {
 		return errors.New("too many items")
 	}
 	for _, s := range j.Sites {
-		if !ValidDomain(s.Domain) || !ValidSysUser(s.User) {
+		if !ValidDomain(s.Domain) || !ValidSysUser(s.User) || len(s.Record) > maxRecord {
 			return errors.New("invalid website " + s.Domain)
 		}
 	}
 	for _, d := range j.Databases {
+		if len(d.Record) > maxRecord {
+			return errors.New("invalid database " + d.Name)
+		}
 		db := Database{Engine: d.Engine, Name: d.Name, User: d.User}
 		if err := db.Validate(false); err != nil {
 			return err

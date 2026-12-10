@@ -372,9 +372,11 @@ func (s *Server) startFullBackup(ctx context.Context, userID *string, keep int) 
 	if err != nil {
 		return nil, err
 	}
+	var siteIDs, dbIDs []string
 	for _, x := range sites {
 		if x.Status == "active" || x.Status == "error" {
 			j.Sites = append(j.Sites, spec.FullSite{Domain: x.Domain, User: x.SysUser, Flat: x.Flat})
+			siteIDs = append(siteIDs, x.ID)
 		}
 	}
 	dbs, err := s.store.ListDatabases(ctx, nil)
@@ -384,8 +386,10 @@ func (s *Server) startFullBackup(ctx context.Context, userID *string, keep int) 
 	for _, d := range dbs {
 		if d.Status == "active" {
 			j.Databases = append(j.Databases, spec.FullDB{Engine: d.Engine, Name: d.Name, User: d.Username})
+			dbIDs = append(dbIDs, d.ID)
 		}
 	}
+	s.panelRows(ctx, &j, siteIDs, dbIDs)
 	if err := j.Validate(false); err != nil {
 		return nil, err
 	}
@@ -500,8 +504,12 @@ func (s *Server) runDueBackups(ctx context.Context, now time.Time) {
 }
 
 // backupDone logs failed backups; there is no record to update.
-func (s *Server) backupDone(_ context.Context, j *store.Job, res protocol.JobResult) {
+func (s *Server) backupDone(ctx context.Context, j *store.Job, res protocol.JobResult) {
 	if !res.OK {
 		slog.Warn("backup job failed", "job", j.ID, "action", j.Action)
+		return
+	}
+	if j.Action == spec.ActionFullRestore {
+		s.fullRestoreDone(ctx, res.Data)
 	}
 }

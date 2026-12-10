@@ -190,7 +190,14 @@ func (e *Executor) applyDockerAccess(ctx context.Context, s spec.Site) {
 
 func (e *Executor) ensureSiteUser(ctx context.Context, name, home, nginxUser string) error {
 	if u, err := user.Lookup(name); err != nil {
-		if err := e.cmd(ctx, "useradd", "--system", "--user-group", "--home-dir", home, "--no-create-home", "--shell", "/usr/sbin/nologin", name); err != nil {
+		// userdel keeps a group that still has members (nginx): reuse it.
+		group := []string{"--user-group"}
+		if _, err := user.LookupGroup(name); err == nil {
+			group = []string{"--gid", name}
+		}
+		args := append([]string{"--system"}, group...)
+		args = append(args, "--home-dir", home, "--no-create-home", "--shell", "/usr/sbin/nologin", name)
+		if err := e.cmd(ctx, "useradd", args...); err != nil {
 			return err
 		}
 	} else if u.HomeDir != home {
@@ -470,6 +477,8 @@ func (e *Executor) SiteDelete(ctx context.Context, d spec.SiteDelete) error {
 		}
 	}
 	if _, err := user.Lookup(s.User); err == nil || e.DryRun {
+		// nginx is a member of the site's group; without this userdel keeps the group.
+		_ = e.cmd(ctx, "gpasswd", "--delete", nginxUser(), s.User)
 		_ = e.cmd(ctx, "userdel", s.User)
 	}
 	return nil
