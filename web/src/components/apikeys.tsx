@@ -34,6 +34,7 @@ const scopeInfo: { value: string; label: string; hint: string; perm?: string }[]
 
 function CreateKey({ onClose, onCreated }: { onClose: () => void; onCreated: (token: string) => void }) {
   const t = useT()
+  const toast = useToast()
   const { can } = useAuth()
   const sites = useApi<Site[]>('/sites')
   const [name, setName] = useState('')
@@ -57,8 +58,10 @@ function CreateKey({ onClose, onCreated }: { onClose: () => void; onCreated: (to
         expires_days: Number(days),
       })
       onCreated(r.token)
+      toast('ok', tt('API key created'))
     } catch (e) {
       setError(errorMessage(e))
+      toast('danger', errorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -271,6 +274,7 @@ export function ApiKeys() {
           try {
             await api.del(`/apikeys/${revoke!.id}`)
             keys.reload()
+            toast('ok', tr('API key revoked'))
           } catch (e) {
             toast('danger', errorMessage(e))
           }

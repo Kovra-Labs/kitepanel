@@ -42,6 +42,7 @@ const toolURL = (t: DbTools, id: ToolId) => `https://${location.hostname}:${t.po
 /** Publishes phpMyAdmin / pgAdmin on their own HTTPS port (admins only). */
 function ToolsSetup({ tools, onClose, onJob }: { tools: DbTools; onClose: () => void; onJob: (id: string) => void }) {
   const tr = useT()
+  const toast = useToast()
   const [port, setPort] = useState(String(tools.port || 888))
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -56,6 +57,7 @@ function ToolsSetup({ tools, onClose, onJob }: { tools: DbTools; onClose: () => 
       onJob(j.id)
     } catch (e) {
       setError(errorMessage(e))
+      toast('danger', errorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -116,6 +118,7 @@ function CreateDb({
   onCreated: (db: Database, password: string, job: Job) => void
 }) {
   const t = useT()
+  const toast = useToast()
   const { can } = useAuth()
   const admin = can('sites.create')
   const first = (Object.keys(engines) as Database['engine'][]).find((e) => engines[e]) ?? 'mysql'
@@ -131,6 +134,7 @@ function CreateDb({
       onCreated(r.database, r.password, r.job)
     } catch (e) {
       setError(errorMessage(e))
+      toast('danger', errorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -398,6 +402,7 @@ export default function Databases() {
           try {
             const r = await api.post<{ password: string }>(`/databases/${resetting!.id}/password`, { password: '' })
             setCreds({ db: resetting!, password: r.password, port: list.data?.ports?.[resetting!.engine] })
+            toast('ok', tr('Password reset'))
           } catch (e) {
             toast('danger', errorMessage(e))
           }

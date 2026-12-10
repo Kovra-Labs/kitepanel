@@ -100,3 +100,25 @@ func TestHelloFailsLostJobs(t *testing.T) {
 		t.Fatalf("error: %q", got.Error)
 	}
 }
+
+// A browser whose queue is full of log lines still gets job.done once it catches up.
+func TestBroadcastKeepsStateEvents(t *testing.T) {
+	h := New(nil)
+	c := &Client{All: true, Send: make(chan []byte, 2)}
+	h.AddClient(c)
+	for range 5 {
+		h.Broadcast(Event{Type: "job.log", Data: "line"})
+	}
+	h.Broadcast(Event{Type: "job.done", Data: map[string]string{"id": "j1"}})
+	deadline := time.After(3 * time.Second)
+	for {
+		select {
+		case msg := <-c.Send:
+			if strings.Contains(string(msg), `"job.done"`) {
+				return
+			}
+		case <-deadline:
+			t.Fatal("job.done was dropped")
+		}
+	}
+}

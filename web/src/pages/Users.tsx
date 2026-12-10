@@ -42,6 +42,7 @@ function genPassword() {
 
 function UserForm({ user, sites, onClose, onSaved }: { user: User | 'new'; sites: Site[]; onClose: () => void; onSaved: () => void }) {
   const t = useT()
+  const toast = useToast()
   const { me } = useAuth()
   const isNew = user === 'new'
   const [form, setForm] = useState({ username: '', email: '', password: '', role: 'developer' as Role, disabled: false, site_ids: [] as string[] })
@@ -69,6 +70,7 @@ function UserForm({ user, sites, onClose, onSaved }: { user: User | 'new'; sites
       onSaved()
     } catch (e) {
       setError(errorMessage(e))
+      toast('danger', errorMessage(e))
     } finally {
       setBusy(false)
     }

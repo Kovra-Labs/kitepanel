@@ -59,6 +59,7 @@ function Credentials({ info, onClose }: { info: { acc: FTPAccount; password: str
 
 function CreateAccount({ sites, pureftpd, onClose, onCreated }: { sites: Site[]; pureftpd: boolean; onClose: () => void; onCreated: (acc: FTPAccount, password: string) => void }) {
   const t = useT()
+  const toast = useToast()
   const [f, setF] = useState({ site_id: sites[0]?.id ?? '', username: '', password: '', sftp: true, ftp: false, note: '' })
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -70,6 +71,7 @@ function CreateAccount({ sites, pureftpd, onClose, onCreated }: { sites: Site[];
       onCreated(r.account, r.password)
     } catch (e) {
       setError(errorMessage(e))
+      toast('danger', errorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -239,6 +241,7 @@ export default function Ftp() {
           onClose={() => setCreating(false)}
           onCreated={(acc, password) => {
             setCreating(false)
+            toast('ok', t('FTP account created'))
             setCreds({ acc, password })
             reload()
           }}
@@ -255,6 +258,7 @@ export default function Ftp() {
           try {
             const r = await api.post<{ password: string }>(`/ftp/${resetting!.id}/password`, { password: '' })
             setCreds({ acc: resetting!, password: r.password })
+            toast('ok', t('Password reset'))
           } catch (e) {
             toast('danger', errorMessage(e))
           }

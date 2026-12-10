@@ -14,6 +14,7 @@ import {
   type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
 } from 'react'
+import { errorMessage } from '../lib/api'
 import { tn, tt, useT } from '../lib/i18n'
 import { createPortal } from 'react-dom'
 import { AlertTriangle, Check, CheckCircle2, Copy, Info, Loader2, MoreHorizontal, X, XCircle } from 'lucide-react'
@@ -483,6 +484,7 @@ export function ConfirmModal({
   message,
   confirmLabel,
   danger,
+  success,
   onConfirm,
   onClose,
 }: {
@@ -491,11 +493,15 @@ export function ConfirmModal({
   message: ReactNode
   confirmLabel?: string
   danger?: boolean
+  /** Toast shown when onConfirm resolves. */
+  success?: string
+  /** A throw keeps the dialog open and shows the error as a toast. */
   onConfirm: () => Promise<void> | void
   onClose: () => void
 }) {
   const [busy, setBusy] = useState(false)
   const t = useT()
+  const toast = useToast()
   return (
     <Modal
       open={open}
@@ -514,7 +520,10 @@ export function ConfirmModal({
               setBusy(true)
               try {
                 await onConfirm()
+                if (success) toast('ok', success)
                 onClose()
+              } catch (e) {
+                toast('danger', errorMessage(e))
               } finally {
                 setBusy(false)
               }

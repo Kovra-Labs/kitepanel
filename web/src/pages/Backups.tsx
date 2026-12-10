@@ -122,6 +122,7 @@ function randomID() {
 /** Uploads a backup file in 2 MiB chunks; the server checks its content when it is complete. */
 function UploadBackup({ data, onClose, onDone }: { data: BackupData; onClose: () => void; onDone: (file: string) => void }) {
   const t = useT()
+  const toast = useToast()
   const [kind, setKind] = useState<Kind>('full')
   const [target, setTarget] = useState('')
   const [file, setFile] = useState<File | null>(null)
@@ -149,6 +150,7 @@ function UploadBackup({ data, onClose, onDone }: { data: BackupData; onClose: ()
       onDone(res.file ?? file.name)
     } catch (e) {
       setError(errorMessage(e))
+      toast('danger', errorMessage(e))
       setSent(-1)
     }
   }
@@ -210,6 +212,7 @@ function uploadHint(kind: Kind) {
 
 function RunBackup({ data, onClose, onDone }: { data: BackupData; onClose: () => void; onDone: (job: Job | null) => void }) {
   const t = useT()
+  const toast = useToast()
   const [kind, setKind] = useState<Kind>('full')
   const [target, setTarget] = useState('')
   const [format, setFormat] = useState('')
@@ -225,6 +228,7 @@ function RunBackup({ data, onClose, onDone }: { data: BackupData; onClose: () =>
       onDone('id' in r ? r : null)
     } catch (e) {
       setError(errorMessage(e))
+      toast('danger', errorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -263,6 +267,7 @@ function RunBackup({ data, onClose, onDone }: { data: BackupData; onClose: () =>
 
 function EditSchedule({ data, initial, onClose, onSaved }: { data: BackupData; initial: Schedule | null; onClose: () => void; onSaved: () => void }) {
   const t = useT()
+  const toast = useToast()
   const [s, setS] = useState({
     kind: initial?.kind ?? ('site' as Kind),
     target_id: initial?.target_id ?? '',
@@ -285,6 +290,7 @@ function EditSchedule({ data, initial, onClose, onSaved }: { data: BackupData; i
       onSaved()
     } catch (e) {
       setError(errorMessage(e))
+      toast('danger', errorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -590,6 +596,7 @@ export default function Backups() {
           onSaved={() => {
             setEditing(null)
             setTab('schedules')
+            toast('ok', t('Schedule saved'))
             reload()
           }}
         />
@@ -635,6 +642,7 @@ export default function Backups() {
         onConfirm={async () => {
           try {
             await api.post('/backups/delete', { kind: deleting!.kind, name: deleting!.name, file: deleting!.file })
+            toast('ok', t('Backup deleted'))
             reload()
           } catch (e) {
             toast('danger', errorMessage(e))
@@ -651,6 +659,7 @@ export default function Backups() {
         onConfirm={async () => {
           try {
             await api.del(`/backups/schedules/${unscheduling!.id}`)
+            toast('ok', t('Schedule deleted'))
             reload()
           } catch (e) {
             toast('danger', errorMessage(e))
@@ -681,6 +690,7 @@ const fullParts = [
 /** Restores chosen parts of a full server backup; asks the user to type RESTORE first. */
 function FullRestore({ backup, onClose, onStarted }: { backup: BackupFile; onClose: () => void; onStarted: (j: Job) => void }) {
   const t = useT()
+  const toast = useToast()
   const [parts, setParts] = useState<string[]>(fullParts.map((p) => p.id))
   const [confirm, setConfirm] = useState('')
   const [busy, setBusy] = useState(false)
@@ -692,6 +702,7 @@ function FullRestore({ backup, onClose, onStarted }: { backup: BackupFile; onClo
       onStarted(await api.post<Job>('/backups/restore', { kind: 'full', file: backup.file, parts }))
     } catch (e) {
       setError(errorMessage(e))
+      toast('danger', errorMessage(e))
     } finally {
       setBusy(false)
     }

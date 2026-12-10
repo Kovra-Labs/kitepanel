@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { CheckCircle2, ChevronRight, CircleAlert, CircleMinus, Loader2, Wrench, XCircle } from 'lucide-react'
 import { api, errorMessage } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { ago } from '../lib/format'
 import { tt, useT } from '../lib/i18n'
-import { Alert, Button, Checkbox, IconButton, Modal, cx } from './ui'
+import { Alert, Button, Checkbox, IconButton, Modal, cx, useToast } from './ui'
 
 type Status = 'ok' | 'fixed' | 'warn' | 'fail' | 'skip'
 
@@ -100,6 +100,7 @@ function Summary({ r }: { r: Report }) {
 
 function RepairPanel() {
   const t = useT()
+  const toast = useToast()
   const [report, setReport] = useState<Report | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [binary, setBinary] = useState(true)
@@ -123,14 +124,26 @@ function RepairPanel() {
     return () => clearInterval(t)
   }, [report?.running, load])
 
+  // Set when the user starts a repair, so its end is announced once.
+  const asked = useRef(false)
+  useEffect(() => {
+    if (!report || report.running || !asked.current) return
+    asked.current = false
+    if (report.error) toast('danger', report.error)
+    else toast('ok', t('Repair finished'))
+  }, [report, toast, t])
+
   const start = async () => {
     setBusy(true)
     setError('')
+    asked.current = true
     try {
       const r = await api.post<{ report: Report }>('/repair', { binary })
       setReport(r.report)
     } catch (e) {
       setError(errorMessage(e))
+      toast('danger', errorMessage(e))
+      asked.current = false
     } finally {
       setBusy(false)
     }

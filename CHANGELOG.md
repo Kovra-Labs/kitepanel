@@ -9,6 +9,16 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.22.0] - 2026-12-10
+
+### Added
+- Deleting a website can delete databases with it: tick any of the website's databases (owners and admins also see databases linked to no website). Nothing is ticked by default.
+- Every save, delete and update now ends with a notification saying whether it worked: background tasks when they finish, direct actions right away, and errors in forms and confirmation dialogs too.
+
+### Fixed
+- Deleting a website could keep showing "Deleting…" until the page was reloaded, although the website was gone. A burst of log lines filled the browser's event queue and the "job finished" event was dropped; state events are now never dropped, and pages also check unfinished tasks every few seconds.
+- An error in a confirmation dialog was silently ignored.
+
 ## [0.21.0] - 2026-12-10
 
 ### Added

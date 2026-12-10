@@ -523,6 +523,12 @@ func (h *Hub) DisconnectUser(userID string) {
 }
 
 // Broadcast delivers an event to every client allowed to see it; slow clients drop events.
+// lossy events may be dropped for a slow browser: a newer one follows soon.
+func lossy(typ string) bool { return typ == "job.log" || typ == "metrics" }
+
+// slowSend is how long a state event (job.done, …) waits for a slow browser's queue.
+const slowSend = 15 * time.Second
+
 func (h *Hub) Broadcast(ev Event) {
 	msg, err := json.Marshal(ev)
 	if err != nil {
@@ -537,6 +543,19 @@ func (h *Hub) Broadcast(ev Event) {
 		select {
 		case c.Send <- msg:
 		default:
+			if lossy(ev.Type) {
+				continue
+			}
+			// A burst of log lines filled the queue: a state change must still arrive,
+			// or the page waits for a finished job forever. Send is never closed.
+			go func(c *Client) {
+				t := time.NewTimer(slowSend)
+				defer t.Stop()
+				select {
+				case c.Send <- msg:
+				case <-t.C:
+				}
+			}(c)
 		}
 	}
 }

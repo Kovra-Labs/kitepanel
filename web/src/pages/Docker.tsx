@@ -94,7 +94,7 @@ function useAction(reload: () => void) {
   return async (fn: () => Promise<unknown>, ok?: string) => {
     try {
       await fn()
-      if (ok) toast('ok', ok)
+      if (ok) toast('ok', tt(ok))
     } catch (e) {
       toast('danger', errorMessage(e))
     }

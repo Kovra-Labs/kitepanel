@@ -26,6 +26,7 @@ function TwoFactor() {
       await fn()
     } catch (e) {
       setError(errorMessage(e))
+      toast('danger', errorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -166,6 +167,7 @@ export default function Profile() {
                 toast('ok', t('Password changed'))
               } catch (err) {
                 setPwError(errorMessage(err))
+                toast('danger', errorMessage(err))
               } finally {
                 setBusy('')
               }

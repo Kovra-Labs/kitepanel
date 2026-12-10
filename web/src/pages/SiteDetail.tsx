@@ -6,7 +6,7 @@ import { Ranked, StatTile, type Count } from '../components/stats'
 import { api, errorMessage } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { useBranding } from '../lib/branding'
-import { useApi, useDocumentTitle } from '../lib/hooks'
+import { useApi, useDocumentTitle, usePollWhile } from '../lib/hooks'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import { bytes, dateTime } from '../lib/format'
 import type { AppStatus, Job, Server, Site } from '../lib/types'
@@ -23,6 +23,7 @@ type Tab = 'settings' | 'monitoring' | 'app' | 'ssl' | 'errors' | 'nginx' | 'log
 
 function SettingsTab({ site, server, onJob }: { site: Site; server?: Server; onJob: (id: string) => void }) {
   const t = useT()
+  const toast = useToast()
   const { can } = useAuth()
   const [form, setForm] = useState<SiteFormValue>(() => siteToForm(site))
   const [busy, setBusy] = useState(false)
@@ -37,6 +38,7 @@ function SettingsTab({ site, server, onJob }: { site: Site; server?: Server; onJ
       onJob(r.job.id)
     } catch (e) {
       setError(errorMessage(e))
+      toast('danger', errorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -88,6 +90,7 @@ interface DNSAccount {
 /** Adds a DNS provider API token (admins), used for wildcard certificates. */
 function AddDNSAccount({ providers, onClose, onAdded }: { providers: Record<string, string>; onClose: () => void; onAdded: (a: DNSAccount) => void }) {
   const t = useT()
+  const toast = useToast()
   const [f, setF] = useState({ name: '', provider: 'cloudflare', token: '' })
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -102,6 +105,7 @@ function AddDNSAccount({ providers, onClose, onAdded }: { providers: Record<stri
       onAdded(await api.post<DNSAccount>('/dns-accounts', f))
     } catch (e) {
       setError(errorMessage(e))
+      toast('danger', errorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -253,6 +257,7 @@ function SSLTab({ site, server, onJob }: { site: Site; server?: Server; onJob: (
           onClose={() => setAdding(false)}
           onAdded={(a) => {
             setAdding(false)
+            toast('ok', t('DNS account added'))
             setAccount(a.id)
             dns.reload()
           }}
@@ -626,6 +631,7 @@ export default function SiteDetail() {
   const reload = site.reload
   // A finished delete is handled by DeleteSiteModal, which leaves this page.
   useRealtimeEvent(useCallback((e: RtEvent) => e.type === 'job.done' && (e.data as Job).site_id === id && (e.data as Job).action !== 'site.delete' && reload(), [id, reload]))
+  usePollWhile(site.data?.status === 'pending', reload)
 
   if (site.loading && !site.data) return <Loading />
   if (site.error || !site.data) return <Alert>{site.error ?? t('Website not found')}</Alert>

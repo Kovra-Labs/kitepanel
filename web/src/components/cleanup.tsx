@@ -5,7 +5,7 @@ import { useAuth } from '../lib/auth'
 import { ago, bytes } from '../lib/format'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import { useT } from '../lib/i18n'
-import { Alert, Button, Field, IconButton, Input, Modal, cx } from './ui'
+import { Alert, Button, Field, IconButton, Input, Modal, cx, useToast } from './ui'
 
 interface Item {
   id: string
@@ -43,6 +43,7 @@ const FRESH = 10 * 60 // seconds a scan stays valid
 
 function CleanPanel() {
   const t = useT()
+  const toast = useToast()
   const [report, setReport] = useState<Report | null>(null)
   const [scan, setScan] = useState<Report | null>(null) // newest finished scan
   const [picked, setPicked] = useState<Set<string>>(() => new Set(ITEMS.filter((i) => i.safe).map((i) => i.id)))
@@ -54,17 +55,22 @@ function CleanPanel() {
   const [lines, setLines] = useState<string[]>([])
   const box = useRef<HTMLPreElement>(null)
   const autoScanned = useRef(false)
+  // Set when the user starts a clean, so its end (not a scan) is announced once.
+  const asked = useRef(false)
 
   const start = useCallback(
     async (isScan: boolean, items: string[] = []) => {
       setBusy(true)
       setError('')
       setLines([])
+      asked.current = !isScan
       try {
         const r = await api.post<{ report: Report }>('/clean', { scan: isScan, items, keep_backups: keep, log_mb: logMB })
         setReport(r.report)
       } catch (e) {
         setError(errorMessage(e))
+        toast('danger', errorMessage(e))
+        asked.current = false
       } finally {
         setBusy(false)
       }
@@ -83,6 +89,13 @@ function CleanPanel() {
       return null
     }
   }, [])
+
+  useEffect(() => {
+    if (!report || report.running || !asked.current) return
+    asked.current = false
+    if (report.error) toast('danger', report.error)
+    else toast('ok', t('Clean up finished'))
+  }, [report, toast, t])
 
   const startRef = useRef(start)
   startRef.current = start

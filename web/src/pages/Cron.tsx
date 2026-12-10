@@ -29,6 +29,7 @@ export function describeSchedule(s: string) {
 
 function CronForm({ cron, sites, onClose, onSaved }: { cron: Cron | 'new'; sites: Site[]; onClose: () => void; onSaved: () => void }) {
   const t = useT()
+  const toast = useToast()
   const { can } = useAuth()
   const admin = can('sites.create')
   const init =
@@ -49,6 +50,7 @@ function CronForm({ cron, sites, onClose, onSaved }: { cron: Cron | 'new'; sites
       onSaved()
     } catch (e) {
       setError(errorMessage(e))
+      toast('danger', errorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -226,6 +228,7 @@ export default function CronPage() {
           try {
             await api.del(`/crons/${deleting!.id}`)
             crons.reload()
+            toast('ok', t('Cron job deleted'))
           } catch (e) {
             toast('danger', errorMessage(e))
           }

@@ -87,6 +87,7 @@ function DownloadsList({ jobs, reload }: { jobs: Job[] | null; reload: () => voi
     setBusy(j.id + action)
     try {
       await api.post(`/jobs/${j.id}/control`, { action })
+      toast('ok', t({ pause: 'Paused', resume: 'Resumed', stop: 'Stopped', retry: 'Started again' }[action]))
       reload()
     } catch (e) {
       toast('danger', errorMessage(e))

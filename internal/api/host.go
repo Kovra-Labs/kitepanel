@@ -153,7 +153,7 @@ func (s *Server) browserWS(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	c := &hub.Client{UserID: u.ID, All: auth.AllSites(u.Role), Sites: map[string]bool{}, Send: make(chan []byte, 64), Close: cancel}
+	c := &hub.Client{UserID: u.ID, All: auth.AllSites(u.Role), Sites: map[string]bool{}, Send: make(chan []byte, 256), Close: cancel}
 	for _, id := range ids {
 		c.Sites[id] = true
 	}

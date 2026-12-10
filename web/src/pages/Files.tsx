@@ -162,6 +162,7 @@ function PromptDialog({
   onClose,
   onSubmit,
   extra,
+  success,
 }: {
   title: string
   description?: ReactNode
@@ -170,8 +171,11 @@ function PromptDialog({
   onClose: () => void
   onSubmit: (v: Record<string, string>) => Promise<void>
   extra?: ReactNode
+  /** Toast shown when onSubmit resolves. */
+  success?: string
 }) {
   const t = useT()
+  const toast = useToast()
   const [v, setV] = useState(() => Object.fromEntries(fields.map((f) => [f.key, f.initial])))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -180,9 +184,11 @@ function PromptDialog({
     setError('')
     try {
       await onSubmit(v)
+      if (success) toast('ok', success)
       onClose()
     } catch (e) {
       setError(errorMessage(e))
+      toast('danger', errorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -243,6 +249,7 @@ function ModeDialog({ entry, onClose, onSubmit }: { entry: FileEntry; onClose: (
       submitLabel={t('Apply')}
       onClose={onClose}
       onSubmit={() => onSubmit(mode, rec)}
+      success={t('Permissions changed')}
       extra={
         <>
           <table className="w-full text-center text-[13px]">
@@ -683,6 +690,7 @@ export default function Files() {
           title={t('New file')}
           fields={[{ key: 'name', label: t('File name'), initial: '' }]}
           submitLabel={t('Create')}
+          success={t('File created')}
           onClose={() => setDialog(null)}
           onSubmit={async (v) => {
             const p = join(path, v.name.trim())
@@ -697,6 +705,7 @@ export default function Files() {
           title={t('New folder')}
           fields={[{ key: 'name', label: t('Folder name'), initial: '' }]}
           submitLabel={t('Create')}
+          success={t('Folder created')}
           onClose={() => setDialog(null)}
           onSubmit={async (v) => {
             await api.post('/files/mkdir', body({ path: join(path, v.name.trim()) }))
@@ -710,6 +719,7 @@ export default function Files() {
           description={dialog.kind === 'copy' ? t('Give a name, or a path starting with / to copy into another folder.') : undefined}
           fields={[{ key: 'to', label: dialog.kind === 'rename' ? t('New name') : t('Copy to'), initial: dialog.kind === 'rename' ? dialog.entry.name : `${dialog.entry.name} copy` }]}
           submitLabel={dialog.kind === 'rename' ? t('Rename') : t('Copy')}
+          success={dialog.kind === 'rename' ? t('Renamed') : t('Copied')}
           onClose={() => setDialog(null)}
           onSubmit={async (v) => {
             const to = v.to.trim().startsWith('/') ? v.to.trim() : join(path, v.to.trim())
@@ -736,6 +746,7 @@ export default function Files() {
             { key: 'group', label: t('Group'), initial: dialog.entry.group, mono: true, hint: t('Leave empty for the user’s own group.') },
           ]}
           submitLabel={t('Apply')}
+          success={t('Owner changed')}
           onClose={() => setDialog(null)}
           onSubmit={async (v) => {
             await api.post('/files/chown', body({ path: join(path, dialog.entry.name), owner: v.owner.trim(), group: v.group.trim() }))

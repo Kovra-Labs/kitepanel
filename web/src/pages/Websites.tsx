@@ -4,7 +4,7 @@ import { FolderOpen, Globe, Lock, LockOpen, Plus, Search, Settings2, Trash2 } fr
 import { api, errorMessage } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { useBranding } from '../lib/branding'
-import { useApi, useDocumentTitle } from '../lib/hooks'
+import { useApi, useDocumentTitle, usePollWhile } from '../lib/hooks'
 import { tt, useT } from '../lib/i18n'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import { dateTime } from '../lib/format'
@@ -63,6 +63,7 @@ function CreateSite({
   onCreated: (site: Site, job: Job, db?: NewDb, dbError?: string) => void
 }) {
   const t = useT()
+  const toast = useToast()
   const { can } = useAuth()
   const [form, setForm] = useState<SiteFormValue>(() => emptySiteForm(server))
   const [busy, setBusy] = useState(false)
@@ -95,6 +96,7 @@ function CreateSite({
       onCreated(r.site, r.job, created, dbError)
     } catch (e) {
       setError(errorMessage(e))
+      toast('danger', errorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -208,6 +210,7 @@ export default function Websites() {
     return () => clearInterval(t)
   }, [reloadTraffic])
   useRealtimeEvent(useCallback((e: RtEvent) => e.type === 'job.done' && (e.data as Job).site_id && reload(), [reload]))
+  usePollWhile(!!sites.data?.some((s) => s.status === 'pending' || s.status === 'deleting'), reload)
 
   const list = useMemo(
     () =>

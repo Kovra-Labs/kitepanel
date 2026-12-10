@@ -14,6 +14,7 @@ function ServiceBadge({ status }: { status?: string }) {
 
 function ConfigForm({ app, version, onBack, onJob }: { app: CatalogApp; version: string; onBack: () => void; onJob: (id: string) => void }) {
   const t = useT()
+  const toast = useToast()
   const [cfg, setCfg] = useState<AppConfig | null>(null)
   const [values, setValues] = useState<Record<string, string>>({})
   const [error, setError] = useState('')
@@ -36,6 +37,7 @@ function ConfigForm({ app, version, onBack, onJob }: { app: CatalogApp; version:
       onJob(j.id)
     } catch (e) {
       setError(errorMessage(e))
+      toast('danger', errorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -106,6 +108,7 @@ interface FileMeta {
 /** Raw editor for the config files the catalog lists for this app. */
 function ConfigFiles({ app, version, onBack, onJob }: { app: CatalogApp; version: string; onBack: () => void; onJob: (id: string) => void }) {
   const t = useT()
+  const toast = useToast()
   const [files, setFiles] = useState<FileMeta[] | null>(null)
   const [path, setPath] = useState('')
   const [orig, setOrig] = useState<string | null>(null)
@@ -149,6 +152,7 @@ function ConfigFiles({ app, version, onBack, onJob }: { app: CatalogApp; version
       onJob(j.id)
     } catch (e) {
       setError(errorMessage(e))
+      toast('danger', errorMessage(e))
     } finally {
       setBusy(false)
     }

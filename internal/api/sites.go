@@ -434,13 +434,18 @@ func (s *Server) deleteSite(w http.ResponseWriter, r *http.Request) {
 	}
 	files := r.URL.Query().Get("delete_files") == "1"
 	dbs := r.URL.Query().Get("delete_databases") == "1"
-	if dbs && !auth.Can(userFrom(r.Context()).Role, auth.PermSitesManage) {
+	dbIDs, code, msg := s.siteDeleteDBs(r, x.ID)
+	if code != 0 {
+		writeErr(w, code, msg)
+		return
+	}
+	if (dbs || len(dbIDs) > 0) && !auth.Can(userFrom(r.Context()).Role, auth.PermSitesManage) {
 		writeErr(w, 403, "you may not delete databases")
 		return
 	}
-	// Linked databases are deleted only after the website is gone (see onJobDone).
+	// Databases are deleted only after the website is gone (see onJobDone).
 	job, err := s.queueJobMeta(r.Context(), actorID(r), &x.ID, spec.ActionSiteDelete, "Delete website "+x.Domain, "",
-		spec.SiteDelete{Site: siteSpec(x), DeleteFiles: files}, map[string]any{"delete_databases": dbs})
+		spec.SiteDelete{Site: siteSpec(x), DeleteFiles: files}, map[string]any{"delete_databases": dbs, "delete_db_ids": dbIDs})
 	if err != nil {
 		jobErr(w, r, err)
 		return
@@ -450,11 +455,43 @@ func (s *Server) deleteSite(w http.ResponseWriter, r *http.Request) {
 	if files {
 		note += " (with files)"
 	}
-	if dbs {
+	if dbs || len(dbIDs) > 0 {
 		note += " (with databases)"
 	}
 	s.audit(r, "site.delete_requested", x.Domain+note)
 	writeJSON(w, 202, job)
+}
+
+// siteDeleteDBs reads ?delete_db_ids=a,b: databases of this website, or unassigned ones for
+// users who see every website, to delete together with it.
+func (s *Server) siteDeleteDBs(r *http.Request, siteID string) ([]string, int, string) {
+	raw := strings.TrimSpace(r.URL.Query().Get("delete_db_ids"))
+	if raw == "" {
+		return nil, 0, ""
+	}
+	parts := strings.Split(raw, ",")
+	if len(parts) > 50 {
+		return nil, 422, "too many databases"
+	}
+	all := auth.AllSites(userFrom(r.Context()).Role)
+	var ids []string
+	for _, id := range parts {
+		id = strings.TrimSpace(id)
+		if id == "" || slices.Contains(ids, id) {
+			continue
+		}
+		d, err := s.store.DatabaseByID(r.Context(), id)
+		if err != nil {
+			return nil, 404, "database not found"
+		}
+		if !(d.SiteID != nil && *d.SiteID == siteID) && !(d.SiteID == nil && all) {
+			return nil, 404, "database not found"
+		}
+		if d.Status != "deleting" {
+			ids = append(ids, id)
+		}
+	}
+	return ids, 0, ""
 }
 
 func (s *Server) siteLog(w http.ResponseWriter, r *http.Request) {
@@ -646,19 +683,28 @@ func (s *Server) onJobDone(ctx context.Context, j *store.Job, res protocol.JobRe
 			hadCron = len(crons) > 0
 		}
 		var meta struct {
-			DeleteDatabases bool `json:"delete_databases"`
+			DeleteDatabases bool     `json:"delete_databases"`
+			DeleteDBIDs     []string `json:"delete_db_ids"`
 		}
 		_ = json.Unmarshal([]byte(j.Params), &meta)
+		var dbs []*store.Database
 		if meta.DeleteDatabases {
-			if dbs, err := s.store.ListDatabases(ctx, []string{siteID}); err == nil {
-				for _, d := range dbs {
-					if d.Status == "deleting" {
-						continue
-					}
-					if _, err := s.queueDBDelete(ctx, j.UserID, d); err != nil {
-						slog.Error("delete site database", "db", d.Name, "err", err)
-					}
-				}
+			dbs, _ = s.store.ListDatabases(ctx, []string{siteID})
+		}
+		for _, id := range meta.DeleteDBIDs {
+			// Checked when the delete was requested; still only this website's or unassigned.
+			if d, err := s.store.DatabaseByID(ctx, id); err == nil && (d.SiteID == nil || *d.SiteID == siteID) {
+				dbs = append(dbs, d)
+			}
+		}
+		queued := map[string]bool{}
+		for _, d := range dbs {
+			if d.Status == "deleting" || queued[d.ID] {
+				continue
+			}
+			queued[d.ID] = true
+			if _, err := s.queueDBDelete(ctx, j.UserID, d); err != nil {
+				slog.Error("delete site database", "db", d.Name, "err", err)
 			}
 		}
 		_ = s.store.DeleteBackupSchedulesFor(ctx, "site", siteID)

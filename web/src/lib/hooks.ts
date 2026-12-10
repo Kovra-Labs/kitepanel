@@ -37,3 +37,12 @@ export function useDocumentTitle(title: string, panelName = 'KitePanel') {
     document.title = title ? `${title} · ${panelName}` : panelName
   }, [title, panelName])
 }
+
+/** Calls reload every ms while busy is true (a fallback for missed realtime events). */
+export function usePollWhile(busy: boolean, reload: () => void, ms = 4000) {
+  useEffect(() => {
+    if (!busy) return
+    const id = setInterval(() => document.visibilityState === 'visible' && reload(), ms)
+    return () => clearInterval(id)
+  }, [busy, reload, ms])
+}

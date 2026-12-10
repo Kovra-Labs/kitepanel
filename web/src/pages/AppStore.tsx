@@ -28,6 +28,7 @@ function InstallModal({
   onQueued: (jobId: string) => void
 }) {
   const t = useT()
+  const toast = useToast()
   const [version, setVersion] = useState('')
   const [options, setOptions] = useState<string[]>([])
   const [error, setError] = useState('')
@@ -67,6 +68,7 @@ function InstallModal({
       onQueued(job.id)
     } catch (e) {
       setError(errorMessage(e))
+      toast('danger', errorMessage(e))
     } finally {
       setBusy(false)
     }
