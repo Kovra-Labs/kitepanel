@@ -3,6 +3,8 @@ package main
 import (
 	"archive/tar"
 	"compress/gzip"
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"github.com/kitepanel/kitepanel/internal/config"
+	"github.com/kitepanel/kitepanel/internal/secure"
 	"github.com/kitepanel/kitepanel/internal/store"
 )
 
@@ -46,6 +49,8 @@ func restorePanel(args []string) error {
 	if err != nil {
 		return fmt.Errorf("the backup database is not usable: %w", err)
 	}
+	agentPath := envOr("KITE_AGENT_CONFIG", "/etc/kite-agent/agent.json")
+	agentID, agentErr := keepAgent(st, agentPath)
 	st.Close()
 
 	suffix := ".before-restore-" + time.Now().Format("20060102-150405")
@@ -73,8 +78,89 @@ func restorePanel(args []string) error {
 		}
 	}
 	fmt.Println("Restored. Previous files were kept with the suffix " + suffix + ".")
-	fmt.Println("Start the panel again: systemctl start kitepanel")
+	switch {
+	case agentErr != nil:
+		fmt.Println("warning: " + agentErr.Error())
+		fmt.Println("Start the panel again: systemctl start kitepanel")
+	case agentID != "":
+		if err := pointAgent(agentPath, agentID, suffix); err != nil {
+			fmt.Println("warning: could not update " + agentPath + ": " + err.Error())
+		} else {
+			fmt.Println("This server's agent was kept connected (the backup came from another server).")
+		}
+		fmt.Println("Start the panel and restart the agent: systemctl start kitepanel && systemctl restart kite-agent")
+	default:
+		fmt.Println("Start the panel again: systemctl start kitepanel")
+	}
 	return nil
+}
+
+// keepAgent lets the restored panel accept this host's agent. A backup made on another
+// server carries that server's agent identity, so the local agent would be refused: the
+// restored server record takes this agent's secret, and the id to put in its config is
+// returned ("" when nothing has to change).
+func keepAgent(st *store.Store, agentPath string) (string, error) {
+	cfg, err := readAgentConfig(agentPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil // no agent on this host
+	}
+	if err != nil {
+		return "", fmt.Errorf("could not read %s (%v): run the restore as root to keep this server's agent connected", agentPath, err)
+	}
+	secret, _ := cfg["secret"].(string)
+	if secret == "" {
+		return "", errors.New(agentPath + " has no secret: enroll the agent again")
+	}
+	ctx := context.Background()
+	sv, err := st.LocalServer(ctx)
+	if err != nil {
+		return "", nil // the backup has no server yet: the agent enrolls as usual
+	}
+	if fmt.Sprint(cfg["server_id"]) == sv.ID && sv.SecretHash != "" && secure.Equal(sv.SecretHash, secure.Hash(secret)) {
+		return "", nil // same server
+	}
+	if err := st.SetServerSecret(ctx, sv.ID, secure.Hash(secret)); err != nil {
+		return "", err
+	}
+	return sv.ID, nil
+}
+
+func readAgentConfig(p string) (map[string]any, error) {
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return nil, err
+	}
+	cfg := map[string]any{}
+	if err := json.Unmarshal(b, &cfg); err != nil {
+		return nil, errors.New("invalid JSON")
+	}
+	return cfg, nil
+}
+
+// pointAgent sets the server id in the agent's config; the old file is kept with suffix.
+func pointAgent(p, id, suffix string) error {
+	cfg, err := readAgentConfig(p)
+	if err != nil {
+		return err
+	}
+	cfg["server_id"] = id
+	b, _ := json.MarshalIndent(cfg, "", "  ")
+	if err := copyFile(p, p+suffix); err != nil {
+		return err
+	}
+	tmp := p + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, p)
+}
+
+func copyFile(src, dst string) error {
+	b, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(dst, b, 0o600)
 }
 
 func extractPanelBackup(file, dir string) error {
@@ -137,4 +223,11 @@ func extractPanelArchive(f io.Reader, dir string) error {
 		return errors.New("the backup is incomplete")
 	}
 	return nil
+}
+
+func envOr(k, d string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return d
 }

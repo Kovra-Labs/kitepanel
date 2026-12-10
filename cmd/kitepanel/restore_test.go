@@ -3,9 +3,14 @@ package main
 import (
 	"archive/tar"
 	"compress/gzip"
+	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/kitepanel/kitepanel/internal/secure"
+	"github.com/kitepanel/kitepanel/internal/store"
 )
 
 func writeTar(t *testing.T, path string, entries map[string]string, order []string) {
@@ -73,5 +78,52 @@ func TestExtractPanelFromFullBackup(t *testing.T) {
 	f.Close()
 	if err := extractPanelBackup(empty, t.TempDir()); err == nil {
 		t.Fatal("full backup without panel data accepted")
+	}
+}
+
+func TestKeepAgentOnNewServer(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	old := &store.Server{Name: "old"}
+	if err := st.CreateServer(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	st.SetServerSecret(ctx, old.ID, secure.Hash("old-secret"))
+
+	// No agent on this host: nothing changes.
+	if id, err := keepAgent(st, filepath.Join(dir, "none.json")); id != "" || err != nil {
+		t.Fatalf("no agent: %q %v", id, err)
+	}
+
+	// The new server's agent enrolled with its own id and secret.
+	cfgPath := filepath.Join(dir, "agent.json")
+	os.WriteFile(cfgPath, []byte(`{"url":"https://127.0.0.1:7800","server_id":"new-id","secret":"new-secret","fingerprint":"sha256:ab"}`), 0o600)
+	id, err := keepAgent(st, cfgPath)
+	if err != nil || id != old.ID {
+		t.Fatalf("got %q %v, want %s", id, err, old.ID)
+	}
+	sv, _ := st.ServerByID(ctx, old.ID)
+	if !secure.Equal(sv.SecretHash, secure.Hash("new-secret")) {
+		t.Fatal("restored server must accept this host's agent secret")
+	}
+	if err := pointAgent(cfgPath, id, ".before"); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := readAgentConfig(cfgPath)
+	if cfg["server_id"] != old.ID || cfg["secret"] != "new-secret" || cfg["fingerprint"] != "sha256:ab" {
+		t.Fatalf("agent config: %v", cfg)
+	}
+	if b, _ := os.ReadFile(cfgPath + ".before"); !strings.Contains(string(b), "new-id") {
+		t.Fatal("previous agent config not kept")
+	}
+
+	// Restoring on the same server again changes nothing.
+	if id, err := keepAgent(st, cfgPath); id != "" || err != nil {
+		t.Fatalf("same server: %q %v", id, err)
 	}
 }

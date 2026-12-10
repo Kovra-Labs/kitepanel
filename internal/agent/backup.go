@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -40,12 +41,25 @@ func backupBaseRPC(dry bool) string {
 
 func backupExt(b spec.BackupJob) string {
 	switch {
+	case b.Kind == "site" && b.Format == "zip":
+		return ".zip"
 	case b.Kind == "site":
 		return ".tar.gz"
 	case b.Engine == "mysql":
 		return ".sql.gz"
 	}
 	return ".dump"
+}
+
+// uniqueBackupName is <name>_<now><ext>, a second later while that file exists: two backups
+// in the same second must not replace each other (a restore makes a safety copy first).
+func uniqueBackupName(dir, name, ext string) string {
+	for t := time.Now(); ; t = t.Add(time.Second) {
+		n := name + "_" + t.Format("20060102-150405") + ext
+		if _, err := os.Lstat(filepath.Join(dir, n)); errors.Is(err, os.ErrNotExist) {
+			return n
+		}
+	}
 }
 
 // Backup writes one backup and prunes old ones. It returns {"file","size"}.
@@ -58,7 +72,7 @@ func (e *Executor) Backup(ctx context.Context, b spec.BackupJob) (json.RawMessag
 		return nil, err
 	}
 	_ = os.Chmod(e.backupBase(), 0o700)
-	name := b.Name() + "_" + time.Now().Format("20060102-150405") + backupExt(b)
+	name := uniqueBackupName(dir, b.Name(), backupExt(b))
 	final := filepath.Join(dir, name)
 	part := final + ".part"
 	var err error
@@ -93,7 +107,40 @@ func (e *Executor) Backup(ctx context.Context, b spec.BackupJob) (json.RawMessag
 }
 
 func (e *Executor) backupSite(ctx context.Context, b spec.BackupJob, part string) error {
+	if b.Format == "zip" {
+		return e.zipSite(ctx, b.SiteUser, spec.SiteBase(b.Domain), part)
+	}
 	return e.tarSite(ctx, spec.SiteBase(b.Domain), part)
+}
+
+// agentExe is this binary; its archive-zip/unzip commands run as a website's user.
+var agentExe = func() string {
+	if p, err := os.Executable(); err == nil {
+		return p
+	}
+	return "/opt/kitepanel/bin/kite-agent"
+}
+
+// zipSite writes a zip of the website folder, read as the website's user.
+func (e *Executor) zipSite(ctx context.Context, user, base, part string) error {
+	if !fileExists(base) {
+		return errors.New("the website folder does not exist")
+	}
+	f, err := os.OpenFile(part, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	c := exec.CommandContext(ctx, "runuser", "-u", user, "--", agentExe(), "archive-zip", base)
+	e.Log("$ " + strings.Join(c.Args, " ") + " > " + part)
+	var stderr bytes.Buffer
+	c.Stdout, c.Stderr = f, &stderr
+	err = c.Run()
+	e.logOutput(stderr.String())
+	if err != nil {
+		return errors.New("could not create the zip archive")
+	}
+	return f.Sync()
 }
 
 func (e *Executor) tarSite(ctx context.Context, base, part string) error {
@@ -157,8 +204,8 @@ func (e *Executor) logOutput(s string) {
 
 // pruneBackups keeps the newest keep backups of one target.
 func (e *Executor) pruneBackups(dir, name string, keep int) {
-	list := listBackupDir(dir, name)
-	sort.Slice(list, func(i, j int) bool { return list[i] > list[j] }) // timestamped names sort by age
+	list := slices.DeleteFunc(listBackupDir(dir, name), spec.UploadedBackup) // uploads are kept
+	sort.Slice(list, func(i, j int) bool { return list[i] > list[j] })       // timestamped names sort by age
 	for _, f := range list[min(keep, len(list)):] {
 		e.Log("prune " + f)
 		_ = os.Remove(filepath.Join(dir, f))
@@ -218,8 +265,7 @@ func (e *Executor) restoreSite(ctx context.Context, b spec.BackupJob, path strin
 		return errors.New("the website folder does not exist: save the website first")
 	}
 	// Safety copy of the current files first.
-	pre := b
-	pre.Keep = 0
+	pre := spec.BackupJob{Kind: "site", SiteUser: b.SiteUser, Domain: b.Domain}
 	if _, err := e.Backup(ctx, pre); err != nil {
 		return fmt.Errorf("could not back up the current files first: %w", err)
 	}
@@ -228,39 +274,92 @@ func (e *Executor) restoreSite(ctx context.Context, b spec.BackupJob, path strin
 		return err
 	}
 	defer f.Close()
-	return e.restoreSiteFiles(ctx, site, base, f)
+	extract := e.tarExtract(ctx, site, f)
+	if strings.HasSuffix(path, ".zip") {
+		extract = e.zipExtract(ctx, site, f)
+	}
+	target := base
+	if b.Into == "docroot" && b.DocRoot != "." {
+		target = base + "/" + b.DocRoot
+	}
+	return e.restoreInto(ctx, site, base, target, b.Into == "docroot", extract)
 }
 
 // restoreSiteFiles extracts a gzip tar of a website folder as the website's user and swaps it in.
 func (e *Executor) restoreSiteFiles(ctx context.Context, site, base string, f io.Reader) error {
+	return e.restoreInto(ctx, site, base, base, false, e.tarExtract(ctx, site, f))
+}
+
+type extractFunc func(stageDir string) error
+
+func (e *Executor) tarExtract(ctx context.Context, site string, f io.Reader) extractFunc {
+	return func(stageDir string) error {
+		return e.asSite(ctx, site, f, "tar", "--extract", "--gzip", "--file", "-", "--no-same-owner", "-C", stageDir)
+	}
+}
+
+// zipExtract unpacks a zip as the website's user; the open file is handed over as stdin.
+func (e *Executor) zipExtract(ctx context.Context, site string, f *os.File) extractFunc {
+	return func(stageDir string) error {
+		return e.asSite(ctx, site, f, agentExe(), "archive-unzip", stageDir)
+	}
+}
+
+// restoreInto extracts an archive next to target (as the website's user) and swaps it in.
+// files marks an archive from elsewhere restored into the document root: a single top
+// folder (site.com/, public_html/) is unwrapped, and the panel's own folders are kept.
+func (e *Executor) restoreInto(ctx context.Context, site, base, target string, files bool, extract extractFunc) error {
 	stage := ".kp-restore-" + time.Now().Format("20060102150405")
 	stageDir := base + "/" + stage
 	if err := e.asSite(ctx, site, nil, "mkdir", "-m", "0700", "--", stageDir); err != nil {
 		return errors.New("could not prepare the restore folder")
 	}
 	cleanup := func() { _ = e.asSite(context.WithoutCancel(ctx), site, nil, "rm", "-rf", "--", stageDir) }
-	if err := e.asSite(ctx, site, f, "tar", "--extract", "--gzip", "--file", "-", "--no-same-owner", "-C", stageDir); err != nil {
+	if err := extract(stageDir); err != nil {
 		cleanup()
 		return errors.New("could not extract the backup: the current files were not changed")
 	}
-	// Swap: remove current entries (except tmp/ and the stage), then move the restored ones in.
-	ents, err := os.ReadDir(base)
+	src := stageDir
+	if files {
+		if ents, _ := os.ReadDir(stageDir); len(ents) == 1 && ents[0].IsDir() {
+			src = stageDir + "/" + ents[0].Name()
+			e.Log("using the contents of the archive's top folder " + ents[0].Name() + "/")
+		}
+	}
+	// Folders the panel keeps in the website folder are never replaced by files from elsewhere.
+	kept := func(n string) bool {
+		if n == stage {
+			return true
+		}
+		if target != base {
+			return false
+		}
+		return n == "tmp" || files && (n == "logs" || n == spec.FlatDataDir)
+	}
+	if target != base {
+		if err := e.asSite(ctx, site, nil, "mkdir", "-p", "--", target); err != nil {
+			cleanup()
+			return errors.New("could not create the document root")
+		}
+	}
+	// Swap: remove current entries, then move the restored ones in.
+	ents, err := os.ReadDir(target)
 	if err != nil {
 		cleanup()
 		return err
 	}
 	for _, en := range ents {
-		if n := en.Name(); n != stage && n != "tmp" {
-			if err := e.asSite(ctx, site, nil, "rm", "-rf", "--", base+"/"+n); err != nil {
+		if n := en.Name(); !kept(n) {
+			if err := e.asSite(ctx, site, nil, "rm", "-rf", "--", target+"/"+n); err != nil {
 				cleanup()
 				return errors.New("could not remove " + n + "; a copy of the previous files is in the backups")
 			}
 		}
 	}
-	restored, _ := os.ReadDir(stageDir)
+	restored, _ := os.ReadDir(src)
 	for _, en := range restored {
-		if n := en.Name(); n != "tmp" {
-			if err := e.asSite(ctx, site, nil, "mv", "-T", "--", stageDir+"/"+n, base+"/"+n); err != nil {
+		if n := en.Name(); !kept(n) {
+			if err := e.asSite(ctx, site, nil, "mv", "-T", "--", src+"/"+n, target+"/"+n); err != nil {
 				cleanup()
 				return errors.New("could not move " + n + " into place; a copy of the previous files is in the backups")
 			}
@@ -276,23 +375,36 @@ func (e *Executor) restoreDatabase(ctx context.Context, b spec.BackupJob, path s
 		return err
 	}
 	defer f.Close()
-	var c *exec.Cmd
-	if b.Engine == "mysql" {
-		gz, err := gzip.NewReader(f)
+	return e.importDatabase(ctx, b, f, path)
+}
+
+// importDatabase loads a dump; the file name says its type: .sql.gz, .sql or .dump
+// (PostgreSQL custom format).
+func (e *Executor) importDatabase(ctx context.Context, b spec.BackupJob, r io.Reader, name string) error {
+	if strings.HasSuffix(name, ".gz") {
+		gz, err := gzip.NewReader(r)
 		if err != nil {
 			return errors.New("the backup is not a valid gzip file")
 		}
+		r = gz
+	}
+	var c *exec.Cmd
+	switch {
+	case b.Engine == "mysql":
 		c = exec.CommandContext(ctx, mysqlCLI(), "--protocol=socket", "-uroot", "--default-character-set=utf8mb4", b.DBName)
-		c.Stdin = gz
-	} else {
+	case strings.HasSuffix(name, ".dump"):
 		c = exec.CommandContext(ctx, "runuser", "-u", "postgres", "--", "pg_restore", "--clean", "--if-exists", "--no-owner",
 			"--no-privileges", "--role="+b.DBUser, "--single-transaction", "-d", b.DBName)
-		c.Stdin = f
+	default:
+		// A plain SQL dump: objects it creates belong to the database's own user.
+		c = exec.CommandContext(ctx, "runuser", "-u", "postgres", "--", "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "--single-transaction", "-d", b.DBName)
+		r = io.MultiReader(strings.NewReader("SET ROLE \""+b.DBUser+"\";\n"), r)
 	}
-	e.Log("$ " + strings.Join(c.Args, " ") + " < " + path)
+	c.Stdin = r
+	e.Log("$ " + strings.Join(c.Args, " ") + " < " + name)
 	var out bytes.Buffer
 	c.Stdout, c.Stderr = &out, &out
-	err = c.Run()
+	err := c.Run()
 	e.logOutput(out.String())
 	if err != nil {
 		return errors.New("restore failed; see the log above")

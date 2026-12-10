@@ -187,3 +187,47 @@ func TestSiteRuntimes(t *testing.T) {
 		}
 	}
 }
+
+func TestBackupFilesAndFormats(t *testing.T) {
+	for f, ok := range map[string]bool{
+		"a.com_20261210-101010.tar.gz": true, "a.com_20261210-101010-up.zip": true, "mysql-shop_20261210-101010-up.sql": true,
+		"server_20261210-101010-up.tar": true, "a.com_20261210-101010.exe": false, "a.com_20261210-101010-up.tar.gz.sh": false, "../x_20261210-101010.zip": false,
+	} {
+		if ValidBackupFile(f) != ok {
+			t.Errorf("%s: want %v", f, ok)
+		}
+	}
+	if !UploadedBackup("a.com_20261210-101010-up.zip") || UploadedBackup("my-up.com_20261210-101010.zip") {
+		t.Error("UploadedBackup")
+	}
+	site := BackupJob{Kind: "site", SiteUser: "kp1", Domain: "a.com"}
+	cases := []struct {
+		name string
+		edit func(*BackupJob)
+		ok   bool
+	}{
+		{"zip", func(b *BackupJob) { b.Format = "zip" }, true},
+		{"rar", func(b *BackupJob) { b.Format = "rar" }, false},
+		{"zip restore", func(b *BackupJob) { b.File = "a.com_20261210-101010-up.zip" }, true},
+		{"sql into site", func(b *BackupJob) { b.File = "a.com_20261210-101010-up.sql" }, false},
+		{"docroot", func(b *BackupJob) { b.File = "a.com_20261210-101010.zip"; b.Into, b.DocRoot = "docroot", "public" }, true},
+		{"docroot escape", func(b *BackupJob) { b.File = "a.com_20261210-101010.zip"; b.Into, b.DocRoot = "docroot", "../x" }, false},
+		{"into other", func(b *BackupJob) { b.File = "a.com_20261210-101010.zip"; b.Into = "root" }, false},
+	}
+	for _, c := range cases {
+		b := site
+		c.edit(&b)
+		restore := b.File != ""
+		if err := b.Validate(restore); (err == nil) != c.ok {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+	db := BackupJob{Kind: "database", Engine: "postgresql", DBName: "shop", DBUser: "shop", File: "postgresql-shop_20261210-101010-up.sql"}
+	if err := db.Validate(true); err != nil {
+		t.Errorf("postgres sql: %v", err)
+	}
+	db.Format = "zip"
+	if db.Validate(true) == nil {
+		t.Error("format on a database accepted")
+	}
+}

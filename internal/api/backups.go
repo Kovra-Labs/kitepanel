@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -27,7 +28,7 @@ import (
 // Panel backups (database snapshot + encryption key) are made by the panel itself into
 // <data>/backups, because only the panel's user can read its data directory.
 
-var panelBackupRe = regexp.MustCompile(`^panel_[0-9]{8}-[0-9]{6}\.tar\.gz$`)
+var panelBackupRe = regexp.MustCompile(`^panel_[0-9]{8}-[0-9]{6}(-up)?\.tar\.gz$`)
 
 func (s *Server) panelBackupDir() string { return filepath.Join(s.cfg.DataDir, "backups") }
 
@@ -39,6 +40,7 @@ type backupEntry struct {
 	Size     int64  `json:"size"`
 	Time     int64  `json:"time"`
 	TargetID string `json:"target_id"` // "" when the website/database no longer exists
+	Uploaded bool   `json:"uploaded,omitempty"`
 }
 
 func (s *Server) listPanelBackups() []backupEntry {
@@ -49,7 +51,8 @@ func (s *Server) listPanelBackups() []backupEntry {
 			continue
 		}
 		if fi, err := e.Info(); err == nil {
-			out = append(out, backupEntry{Kind: "panel", Name: "panel", File: e.Name(), Size: fi.Size(), Time: fi.ModTime().Unix()})
+			out = append(out, backupEntry{Kind: "panel", Name: "panel", File: e.Name(), Size: fi.Size(), Time: fi.ModTime().Unix(),
+				Path: filepath.Join(s.panelBackupDir(), e.Name()), Uploaded: spec.UploadedBackup(e.Name())})
 		}
 	}
 	return out
@@ -82,6 +85,7 @@ func (s *Server) listBackups(w http.ResponseWriter, r *http.Request) {
 			} else {
 				b.TargetID = dbIDs[b.Name]
 			}
+			b.Uploaded = spec.UploadedBackup(b.File)
 			out = append(out, b)
 		}
 	} else {
@@ -129,7 +133,7 @@ func (s *Server) backupJobFor(ctx context.Context, kind string, id string) (spec
 }
 
 // startBackup queues one backup (or makes a panel backup directly). It returns the job, if any.
-func (s *Server) startBackup(ctx context.Context, userID *string, kind string, id string, keep int) (*store.Job, error) {
+func (s *Server) startBackup(ctx context.Context, userID *string, kind string, id string, keep int, format string) (*store.Job, error) {
 	if kind == "panel" {
 		_, err := s.panelBackup(ctx, keep)
 		return nil, err
@@ -142,6 +146,9 @@ func (s *Server) startBackup(ctx context.Context, userID *string, kind string, i
 		return nil, err
 	}
 	b.Keep = keep
+	if kind == "site" && format == "zip" {
+		b.Format = format
+	}
 	if err := b.Validate(false); err != nil {
 		return nil, err
 	}
@@ -152,11 +159,16 @@ func (s *Server) runBackup(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Kind     string `json:"kind"`
 		TargetID string `json:"target_id"`
+		Format   string `json:"format"`
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
-	job, err := s.startBackup(r.Context(), actorID(r), in.Kind, in.TargetID, 0)
+	if in.Format != "" && in.Format != "tar.gz" && in.Format != "zip" {
+		writeErr(w, 422, "invalid backup format")
+		return
+	}
+	job, err := s.startBackup(r.Context(), actorID(r), in.Kind, in.TargetID, 0, in.Format)
 	if err != nil {
 		var c errConflict
 		if errors.As(err, &c) {
@@ -180,6 +192,7 @@ func (s *Server) restoreBackup(w http.ResponseWriter, r *http.Request) {
 		TargetID string   `json:"target_id"`
 		File     string   `json:"file"`
 		Parts    []string `json:"parts"` // full backups only
+		Into     string   `json:"into"`  // websites: "" (whole folder) or docroot
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -209,6 +222,16 @@ func (s *Server) restoreBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	b.File = in.File
+	if in.Kind == "site" && in.Into == "docroot" {
+		x, _ := s.store.SiteByID(r.Context(), in.TargetID)
+		b.Into, b.DocRoot = "docroot", spec.DefaultDocRoot
+		if x != nil && x.DocRoot != "" {
+			b.DocRoot = x.DocRoot
+		}
+	} else if in.Into != "" {
+		writeErr(w, 422, "invalid restore target")
+		return
+	}
 	if err := b.Validate(true); err != nil {
 		writeErr(w, 422, err.Error())
 		return
@@ -297,7 +320,7 @@ func (s *Server) panelBackup(ctx context.Context, keep int) (string, error) {
 		return "", err
 	}
 	if keep > 0 {
-		list := s.listPanelBackups()
+		list := slices.DeleteFunc(s.listPanelBackups(), func(b backupEntry) bool { return b.Uploaded }) // uploads are kept
 		sort.Slice(list, func(i, j int) bool { return list[i].File > list[j].File })
 		for _, b := range list[min(keep, len(list)):] {
 			_ = os.Remove(filepath.Join(dir, b.File))
@@ -389,6 +412,12 @@ func (s *Server) saveSchedule(w http.ResponseWriter, r *http.Request) {
 	case in.Keep < 1 || in.Keep > 100:
 		writeErr(w, 422, "keep between 1 and 100 backups")
 		return
+	case in.Format != "" && (in.Kind != "site" || (in.Format != "tar.gz" && in.Format != "zip")):
+		writeErr(w, 422, "invalid backup format")
+		return
+	}
+	if in.Format == "tar.gz" {
+		in.Format = ""
 	}
 	if in.Kind == "panel" || in.Kind == "full" {
 		in.TargetID = ""
@@ -459,7 +488,7 @@ func (s *Server) runDueBackups(ctx context.Context, now time.Time) {
 		if !b.Enabled || now.Sub(due) > 6*time.Hour || (b.LastRun != nil && *b.LastRun >= due.Unix()) || b.CreatedAt > due.Unix() {
 			continue
 		}
-		if _, err := s.startBackup(ctx, nil, b.Kind, b.TargetID, b.Keep); err != nil {
+		if _, err := s.startBackup(ctx, nil, b.Kind, b.TargetID, b.Keep, b.Format); err != nil {
 			var c errConflict
 			if errors.As(err, &c) {
 				continue // agent offline: retry next minute

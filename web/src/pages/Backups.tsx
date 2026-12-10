@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react'
-import { Archive, Boxes, CalendarClock, Database as DbIcon, Download, Globe, History, Pencil, Play, Plus, Server, Trash2 } from 'lucide-react'
+import { Archive, Boxes, CalendarClock, Database as DbIcon, Download, Globe, History, Pencil, Play, Plus, Server, Trash2, Upload } from 'lucide-react'
 import { api, errorMessage } from '../lib/api'
 import { useBranding } from '../lib/branding'
 import { useApi, useDocumentTitle } from '../lib/hooks'
@@ -24,6 +24,7 @@ interface BackupFile {
   size: number
   time: number
   target_id: string
+  uploaded?: boolean
 }
 
 interface Schedule {
@@ -34,6 +35,7 @@ interface Schedule {
   hour: number
   weekday: number
   keep: number
+  format: '' | 'zip'
   enabled: boolean
   last_run: number | null
 }
@@ -97,10 +99,120 @@ function TargetPicker({ data, kind, target, onKind, onTarget, idPrefix }: { data
   )
 }
 
+/** Archive format of a website backup. */
+function FormatPicker({ value, onChange, idPrefix }: { value: string; onChange: (v: string) => void; idPrefix: string }) {
+  const t = useT()
+  return (
+    <Field label={t('Format')} htmlFor={`${idPrefix}-format`}>
+      <Select id={`${idPrefix}-format`} value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="">.tar.gz</option>
+        <option value="zip">.zip</option>
+      </Select>
+    </Field>
+  )
+}
+
+const uploadChunk = 2 << 20
+const uploadAccept: Record<Kind, string> = { full: '.tar', site: '.tar.gz,.tgz,.zip', database: '.sql,.gz,.dump', panel: '.tar.gz,.gz' }
+
+function randomID() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+/** Uploads a backup file in 2 MiB chunks; the server checks its content when it is complete. */
+function UploadBackup({ data, onClose, onDone }: { data: BackupData; onClose: () => void; onDone: (file: string) => void }) {
+  const t = useT()
+  const [kind, setKind] = useState<Kind>('full')
+  const [target, setTarget] = useState('')
+  const [file, setFile] = useState<File | null>(null)
+  const [sent, setSent] = useState(-1)
+  const [error, setError] = useState('')
+  const list = kind === 'site' ? data.sites : data.databases
+  const chosen = noTarget(kind) ? '' : target || list[0]?.id || ''
+  const busy = sent >= 0
+  const submit = async () => {
+    if (!file) return
+    setError('')
+    setSent(0)
+    const id = randomID()
+    try {
+      let res: { file?: string } = {}
+      for (let off = 0; off < file.size || off === 0; ) {
+        const end = Math.min(off + uploadChunk, file.size)
+        const done = end >= file.size
+        const q = new URLSearchParams({ kind, target_id: chosen, id, offset: String(off), size: String(file.size), done: done ? '1' : '0' })
+        res = await api.upload<{ file?: string }>(`/backups/upload?${q}`, file.slice(off, end))
+        setSent(end)
+        if (done) break
+        off = end
+      }
+      onDone(res.file ?? file.name)
+    } catch (e) {
+      setError(errorMessage(e))
+      setSent(-1)
+    }
+  }
+  const pct = file && file.size > 0 ? Math.round((Math.max(sent, 0) / file.size) * 100) : 0
+  return (
+    <Modal
+      open
+      onClose={busy ? () => {} : onClose}
+      title={t('Upload backup')}
+      description={t('Bring a backup from another server or from your computer. It is checked when the upload is complete and then listed with the other backups.')}
+      footer={
+        <>
+          <Button variant="secondary" disabled={busy} onClick={onClose}>
+            {t('Cancel')}
+          </Button>
+          <Button loading={busy} disabled={!file || (!noTarget(kind) && !chosen)} icon={<Upload className="size-4" />} onClick={submit}>
+            {t('Upload')}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        {error && <Alert>{error}</Alert>}
+        <TargetPicker data={data} kind={kind} target={chosen} onKind={(k) => (setKind(k), setTarget(''), setFile(null))} onTarget={setTarget} idPrefix="up" />
+        <Field label={t('File')} htmlFor="up-file" hint={uploadHint(kind)}>
+          <Input id="up-file" type="file" accept={uploadAccept[kind]} disabled={busy} onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+        </Field>
+        {busy && file && (
+          <div aria-live="polite">
+            <div className="mb-1 flex justify-between text-xs text-muted">
+              <span>{t('Uploading…')}</span>
+              <span>
+                {bytes(Math.max(sent, 0))} / {bytes(file.size)} · {pct}%
+              </span>
+            </div>
+            <div className="h-2 overflow-hidden rounded-full bg-border" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+              <div className="h-full bg-primary transition-[width]" style={{ width: `${pct}%` }} />
+            </div>
+          </div>
+        )}
+        {kind === 'full' && <p className="text-xs text-muted">{t('Large files upload faster from the old server with: rsync -avP server_*.tar root@NEW-SERVER:{root}/full/server/', { root: data.root })}</p>}
+      </div>
+    </Modal>
+  )
+}
+
+function uploadHint(kind: Kind) {
+  switch (kind) {
+    case 'full':
+      return tt('A full server backup made by KitePanel (server_*.tar).')
+    case 'site':
+      return tt('A .tar.gz or .zip archive: a KitePanel website backup, or website files from another host (restore those into the document root).')
+    case 'database':
+      return tt('A .sql or .sql.gz dump, or a PostgreSQL .dump (pg_dump -Fc).')
+    default:
+      return tt('A panel backup (panel_*.tar.gz). It holds the panel encryption key.')
+  }
+}
+
 function RunBackup({ data, onClose, onDone }: { data: BackupData; onClose: () => void; onDone: (job: Job | null) => void }) {
   const t = useT()
   const [kind, setKind] = useState<Kind>('full')
   const [target, setTarget] = useState('')
+  const [format, setFormat] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const list = kind === 'site' ? data.sites : data.databases
@@ -109,7 +221,7 @@ function RunBackup({ data, onClose, onDone }: { data: BackupData; onClose: () =>
     setBusy(true)
     setError('')
     try {
-      const r = await api.post<Job | { ok: boolean }>('/backups', { kind, target_id: chosen })
+      const r = await api.post<Job | { ok: boolean }>('/backups', { kind, target_id: chosen, format: kind === 'site' ? format : '' })
       onDone('id' in r ? r : null)
     } catch (e) {
       setError(errorMessage(e))
@@ -136,8 +248,9 @@ function RunBackup({ data, onClose, onDone }: { data: BackupData; onClose: () =>
       <div className="space-y-4">
         {error && <Alert>{error}</Alert>}
         <TargetPicker data={data} kind={kind} target={chosen} onKind={(k) => (setKind(k), setTarget(''))} onTarget={setTarget} idPrefix="run" />
+        {kind === 'site' && <FormatPicker value={format} onChange={setFormat} idPrefix="run" />}
         <p className="text-xs text-muted">
-          {kind === 'site' && t('All files of the website except tmp/, as a .tar.gz archive.')}
+          {kind === 'site' && t('All files of the website except tmp/, as a {ext} archive.', { ext: format === 'zip' ? '.zip' : '.tar.gz' })}
           {kind === 'database' && t('A consistent dump made while the database stays online.')}
           {kind === 'full' &&
             t('Every website, every database with its user, the panel data and the server configs KitePanel manages, in one archive. Needs free disk space about the size of your websites.')}
@@ -157,6 +270,7 @@ function EditSchedule({ data, initial, onClose, onSaved }: { data: BackupData; i
     hour: initial?.hour ?? 3,
     weekday: initial?.weekday ?? 0,
     keep: initial?.keep ?? 7,
+    format: initial?.format ?? '',
     enabled: initial?.enabled ?? true,
   })
   const [error, setError] = useState('')
@@ -167,7 +281,7 @@ function EditSchedule({ data, initial, onClose, onSaved }: { data: BackupData; i
     setBusy(true)
     setError('')
     try {
-      await api.put('/backups/schedules', { ...s, target_id: target })
+      await api.put('/backups/schedules', { ...s, target_id: target, format: s.kind === 'site' ? s.format : '' })
       onSaved()
     } catch (e) {
       setError(errorMessage(e))
@@ -229,7 +343,8 @@ function EditSchedule({ data, initial, onClose, onSaved }: { data: BackupData; i
             </Select>
           </Field>
         </div>
-        <Field label={t('Keep the newest')} htmlFor="sch-keep" hint={t('Older backups of this target are deleted after each run (manual backups count too).')}>
+        {s.kind === 'site' && <FormatPicker value={s.format} onChange={(v) => setS({ ...s, format: v as '' | 'zip' })} idPrefix="sch" />}
+        <Field label={t('Keep the newest')} htmlFor="sch-keep" hint={t('Older backups of this target are deleted after each run (manual backups count too, uploaded ones are kept).')}>
           <Input id="sch-keep" type="number" min={1} max={100} value={s.keep} onChange={(e) => setS({ ...s, keep: Math.max(1, Math.min(100, Number(e.target.value) || 1)) })} />
         </Field>
         <Checkbox label={t('Enabled')} checked={s.enabled} onChange={(e) => setS({ ...s, enabled: e.target.checked })} />
@@ -247,6 +362,8 @@ export default function Backups() {
   const [tab, setTab] = useState<'backups' | 'schedules'>('backups')
   const [filter, setFilter] = useState<'all' | Kind>('all')
   const [running, setRunning] = useState(false)
+  const [uploading, setUploading] = useState(false)
+  const [into, setInto] = useState('')
   const [editing, setEditing] = useState<Schedule | 'new' | null>(null)
   const [restoring, setRestoring] = useState<BackupFile | null>(null)
   const [fullRestore, setFullRestore] = useState<BackupFile | null>(null)
@@ -269,6 +386,9 @@ export default function Backups() {
         description={t('Full server, website files, databases and panel data. Stored on this server in {root} (root only); download copies to keep them safe elsewhere.', { root: data.root })}
         actions={
           <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" icon={<Upload className="size-4" />} onClick={() => setUploading(true)}>
+              {t('Upload backup')}
+            </Button>
             <Button variant="secondary" icon={<CalendarClock className="size-4" />} onClick={() => setEditing('new')}>
               {t('Add schedule')}
             </Button>
@@ -332,6 +452,7 @@ export default function Backups() {
                           <Icon className="size-4 shrink-0 text-muted" aria-label={tt(kindLabel[b.kind])} />
                           <span className="font-medium">{noTarget(b.kind) ? targetLabel(data, b.kind, '') : b.kind === 'site' ? b.name : targetLabel(data, 'database', b.target_id, b.name)}</span>
                           {gone && <Badge>deleted</Badge>}
+                          {b.uploaded && <Badge>{t('uploaded')}</Badge>}
                         </div>
                         <div className="mt-0.5 pl-[26px] text-xs text-muted sm:hidden">
                           {ago(b.time)} · {bytes(b.size)}
@@ -346,7 +467,7 @@ export default function Backups() {
                         <ActionMenu
                           items={[
                             { label: t('Download'), icon: <Download />, onClick: () => window.open(downloadURL(b), '_self') },
-                            { label: t('Restore'), icon: <History />, hidden: b.kind === 'panel' || gone, onClick: () => (b.kind === 'full' ? setFullRestore(b) : setRestoring(b)) },
+                            { label: t('Restore'), icon: <History />, hidden: b.kind === 'panel' || gone, onClick: () => (b.kind === 'full' ? setFullRestore(b) : (setInto(''), setRestoring(b))) },
                             { label: t('Delete'), icon: <Trash2 />, danger: true, onClick: () => setDeleting(b) },
                           ]}
                         />
@@ -438,6 +559,17 @@ export default function Backups() {
         </Card>
       )}
 
+      {uploading && (
+        <UploadBackup
+          data={data}
+          onClose={() => setUploading(false)}
+          onDone={(file) => {
+            setUploading(false)
+            toast('ok', t('Uploaded as {file}', { file }))
+            reload()
+          }}
+        />
+      )}
       {running && (
         <RunBackup
           data={data}
@@ -467,15 +599,26 @@ export default function Backups() {
         danger
         title={t('Restore {v0} from this backup?', { v0: restoring?.kind === 'site' ? restoring?.name : 'database' })}
         message={
-          restoring?.kind === 'site'
-            ? t('The website\'s current files are replaced by the backup from {dateTime}. A backup of the current files is made first.', { dateTime: dateTime(restoring?.time) })
-            : t('All tables of the database are replaced by the backup from {dateTime}. Back it up first if you might need the current data.', { dateTime: dateTime(restoring?.time ?? 0) })
+          restoring?.kind === 'site' ? (
+            <div className="space-y-3">
+              <p>{t('The website\'s current files are replaced by the backup from {dateTime}. A backup of the current files is made first.', { dateTime: dateTime(restoring?.time) })}</p>
+              <Field label={t('Restore into')} htmlFor="restore-into">
+                <Select id="restore-into" value={into} onChange={(e) => setInto(e.target.value)}>
+                  <option value="">{t('The whole website folder (a KitePanel backup)')}</option>
+                  <option value="docroot">{t('The document root only (website files from another host)')}</option>
+                </Select>
+              </Field>
+              {into === 'docroot' && <p className="text-xs text-muted">{t('If the archive holds one top folder (for example public_html/), its contents are used. Logs and panel folders are kept.')}</p>}
+            </div>
+          ) : (
+            t('All tables of the database are replaced by the backup from {dateTime}. Back it up first if you might need the current data.', { dateTime: dateTime(restoring?.time ?? 0) })
+          )
         }
         confirmLabel={t('Restore')}
         onClose={() => setRestoring(null)}
         onConfirm={async () => {
           try {
-            const j = await api.post<Job>('/backups/restore', { kind: restoring!.kind, target_id: restoring!.target_id, file: restoring!.file })
+            const j = await api.post<Job>('/backups/restore', { kind: restoring!.kind, target_id: restoring!.target_id, file: restoring!.file, into: restoring!.kind === 'site' ? into : '' })
             setJobId(j.id)
           } catch (e) {
             toast('danger', errorMessage(e))
@@ -588,7 +731,7 @@ function FullRestore({ backup, onClose, onStarted }: { backup: BackupFile; onClo
         </fieldset>
         <p className="text-xs text-muted">
           {t('Panel data (users, settings, records) is in the archive too. On a new server, restore it first from the shell: stop the panel and run')}{' '}
-          <span className="font-mono">{t('kitepanel restore')} {backup.path ?? backup.file}</span>{t('. FTP passwords are not stored, so set them again afterwards.')}
+          <span className="font-mono">{t('kitepanel restore')} {backup.path ?? backup.file}</span>{t(', then start the panel and restart the agent (systemctl start kitepanel && systemctl restart kite-agent). This server keeps its own agent connected. FTP passwords are not stored, so set them again afterwards.')}
         </p>
         <Field label={t('Type "RESTORE" to confirm')} htmlFor="full-confirm">
           <Input id="full-confirm" autoComplete="off" value={confirm} onChange={(e) => setConfirm(e.target.value)} />

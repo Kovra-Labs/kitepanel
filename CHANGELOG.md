@@ -9,6 +9,19 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.19.0] - 2026-12-10
+
+### Added
+- **Upload backup** (Backups page): upload a full server backup (`server_*.tar`), a website archive (`.tar.gz` or `.zip`), a database dump (`.sql`, `.sql.gz` or PostgreSQL `.dump`) or a panel backup (`panel_*.tar.gz`), with a progress bar. The file is checked by its content when complete, stored as `<name>_<time>-up.<ext>`, listed with an "uploaded" badge and restored like any backup. Free disk space is checked first.
+- **Website backups as .zip or .tar.gz**: choose the format in "Back up now" and in schedules. Zip archives are made and unpacked as the website's own user.
+- **Restore website files from another host**: restore a website archive into the document root only (for example a cPanel or aaPanel export, or a zip of `public_html/`). A single top folder in the archive is unwrapped; logs and panel folders are kept.
+- Database restore from plain `.sql` dumps (MySQL and PostgreSQL) and from `.sql.gz` for PostgreSQL.
+
+### Fixed
+- **Moving to a new server**: `kitepanel restore` with a backup from another server no longer locks out the new server's agent ("agent offline"). The restored panel takes this server's agent identity, and `/etc/kite-agent/agent.json` is updated (the old file is kept). Run the restore as root, then `systemctl start kitepanel && systemctl restart kite-agent`.
+- Two backups of the same website made in the same second (for example the safety copy made before a restore) no longer overwrite each other.
+- Uploaded backups are never removed by schedule retention or by the disk cleaner.
+
 ## [0.18.0] - 2026-12-10
 
 ### Added

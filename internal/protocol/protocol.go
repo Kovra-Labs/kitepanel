@@ -158,6 +158,7 @@ const (
 	ReqSiteTraffic     = "site.traffic"     // 24h request counts for many websites at once
 	ReqBackupList      = "backup.list"
 	ReqBackupDelete    = "backup.delete"
+	ReqBackupUpload    = "backup.upload" // one chunk of an uploaded backup
 
 	ReqWAFStats = "waf.stats"
 	ReqWAFUnban = "waf.unban"

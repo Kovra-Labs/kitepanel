@@ -154,6 +154,7 @@ func (s *Server) Handler() http.Handler {
 	p("GET /api/backups", auth.PermBackups, s.listBackups)
 	p("POST /api/backups", auth.PermBackups, s.runBackup)
 	p("POST /api/backups/restore", auth.PermBackups, s.restoreBackup)
+	p("POST /api/backups/upload", auth.PermBackups, s.uploadBackup)
 	p("POST /api/backups/delete", auth.PermBackups, s.deleteBackup)
 	p("GET /api/backups/panel/{file}", auth.PermBackups, s.downloadPanelBackup)
 	p("PUT /api/backups/schedules", auth.PermBackups, s.saveSchedule)

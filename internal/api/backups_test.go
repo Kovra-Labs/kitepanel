@@ -89,3 +89,33 @@ func TestPanelBackupSchedule(t *testing.T) {
 		t.Fatalf("after prune: %d", n)
 	}
 }
+
+func TestCheckPanelArchive(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name string, files ...string) string {
+		p := filepath.Join(dir, name)
+		f, _ := os.Create(p)
+		gz := gzip.NewWriter(f)
+		tw := tar.NewWriter(gz)
+		for _, n := range files {
+			tw.WriteHeader(&tar.Header{Name: n, Mode: 0o600, Size: 1, Typeflag: tar.TypeReg})
+			tw.Write([]byte("x"))
+		}
+		tw.Close()
+		gz.Close()
+		f.Close()
+		return p
+	}
+	if err := checkPanelArchive(write("ok.tar.gz", "kitepanel.db", "secret.key")); err != nil {
+		t.Fatal(err)
+	}
+	for _, files := range [][]string{{"kitepanel.db"}, {"kitepanel.db", "secret.key", "../evil"}, {"kitepanel.db", "kitepanel.db", "secret.key"}} {
+		if checkPanelArchive(write("bad.tar.gz", files...)) == nil {
+			t.Errorf("%v accepted", files)
+		}
+	}
+	os.WriteFile(filepath.Join(dir, "plain"), []byte("not gzip"), 0o600)
+	if checkPanelArchive(filepath.Join(dir, "plain")) == nil {
+		t.Error("plain file accepted")
+	}
+}

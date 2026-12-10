@@ -1016,9 +1016,32 @@ func (f FTPServer) Validate() error {
 
 const BackupRoot = "/www/backup"
 
-var backupFileRe = regexp.MustCompile(`^[a-z0-9._-]{1,120}_[0-9]{8}-[0-9]{6}\.(tar\.gz|sql\.gz|dump|tar)$`)
+// Backup files are <name>_<YYYYmmdd-HHMMSS>[-up].<ext>; "-up" marks an uploaded file,
+// which retention never deletes.
+var backupFileRe = regexp.MustCompile(`^[a-z0-9._-]{1,120}_[0-9]{8}-[0-9]{6}(-up)?\.(tar\.gz|zip|sql\.gz|sql|dump|tar)$`)
+
+var uploadedRe = regexp.MustCompile(`_[0-9]{8}-[0-9]{6}-up\.[a-z.]+$`)
 
 func ValidBackupFile(f string) bool { return backupFileRe.MatchString(f) }
+
+// UploadedBackup reports whether a backup file was uploaded rather than made here.
+func UploadedBackup(f string) bool { return uploadedRe.MatchString(f) }
+
+// BackupFormats are the archive formats a website backup can be made in.
+var BackupFormats = []string{"tar.gz", "zip"}
+
+// RestoreExts lists the file types each backup can be restored from.
+func RestoreExts(kind, engine string) []string {
+	switch {
+	case kind == "site":
+		return []string{".tar.gz", ".zip"}
+	case engine == "mysql":
+		return []string{".sql.gz", ".sql"}
+	case engine == "postgresql":
+		return []string{".dump", ".sql", ".sql.gz"}
+	}
+	return nil
+}
 
 type BackupJob struct {
 	Kind string `json:"kind"` // site | database
@@ -1031,6 +1054,12 @@ type BackupJob struct {
 	DBUser string `json:"db_user,omitempty"`
 	Keep   int    `json:"keep,omitempty"` // prune to the newest N backups; 0 keeps all
 	File   string `json:"file,omitempty"` // restore only
+	// Format of a website backup: tar.gz (default) or zip.
+	Format string `json:"format,omitempty"`
+	// Into is where a website archive is restored: "" (the whole website folder, as backed
+	// up here) or "docroot" (only the document root, for files from another host).
+	Into    string `json:"into,omitempty"`
+	DocRoot string `json:"doc_root,omitempty"` // relative to the website folder, with Into
 }
 
 // Name is the folder under BackupRoot/<kind>/.
@@ -1058,8 +1087,24 @@ func (b BackupJob) Validate(restore bool) error {
 	if b.Keep < 0 || b.Keep > 100 {
 		return errors.New("keep between 0 and 100 backups")
 	}
-	if restore && !ValidBackupFile(b.File) {
-		return errors.New("invalid backup file")
+	if b.Format != "" && (b.Kind != "site" || !slices.Contains(BackupFormats, b.Format)) {
+		return errors.New("invalid backup format")
+	}
+	if b.Into != "" {
+		if b.Kind != "site" || b.Into != "docroot" {
+			return errors.New("invalid restore target")
+		}
+		if err := ValidDocRoot(b.DocRoot); err != nil {
+			return err
+		}
+	}
+	if restore {
+		if !ValidBackupFile(b.File) {
+			return errors.New("invalid backup file")
+		}
+		if !slices.ContainsFunc(RestoreExts(b.Kind, b.Engine), func(x string) bool { return strings.HasSuffix(b.File, x) }) {
+			return errors.New("this file type cannot be restored here")
+		}
 	}
 	return nil
 }

@@ -93,12 +93,13 @@ type BackupSchedule struct {
 	Hour      int    `json:"hour"`
 	Weekday   int    `json:"weekday"` // 0 = Sunday
 	Keep      int    `json:"keep"`
+	Format    string `json:"format"` // websites: "" (tar.gz) or zip
 	Enabled   bool   `json:"enabled"`
 	LastRun   *int64 `json:"last_run"`
 	CreatedAt int64  `json:"created_at"`
 }
 
-const schedCols = `id, kind, target_id, frequency, hour, weekday, keep, enabled, last_run, created_at`
+const schedCols = `id, kind, target_id, frequency, hour, weekday, keep, format, enabled, last_run, created_at`
 
 func (s *Store) ListBackupSchedules(ctx context.Context) ([]*BackupSchedule, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+schedCols+` FROM backup_schedules ORDER BY kind, target_id`)
@@ -110,7 +111,7 @@ func (s *Store) ListBackupSchedules(ctx context.Context) ([]*BackupSchedule, err
 	for rows.Next() {
 		b := &BackupSchedule{}
 		var last sql.NullInt64
-		if err := rows.Scan(&b.ID, &b.Kind, &b.TargetID, &b.Frequency, &b.Hour, &b.Weekday, &b.Keep, &b.Enabled, &last, &b.CreatedAt); err != nil {
+		if err := rows.Scan(&b.ID, &b.Kind, &b.TargetID, &b.Frequency, &b.Hour, &b.Weekday, &b.Keep, &b.Format, &b.Enabled, &last, &b.CreatedAt); err != nil {
 			return nil, err
 		}
 		if last.Valid {
@@ -123,10 +124,10 @@ func (s *Store) ListBackupSchedules(ctx context.Context) ([]*BackupSchedule, err
 
 // SaveBackupSchedule creates or replaces the schedule of one target.
 func (s *Store) SaveBackupSchedule(ctx context.Context, b *BackupSchedule) error {
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO backup_schedules(id, kind, target_id, frequency, hour, weekday, keep, enabled, created_at)
-		VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(kind, target_id) DO UPDATE SET frequency=excluded.frequency, hour=excluded.hour,
-		weekday=excluded.weekday, keep=excluded.keep, enabled=excluded.enabled`,
-		NewID(), b.Kind, b.TargetID, b.Frequency, b.Hour, b.Weekday, b.Keep, b.Enabled, now())
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO backup_schedules(id, kind, target_id, frequency, hour, weekday, keep, format, enabled, created_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(kind, target_id) DO UPDATE SET frequency=excluded.frequency, hour=excluded.hour,
+		weekday=excluded.weekday, keep=excluded.keep, format=excluded.format, enabled=excluded.enabled`,
+		NewID(), b.Kind, b.TargetID, b.Frequency, b.Hour, b.Weekday, b.Keep, b.Format, b.Enabled, now())
 	return err
 }
 

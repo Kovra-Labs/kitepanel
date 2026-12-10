@@ -265,8 +265,8 @@ func oldBackups(base string, keep int) []string {
 				continue
 			}
 			dir := filepath.Join(base, kind, n.Name())
-			list := listBackupDir(dir, n.Name())
-			sort.Sort(sort.Reverse(sort.StringSlice(list))) // timestamped names: newest first
+			list := slices.DeleteFunc(listBackupDir(dir, n.Name()), spec.UploadedBackup) // uploads are kept
+			sort.Sort(sort.Reverse(sort.StringSlice(list)))                              // timestamped names: newest first
 			for _, f := range list[min(keep, len(list)):] {
 				out = append(out, filepath.Join(dir, f))
 			}

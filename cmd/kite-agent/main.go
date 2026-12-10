@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"flag"
 	"fmt"
@@ -64,6 +65,29 @@ func main() {
 			slog.Warn("not running as root: installs will fail (use --dry-run for testing)")
 		}
 		agent.New(cfg, Version, *dry).Run(ctx)
+	case "archive-zip": // internal: run as a website's user by the agent
+		if len(os.Args) != 3 {
+			fatal("usage: kite-agent archive-zip DIR > file.zip")
+		}
+		w := bufio.NewWriterSize(os.Stdout, 1<<20)
+		err := agent.ZipDir(os.Args[2], w, func(m string) { fmt.Fprintln(os.Stderr, "skipped "+m) })
+		if err == nil {
+			err = w.Flush()
+		}
+		if err != nil {
+			fatal(err.Error())
+		}
+	case "archive-unzip": // internal: run as a website's user by the agent
+		if len(os.Args) != 3 {
+			fatal("usage: kite-agent archive-unzip DIR < file.zip")
+		}
+		fi, err := os.Stdin.Stat()
+		if err != nil || !fi.Mode().IsRegular() {
+			fatal("the archive must be given as a file on stdin")
+		}
+		if err := agent.Unzip(os.Stdin, fi.Size(), os.Args[2]); err != nil {
+			fatal(err.Error())
+		}
 	case "version":
 		fmt.Println(Version)
 	default:
