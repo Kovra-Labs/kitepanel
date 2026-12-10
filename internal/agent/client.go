@@ -143,8 +143,15 @@ func (a *Agent) session(ctx context.Context) error {
 
 	host, _ := os.Hostname()
 	mem := readMeminfo()
+	a.jobsMu.Lock()
+	running := make([]string, 0, len(a.jobs))
+	for id := range a.jobs {
+		running = append(running, id)
+	}
+	a.jobsMu.Unlock()
 	send(protocol.TypeHello, "", protocol.Hello{Hostname: host, OS: a.osInfo.ID, OSVersion: a.osInfo.VersionID, Codename: a.osInfo.Codename,
-		Arch: runtime.GOARCH, AgentVersion: a.version, CPUs: runtime.NumCPU(), MemTotal: mem["MemTotal"], DryRun: a.dryRun})
+		Arch: runtime.GOARCH, AgentVersion: a.version, CPUs: runtime.NumCPU(), MemTotal: mem["MemTotal"], DryRun: a.dryRun,
+		Jobs: running, ReportsJobs: true})
 	send(protocol.TypeApps, "", DetectApps(ctx))
 
 	go func() {

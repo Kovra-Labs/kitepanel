@@ -9,6 +9,14 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.19.3] - 2026-12-10
+
+### Changed
+- **WAF country database is automatic**: it is downloaded as soon as the server is online (no need to open the WAF first, and even before Nginx is installed) and refreshed every month when DB-IP publishes a new one. A failed download is retried after 6 hours. The Update button in the Region tab still works for a manual refresh.
+
+### Fixed
+- Jobs stuck on "running" forever after the panel or the agent restarted while they ran. When the agent connects it now reports the jobs it still runs; the server's other open jobs are marked failed ("interrupted … run it again"), and what waits on them (a website's status, for example) is updated.
+
 ## [0.19.2] - 2026-12-10
 
 ### Added

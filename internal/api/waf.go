@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/kitepanel/kitepanel/internal/protocol"
 	"github.com/kitepanel/kitepanel/internal/spec"
@@ -354,4 +355,55 @@ func (s *Server) resyncWAF(ctx context.Context) {
 		}
 	}
 	_ = s.store.SetSettings(ctx, map[string]string{wafSyncedKey: s.version})
+}
+
+// The country database (DB-IP Lite) is published monthly. It is downloaded as soon as
+// the agent is online and refreshed each month; a failed try waits 6 hours.
+var geoAuto struct {
+	sync.Mutex
+	last time.Time
+}
+
+// geoDue reports whether a database updated at (0 = none) should be refreshed now.
+func geoDue(updated int64, now time.Time) bool {
+	if updated == 0 {
+		return true
+	}
+	u := time.Unix(updated, 0).UTC()
+	now = now.UTC()
+	// The new month's file is out after the 1st; wait until the 3rd to be safe.
+	return now.Sub(u) > 40*24*time.Hour || (u.Year() != now.Year() || u.Month() != now.Month()) && now.Day() >= 3
+}
+
+func (s *Server) autoGeoIP(ctx context.Context) {
+	geoAuto.Lock()
+	defer geoAuto.Unlock()
+	if time.Since(geoAuto.last) < 6*time.Hour {
+		return
+	}
+	data, code, _ := s.agentFS(ctx, protocol.ReqWAFGeo, map[string]any{})
+	if code != 0 {
+		return // agent offline: the next connect retries
+	}
+	var info struct {
+		Present bool  `json:"present"`
+		Updated int64 `json:"updated"`
+	}
+	if json.Unmarshal(data, &info) != nil || (info.Present && !geoDue(info.Updated, time.Now())) {
+		return
+	}
+	geoAuto.last = time.Now()
+	wafMu.Lock()
+	defer wafMu.Unlock()
+	w, err := s.loadWAF(ctx)
+	if err != nil {
+		return
+	}
+	c, _, err := s.wafConfig(ctx, w)
+	if err != nil || c.Validate() != nil {
+		return
+	}
+	if _, err := s.queueJob(ctx, nil, nil, spec.ActionWAF, "Update country database (automatic)", "", spec.WAFJob{Op: "geoip", Config: c}); err != nil {
+		slog.Warn("automatic country database update", "err", err)
+	}
 }

@@ -324,6 +324,7 @@ func (s *Server) StartWorkers(ctx context.Context) {
 				return
 			case now := <-t.C:
 				_ = s.store.PurgeExpiredSessions(ctx)
+				s.autoGeoIP(ctx)
 				days, _ := strconv.Atoi(s.settings.Get("metrics_retention_days"))
 				_ = s.store.PurgeMetrics(ctx, now.AddDate(0, 0, -max(days, 1)).Unix())
 				hour, _ := strconv.Atoi(s.settings.Get("auto_update_hour"))

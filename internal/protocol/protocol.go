@@ -47,6 +47,10 @@ type Hello struct {
 	CPUs         int    `json:"cpus"`
 	MemTotal     int64  `json:"mem_total"`
 	DryRun       bool   `json:"dry_run"`
+	// Jobs the agent is still running (or waiting to run). With ReportsJobs the controller
+	// fails its other open jobs: they were cut off by a restart.
+	Jobs        []string `json:"jobs,omitempty"`
+	ReportsJobs bool     `json:"reports_jobs,omitempty"`
 }
 
 type Metrics struct {

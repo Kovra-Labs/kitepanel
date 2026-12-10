@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/kitepanel/kitepanel/internal/store"
 )
@@ -40,4 +41,27 @@ func TestWAFResyncAndForget(t *testing.T) {
 		t.Fatalf("sites after forget: %+v", w.Sites)
 	}
 	s.forgetWAFSite(ctx, "missing") // no-op
+}
+
+func TestGeoDue(t *testing.T) {
+	at := func(s string) time.Time { v, _ := time.Parse("2006-01-02", s); return v }
+	cases := []struct {
+		updated, now string
+		due          bool
+	}{
+		{"", "2026-12-10", true},            // never downloaded
+		{"2026-12-02", "2026-12-28", false}, // this month's
+		{"2026-11-20", "2026-12-02", false}, // new month, file may not be out yet
+		{"2026-11-20", "2026-12-03", true},  // new month's file is out
+		{"2026-10-01", "2026-12-01", true},  // over 40 days old
+	}
+	for _, c := range cases {
+		var u int64
+		if c.updated != "" {
+			u = at(c.updated).Unix()
+		}
+		if got := geoDue(u, at(c.now)); got != c.due {
+			t.Errorf("updated %s, now %s: due=%v", c.updated, c.now, got)
+		}
+	}
 }

@@ -3,7 +3,9 @@ package hub
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/kitepanel/kitepanel/internal/protocol"
 	"github.com/kitepanel/kitepanel/internal/store"
@@ -44,5 +46,57 @@ func TestJobStateAndStoppedResult(t *testing.T) {
 	h.handleAgent(ctx, &agentConn{serverID: sv.ID}, "", env(protocol.TypeJobResult, protocol.JobResult{Error: "stopped by user", Stopped: true}))
 	if s := status(); s != store.JobStopped {
 		t.Fatalf("after stop: %s", s)
+	}
+}
+
+// On connect the agent lists the jobs it still runs; its other open jobs were cut off.
+func TestHelloFailsLostJobs(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	sv, other := &store.Server{Name: "a"}, &store.Server{Name: "b"}
+	_ = st.CreateServer(ctx, sv)
+	_ = st.CreateServer(ctx, other)
+	mk := func(server string) *store.Job {
+		j := &store.Job{ServerID: server, Action: "app.install", Params: "{}"}
+		if err := st.CreateJob(ctx, j); err != nil {
+			t.Fatal(err)
+		}
+		return j
+	}
+	lost, running, fresh, elsewhere := mk(sv.ID), mk(sv.ID), mk(sv.ID), mk(other.ID)
+	since := time.Now().Unix() + 1
+	_, _ = st.DB.ExecContext(ctx, `UPDATE jobs SET created_at=? WHERE id=?`, since, fresh.ID) // sent on this connection
+	h := New(st)
+	var done []string
+	h.OnJobDone = func(_ context.Context, j *store.Job, r protocol.JobResult) {
+		if !r.OK {
+			done = append(done, j.ID)
+		}
+	}
+	hello := func(conn *agentConn, h0 protocol.Hello) {
+		raw, _ := json.Marshal(h0)
+		h.handleAgent(ctx, conn, "", protocol.Envelope{Type: protocol.TypeHello, Data: raw})
+	}
+	status := func(j *store.Job) string { got, _ := st.JobByID(ctx, j.ID); return got.Status }
+
+	// An agent that does not report its jobs changes nothing.
+	hello(&agentConn{serverID: sv.ID, since: since}, protocol.Hello{})
+	if status(lost) != store.JobQueued {
+		t.Fatalf("old agent failed a job: %s", status(lost))
+	}
+
+	hello(&agentConn{serverID: sv.ID, since: since}, protocol.Hello{ReportsJobs: true, Jobs: []string{running.ID}})
+	if status(lost) != "failed" || status(running) != store.JobQueued || status(fresh) != store.JobQueued || status(elsewhere) != store.JobQueued {
+		t.Fatalf("lost=%s running=%s fresh=%s elsewhere=%s", status(lost), status(running), status(fresh), status(elsewhere))
+	}
+	if len(done) != 1 || done[0] != lost.ID {
+		t.Fatalf("job done hooks: %v", done)
+	}
+	if got, _ := st.JobByID(ctx, lost.ID); !strings.Contains(got.Error, "interrupted") {
+		t.Fatalf("error: %q", got.Error)
 	}
 }

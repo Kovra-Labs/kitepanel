@@ -160,6 +160,9 @@ func (e *Executor) WAFRun(ctx context.Context, j spec.WAFJob) error {
 		if err := e.geoUpdate(ctx); err != nil {
 			return err
 		}
+		if !e.DryRun && !haveCmd("nginx") {
+			return nil // nothing to re-render yet
+		}
 	case "sync":
 	default:
 		return errors.New("unknown WAF operation")

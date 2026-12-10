@@ -218,7 +218,7 @@ function AttackMap({ hours, setHours }: { hours: string; setHours: (h: string) =
   return (
     <>
       <RangeBar hours={hours} setHours={setHours} stats={stats} />
-      {!s.geo && <div className="mb-4"><Alert tone="info">{t('No country database yet. Download it in the Region tab to see where attacks come from.')}</Alert></div>}
+      {!s.geo && <div className="mb-4"><Alert tone="info">{t('The country database is being downloaded automatically; attack origins appear once it is ready.')}</Alert></div>}
       <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <Card className="p-5">
           <WorldMap counts={counts} />
@@ -564,7 +564,7 @@ function Region({ data, run }: { data: WAFData; run: ReturnType<typeof useJob> }
         <div className="min-w-0 flex-1">
           <div className="font-medium">{t('Country database')}</div>
           <p className="text-[13px] text-muted">
-            {data.geo?.present ? t('Updated {ago}. Refresh monthly.', { ago: ago(data.geo.updated) }) : t('Not downloaded yet. Needed for region blocking and the attack map.')} {t('Data: DB-IP Lite (CC BY 4.0).')}
+            {data.geo?.present ? t('Updated {ago}. Updated automatically every month.', { ago: ago(data.geo.updated) }) : t('Not downloaded yet: it is downloaded automatically once the server is online. Needed for region blocking and the attack map.')} {t('Data: DB-IP Lite (CC BY 4.0).')}
           </p>
         </div>
         <Button variant={data.geo?.present ? 'secondary' : 'primary'} icon={<Download className="size-4" />} onClick={() => run('post', '/waf/geoip')}>

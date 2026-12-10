@@ -113,6 +113,31 @@ func (s *Store) FailRunningJobs(ctx context.Context, serverID string, reason str
 	return err
 }
 
+// OpenJobsBefore returns a server's queued, running and paused jobs created before t.
+func (s *Store) OpenJobsBefore(ctx context.Context, serverID string, t int64) ([]*Job, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT id FROM jobs WHERE server_id=? AND status IN ('queued','running','paused') AND created_at < ?`, serverID, t)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	var out []*Job
+	for _, id := range ids {
+		if j, err := s.JobByID(ctx, id); err == nil {
+			out = append(out, j)
+		}
+	}
+	return out, nil
+}
+
 // ListJobs returns recent jobs; allowSites != nil restricts to jobs of those websites.
 func (s *Store) ListJobs(ctx context.Context, allowSites []string, siteID string, limit int) ([]*Job, error) {
 	q := `SELECT id, server_id, site_id, user_id, action, params, status, error, created_at, finished_at FROM jobs WHERE 1=1`

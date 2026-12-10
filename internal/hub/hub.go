@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -40,6 +41,7 @@ type agentConn struct {
 	send     chan []byte
 	cancel   context.CancelFunc
 	hello    protocol.Hello
+	since    int64 // unix time the connection opened
 }
 
 // Client is one browser WebSocket.
@@ -247,7 +249,7 @@ func (h *Hub) Kick(serverID string) {
 // ServeAgent runs the read/write loops of an authenticated agent connection.
 func (h *Hub) ServeAgent(ctx context.Context, conn *websocket.Conn, serverID string, ip string) {
 	ctx, cancel := context.WithCancel(ctx)
-	a := &agentConn{serverID: serverID, send: make(chan []byte, 32), cancel: cancel}
+	a := &agentConn{serverID: serverID, send: make(chan []byte, 32), cancel: cancel, since: time.Now().Unix()}
 	h.mu.Lock()
 	if old := h.agents[serverID]; old != nil {
 		old.cancel() // newest connection wins
@@ -332,6 +334,9 @@ func (h *Hub) handleAgent(ctx context.Context, a *agentConn, ip string, env prot
 			OSVersion: trunc(hello.OSVersion, 64), Arch: trunc(hello.Arch, 16), AgentVersion: trunc(hello.AgentVersion, 32),
 			IP: ip, CPUs: hello.CPUs, MemTotal: hello.MemTotal})
 		h.Broadcast(Event{Type: "server.online"})
+		if hello.ReportsJobs {
+			h.failLostJobs(ctx, id, a.since, hello.Jobs)
+		}
 		if h.OnConnect != nil {
 			go h.OnConnect(context.WithoutCancel(ctx), id)
 		}
@@ -533,4 +538,29 @@ func trunc(s string, n int) string {
 		return s[:n]
 	}
 	return s
+}
+
+// failLostJobs ends the server's open jobs that its agent no longer runs: a restart of the
+// agent or the controller cut them off. Jobs sent on this connection are not touched.
+func (h *Hub) failLostJobs(ctx context.Context, serverID string, since int64, running []string) {
+	open, err := h.store.OpenJobsBefore(ctx, serverID, since)
+	if err != nil {
+		return
+	}
+	const msg = "interrupted: the agent or the panel restarted while this job ran; run it again"
+	for _, j := range open {
+		if slices.Contains(running, j.ID) {
+			continue
+		}
+		if h.store.FinishJob(ctx, j.ID, false, msg) != nil {
+			continue
+		}
+		if j, err := h.store.JobByID(ctx, j.ID); err == nil {
+			if h.OnJobDone != nil {
+				h.OnJobDone(ctx, j, protocol.JobResult{OK: false, Error: msg})
+			}
+			j.Output = ""
+			h.Broadcast(JobEvent("job.done", j, j))
+		}
+	}
 }
