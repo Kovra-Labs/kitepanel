@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -32,22 +31,7 @@ func appDir(s spec.Site) string {
 }
 
 // runtimeBin returns the bin directory of the runtime a site uses.
-func runtimeBin(s spec.Site) string {
-	switch s.Type {
-	case "node":
-		return "/opt/kitepanel/runtimes/node/" + s.RuntimeVersion + "/bin"
-	case "go":
-		return "/opt/kitepanel/runtimes/go/" + s.RuntimeVersion + "/bin"
-	case "python":
-		m, _ := filepath.Glob("/opt/kitepanel/runtimes/python/cpython-" + s.RuntimeVersion + ".*/bin")
-		if len(m) > 0 {
-			sort.Strings(m)
-			return m[len(m)-1]
-		}
-		return "/opt/kitepanel/runtimes/python/cpython-" + s.RuntimeVersion + "/bin"
-	}
-	return ""
-}
+func runtimeBin(s spec.Site) string { return runtimeBinFor(spec.RuntimeApp[s.Type], s.RuntimeVersion) }
 
 // appEnv is the environment every app process (service and build) gets.
 func appEnv(s spec.Site) []string {

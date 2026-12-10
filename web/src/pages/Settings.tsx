@@ -4,7 +4,7 @@ import { api, errorMessage } from '../lib/api'
 import { useBranding } from '../lib/branding'
 import { useApi, useDocumentTitle } from '../lib/hooks'
 import { applyPrimary, contrast, DEFAULT_PRIMARY, PRESET_COLORS } from '../lib/theme'
-import type { Settings as SettingsMap } from '../lib/types'
+import type { Server, Settings as SettingsMap } from '../lib/types'
 import { Alert, Badge, Button, Card, Field, Input, Loading, Meter, PageHeader, Select, Textarea, useToast } from '../components/ui'
 import { useT } from '../lib/i18n'
 
@@ -30,6 +30,13 @@ function Section({ title, description, children, onSave, saving, dirty }: { titl
   )
 }
 
+const RUNTIMES = [
+  { key: 'runtime_php', app: 'php', name: 'PHP' },
+  { key: 'runtime_nodejs', app: 'nodejs', name: 'Node.js' },
+  { key: 'runtime_python', app: 'python', name: 'Python' },
+  { key: 'runtime_go', app: 'go', name: 'Go' },
+]
+
 export default function Settings() {
   const t = useT()
   const branding = useBranding()
@@ -38,6 +45,7 @@ export default function Settings() {
   const { data, loading, error, setData } = useApi<SettingsMap>('/settings')
   const [form, setForm] = useState<SettingsMap>({})
   const [saving, setSaving] = useState('')
+  const server = useApi<Server>('/server')
 
   useEffect(() => {
     if (data) setForm(data)
@@ -177,6 +185,35 @@ export default function Settings() {
               ))}
             </Select>
           </Field>
+        </div>
+      </Section>
+
+      <Section
+        title={t('Default runtimes')}
+        description={t('Versions the server terminal and server cron jobs use for php, node, python and go. A website terminal and its cron jobs always use the website\'s own version.')}
+        onSave={save('runtimes', RUNTIMES.map((r) => r.key))}
+        saving={saving === 'runtimes'}
+        dirty={dirty(RUNTIMES.map((r) => r.key))}
+      >
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          {RUNTIMES.map((r) => {
+            const installed = (server.data?.apps ?? []).filter((a) => a.id === r.app).map((a) => a.version)
+            const cur = form[r.key] ?? ''
+            const versions = cur && !installed.includes(cur) ? [...installed, cur] : installed
+            return (
+              <Field key={r.key} label={r.name} htmlFor={`s-${r.key}`}>
+                <Select id={`s-${r.key}`} value={cur} onChange={(e) => set(r.key, e.target.value)}>
+                  <option value="">{t('System default')}</option>
+                  {versions.map((v) => (
+                    <option key={v} value={v}>
+                      {r.name} {v}
+                      {installed.includes(v) ? '' : t(' (not installed)')}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )
+          })}
         </div>
       </Section>
 

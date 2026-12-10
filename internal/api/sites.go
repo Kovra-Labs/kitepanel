@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -316,6 +317,7 @@ func (s *Server) updateSite(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 422, errComposeGone)
 		return
 	}
+	runtimeBefore := s.runtimesFor(x)
 	x.Aliases, x.Type, x.Preset, x.PHPVersion, x.ProxyURL = in.Aliases, in.Type, in.Preset, in.PHPVersion, in.ProxyURL
 	x.SSL, x.ForceHTTPS, x.Enabled, x.UploadMB, x.CategoryID, x.Note = in.SSL, in.ForceHTTPS, in.Enabled, in.UploadMB, in.CategoryID, strings.TrimSpace(in.Note)
 	x.RuntimeVersion, x.AppPort, x.AppCommand, x.AppBuild, x.Env = in.RuntimeVersion, in.AppPort, in.AppCommand, in.AppBuild, in.Env
@@ -356,6 +358,11 @@ func (s *Server) updateSite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, "site.updated", x.Domain)
+	if !maps.Equal(runtimeBefore, s.runtimesFor(x)) { // its cron jobs follow the new version
+		if crons, err := s.store.ListCrons(r.Context(), []string{x.ID}); err == nil && len(crons) > 0 {
+			s.syncCron(r.Context(), actorID(r))
+		}
+	}
 	if dockerChanged {
 		s.audit(r, map[bool]string{true: "site.docker_access_on", false: "site.docker_access_off"}[x.DockerAccess], x.Domain)
 	}

@@ -184,6 +184,8 @@ type TermOpen struct {
 	Rows    int    `json:"rows"`
 	Dir     string `json:"dir,omitempty"`  // start folder (absolute); default: the user's home
 	RunAs   string `json:"user,omitempty"` // a website user (kpN) instead of root
+	// Runtime (php, nodejs, python, go) → version put first in the shell's PATH.
+	Runtimes map[string]string `json:"runtimes,omitempty"`
 }
 
 type TermData struct {

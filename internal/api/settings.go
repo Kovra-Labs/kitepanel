@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/kitepanel/kitepanel/internal/hub"
 	"github.com/kitepanel/kitepanel/internal/secure"
+	"github.com/kitepanel/kitepanel/internal/spec"
 	"github.com/kitepanel/kitepanel/internal/store"
 	"github.com/kitepanel/kitepanel/internal/updater"
 )
@@ -30,6 +32,30 @@ var defaultSettings = map[string]string{
 	"app_auto_update":        "off", // off | patch
 	"auto_update_hour":       "3",
 	"metrics_retention_days": "30",
+	// Runtime versions for the server terminal and root cron jobs; "" = the system's own.
+	"runtime_php":    "",
+	"runtime_nodejs": "",
+	"runtime_python": "",
+	"runtime_go":     "",
+}
+
+// defaultRuntimes are the runtime versions chosen in Settings.
+func (s *Server) defaultRuntimes() spec.Runtimes {
+	out := spec.Runtimes{}
+	for _, k := range spec.RuntimeKinds {
+		if v := s.settings.Get("runtime_" + k); v != "" {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// runtimesFor is what a shell in a website gets: its own runtime, else the defaults.
+func (s *Server) runtimesFor(x *store.Site) spec.Runtimes {
+	if x == nil {
+		return s.defaultRuntimes()
+	}
+	return (&spec.Site{Type: x.Type, PHPVersion: x.PHPVersion, RuntimeVersion: x.RuntimeVersion}).Runtimes(s.defaultRuntimes())
 }
 
 type settingsCache struct {
@@ -119,6 +145,9 @@ func validateSetting(k, v string) bool {
 	case "metrics_retention_days":
 		return intIn(v, 1, 365)
 	}
+	if kind, ok := strings.CutPrefix(k, "runtime_"); ok {
+		return v == "" || spec.Runtimes{kind: v}.Validate() == nil
+	}
 	return false
 }
 
@@ -165,6 +194,9 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		keys = append(keys, k)
 	}
 	s.audit(r, "settings.updated", strings.Join(keys, ","))
+	if slices.ContainsFunc(keys, func(k string) bool { return strings.HasPrefix(k, "runtime_") }) {
+		s.syncCron(r.Context(), actorID(r)) // root cron jobs use the defaults
+	}
 	writeJSON(w, 200, s.settings.All())
 }
 

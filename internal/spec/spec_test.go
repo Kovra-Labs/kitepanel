@@ -167,3 +167,23 @@ func TestErrorPagesValidate(t *testing.T) {
 		t.Fatal("default page is not neutral")
 	}
 }
+
+func TestSiteRuntimes(t *testing.T) {
+	def := Runtimes{"php": "8.3", "nodejs": "22"}
+	php := (&Site{Type: "php", PHPVersion: "8.1"}).Runtimes(def)
+	if php["php"] != "8.1" || php["nodejs"] != "22" || def["php"] != "8.3" {
+		t.Fatalf("php site: %v (defaults %v)", php, def)
+	}
+	node := (&Site{Type: "node", RuntimeVersion: "24"}).Runtimes(def)
+	if node["nodejs"] != "24" || node["php"] != "8.3" {
+		t.Fatalf("node site: %v", node)
+	}
+	if st := (&Site{Type: "static"}).Runtimes(nil); len(st) != 0 {
+		t.Fatalf("static site: %v", st)
+	}
+	for _, bad := range []Runtimes{{"php": "7.4"}, {"ruby": "3.3"}, {"nodejs": "22; rm -rf /"}} {
+		if bad.Validate() == nil {
+			t.Errorf("accepted %v", bad)
+		}
+	}
+}

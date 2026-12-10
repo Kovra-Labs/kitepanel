@@ -71,6 +71,9 @@ func (t *Terminals) Open(o protocol.TermOpen, onOut func([]byte), onExit func())
 	if !sessionRe.MatchString(session) {
 		return errors.New("invalid session")
 	}
+	if spec.Runtimes(o.Runtimes).Validate() != nil {
+		return errors.New("invalid runtime version")
+	}
 	cred, home, name, err := termUser(o.RunAs)
 	if err != nil {
 		return err
@@ -110,7 +113,10 @@ func (t *Terminals) Open(o protocol.TermOpen, onOut func([]byte), onExit func())
 	cmd := exec.Command(shell, "-l")
 	cmd.Dir = dir
 	cmd.Env = []string{"TERM=xterm-256color", "COLORTERM=truecolor", "LANG=C.UTF-8", "HOME=" + home, "USER=" + name, "LOGNAME=" + name,
-		"SHELL=" + shell, "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/kitepanel/bin"}
+		"SHELL=" + shell}
+	path := runtimePath(o.Runtimes)
+	cmd.Env = append(cmd.Env, "PATH="+path, "KITEPANEL_PATH="+path)
+	ensureProfilePath()
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = s, s, s
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0, Credential: cred}
 	if cred != nil {

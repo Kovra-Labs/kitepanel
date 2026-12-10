@@ -9,6 +9,16 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.18.0] - 2026-12-10
+
+### Added
+- **Per-website runtime versions in the terminal and cron**: a website's terminal and its cron jobs now use the website's own version. `php` (and `composer`, `phpize`, …) is that website's PHP version; for Node.js, Python and Go websites, `node`/`npm`, `python`/`pip` and `go` are the website's version. Websites with different versions no longer share the server-wide `php`.
+- **Settings > Default runtimes**: choose the PHP, Node.js, Python and Go version that the server terminal and server (root) cron jobs use, and that a website uses for the runtimes it does not pin itself. "System default" keeps today's behaviour.
+- Changing a website's PHP or runtime version, or a default runtime, updates the cron schedule so scheduled jobs use the new version.
+
+### Fixed
+- On Debian, a terminal's login shell reset `PATH`, losing `/opt/kitepanel/bin`. The agent now installs `/etc/profile.d/kitepanel-path.sh`, which only restores the PATH a panel terminal was opened with.
+
 ## [0.17.0] - 2026-12-10
 
 ### Added

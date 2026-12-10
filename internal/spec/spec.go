@@ -294,6 +294,36 @@ func (s *Site) Validate() error {
 // RuntimeApp maps a website type to the App Store runtime it needs.
 var RuntimeApp = map[string]string{"node": "nodejs", "python": "python", "go": "go"}
 
+// RuntimeKinds are the App Store runtimes a shell can be pinned to, in PATH order.
+var RuntimeKinds = []string{"php", "nodejs", "python", "go"}
+
+// Runtimes maps a runtime (RuntimeKinds) to the version terminals and cron jobs use.
+type Runtimes map[string]string
+
+func (r Runtimes) Validate() error {
+	for k, v := range r {
+		if !slices.Contains(RuntimeKinds, k) || !slices.Contains(catalog.Default.App(k).Versions, v) {
+			return errors.New("invalid runtime version")
+		}
+	}
+	return nil
+}
+
+// Runtimes returns defaults with the website's own runtime version in place of the default.
+func (s *Site) Runtimes(defaults Runtimes) Runtimes {
+	out := Runtimes{}
+	for k, v := range defaults {
+		out[k] = v
+	}
+	switch {
+	case s.Type == "php" && s.PHPVersion != "":
+		out["php"] = s.PHPVersion
+	case s.IsApp() && s.RuntimeVersion != "":
+		out[RuntimeApp[s.Type]] = s.RuntimeVersion
+	}
+	return out
+}
+
 // IsApp reports whether the site runs its own process (Node.js, Python, Go).
 func (s *Site) IsApp() bool { return RuntimeApp[s.Type] != "" }
 
@@ -432,6 +462,8 @@ type Cron struct {
 	Schedule   string `json:"schedule"`
 	Command    string `json:"command"`
 	Enabled    bool   `json:"enabled"`
+	// Runtime versions the job's PATH points to (the website's own, else the server defaults).
+	Runtimes Runtimes `json:"runtimes,omitempty"`
 }
 
 var cronMacros = []string{"@reboot", "@yearly", "@annually", "@monthly", "@weekly", "@daily", "@midnight", "@hourly"}
@@ -470,7 +502,7 @@ func (c *Cron) Validate() error {
 	if c.SiteID != "" && (!ValidID(c.SiteID) || !ValidDomain(c.SiteDomain) || !ValidSysUser(c.SiteUser)) {
 		return errors.New("invalid website for cron")
 	}
-	return nil
+	return c.Runtimes.Validate()
 }
 
 // RunAs is the Linux user a cron job runs as.

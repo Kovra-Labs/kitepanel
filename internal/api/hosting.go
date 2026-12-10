@@ -333,7 +333,7 @@ func (s *Server) runCron(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	job, err := s.queueJob(r.Context(), actorID(r), c.SiteID, spec.ActionCronRun, "Run cron job "+c.Name, c.ID, cronSpec(c))
+	job, err := s.queueJob(r.Context(), actorID(r), c.SiteID, spec.ActionCronRun, "Run cron job "+c.Name, c.ID, cronSpec(c, s.cronRuntimes(r.Context(), c, nil)))
 	if err != nil {
 		jobErr(w, r, err)
 		return
@@ -342,12 +342,28 @@ func (s *Server) runCron(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 202, job)
 }
 
-func cronSpec(c *store.Cron) spec.Cron {
-	sc := spec.Cron{ID: c.ID, Schedule: c.Schedule, Command: c.Command, Enabled: c.Enabled, SiteDomain: c.SiteDomain, SiteUser: c.SiteUser, SiteFlat: c.SiteFlat}
+func cronSpec(c *store.Cron, rt spec.Runtimes) spec.Cron {
+	sc := spec.Cron{ID: c.ID, Schedule: c.Schedule, Command: c.Command, Enabled: c.Enabled, SiteDomain: c.SiteDomain, SiteUser: c.SiteUser, SiteFlat: c.SiteFlat, Runtimes: rt}
 	if c.SiteID != nil {
 		sc.SiteID = *c.SiteID
 	}
 	return sc
+}
+
+// cronRuntimes are the runtime versions of a job: its website's, or the defaults for root
+// jobs. sites, when given, saves a lookup per job.
+func (s *Server) cronRuntimes(ctx context.Context, c *store.Cron, sites map[string]*store.Site) spec.Runtimes {
+	if c.SiteID == nil {
+		return s.runtimesFor(nil)
+	}
+	x := sites[*c.SiteID]
+	if x == nil {
+		var err error
+		if x, err = s.store.SiteByID(ctx, *c.SiteID); err != nil {
+			return s.runtimesFor(nil)
+		}
+	}
+	return s.runtimesFor(x)
 }
 
 // syncCron pushes the full list to the agent, which rewrites /etc/cron.d/kitepanel.
@@ -358,9 +374,15 @@ func (s *Server) syncCron(ctx context.Context, userID *string) {
 		slog.Error("list crons", "err", err)
 		return
 	}
+	sites := map[string]*store.Site{}
+	if all, err := s.store.ListSites(ctx, nil); err == nil {
+		for _, x := range all {
+			sites[x.ID] = x
+		}
+	}
 	entries := make([]spec.Cron, 0, len(list))
 	for _, c := range list {
-		entries = append(entries, cronSpec(c))
+		entries = append(entries, cronSpec(c, s.cronRuntimes(ctx, c, sites)))
 	}
 	if _, err := s.queueJob(context.WithoutCancel(ctx), userID, nil, spec.ActionCronSync, "Update cron schedule", "", spec.CronSync{Entries: entries}); err != nil {
 		s.cronDirty.Store(true)
@@ -385,7 +407,7 @@ func (s *Server) terminalTarget(r *http.Request) (protocol.TermOpen, string, err
 		if err != nil {
 			return protocol.TermOpen{}, "", errors.New("website not found")
 		}
-		o := protocol.TermOpen{Dir: spec.SiteBase(x.Domain)}
+		o := protocol.TermOpen{Dir: spec.SiteBase(x.Domain), Runtimes: s.runtimesFor(x)}
 		if sub := strings.Trim(q.Get("sub"), "/"); sub != "" {
 			if path.Clean("/"+sub) != "/"+sub || strings.ContainsAny(sub, "\x00\n") || len(sub) > 4096 {
 				return protocol.TermOpen{}, "", errors.New("invalid folder")
@@ -403,9 +425,9 @@ func (s *Server) terminalTarget(r *http.Request) (protocol.TermOpen, string, err
 		if !strings.HasPrefix(p, "/") || path.Clean(p) != p || len(p) > 4096 || strings.ContainsAny(p, "\x00\n") {
 			return protocol.TermOpen{}, "", errors.New("invalid folder")
 		}
-		return protocol.TermOpen{Dir: p}, p, nil
+		return protocol.TermOpen{Dir: p, Runtimes: s.runtimesFor(nil)}, p, nil
 	}
-	return protocol.TermOpen{}, "", nil
+	return protocol.TermOpen{Runtimes: s.runtimesFor(nil)}, "", nil
 }
 
 func (s *Server) terminalWS(w http.ResponseWriter, r *http.Request) {

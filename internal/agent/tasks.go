@@ -432,6 +432,18 @@ func redactPassword(sql string) string {
 
 const cronFile = "/etc/cron.d/kitepanel"
 
+// cronPath is runtimePath; tests replace it.
+var cronPath = runtimePath
+
+// cronScript is the shell line of a job: its runtimes' PATH, its folder, then the command.
+func cronScript(c spec.Cron, dir string) string {
+	script := "cd " + dir + " && ( " + c.Command + " )"
+	if len(c.Runtimes) > 0 {
+		script = "PATH=" + cronPath(c.Runtimes) + "; export PATH; " + script
+	}
+	return script
+}
+
 // RenderCron builds the /etc/cron.d file for validated entries.
 func RenderCron(entries []spec.Cron) string {
 	var b strings.Builder
@@ -446,8 +458,8 @@ func RenderCron(entries []spec.Cron) string {
 			dir = spec.SiteBase(c.SiteDomain)
 		}
 		// cron treats % as newline unless escaped.
-		cmd := strings.ReplaceAll(c.Command, "%", `\%`)
-		fmt.Fprintf(&b, "# job %s\n%s %s cd %s && ( %s ) >> %s 2>&1\n", c.ID, c.Schedule, c.RunAs(), dir, cmd, c.LogPath())
+		cmd := strings.ReplaceAll(cronScript(c, dir), "%", `\%`)
+		fmt.Fprintf(&b, "# job %s\n%s %s %s >> %s 2>&1\n", c.ID, c.Schedule, c.RunAs(), cmd, c.LogPath())
 	}
 	return b.String()
 }
@@ -505,7 +517,7 @@ func (e *Executor) CronRun(ctx context.Context, c spec.Cron) error {
 	if c.SiteID != "" {
 		dir = spec.SiteBase(c.SiteDomain)
 	}
-	script := "cd " + dir + " && " + c.Command
+	script := cronScript(c, dir)
 	if c.SiteID != "" {
 		return e.cmd(ctx, "runuser", "-u", c.RunAs(), "--", "/bin/sh", "-c", script)
 	}

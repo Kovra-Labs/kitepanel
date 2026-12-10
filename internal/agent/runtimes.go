@@ -1,0 +1,119 @@
+package agent
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+
+	"github.com/kitepanel/kitepanel/internal/spec"
+)
+
+// runtimeRoot holds KitePanel's runtimes and the PHP command folders (a variable for tests).
+var runtimeRoot = "/opt/kitepanel/runtimes"
+
+// phpBinRoot is where Debian/Ubuntu put php8.x, phpize8.x, … (a variable for tests).
+var phpBinRoot = "/usr/bin"
+
+// systemPath comes after the chosen runtimes.
+const systemPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/kitepanel/bin"
+
+// runtimeBinFor returns the bin folder of a runtime version (it may not exist).
+func runtimeBinFor(kind, version string) string {
+	switch kind {
+	case "nodejs":
+		return runtimeRoot + "/node/" + version + "/bin"
+	case "go":
+		return runtimeRoot + "/go/" + version + "/bin"
+	case "python":
+		m, _ := filepath.Glob(runtimeRoot + "/python/cpython-" + version + ".*/bin")
+		if len(m) > 0 {
+			sort.Strings(m)
+			return m[len(m)-1]
+		}
+		return runtimeRoot + "/python/cpython-" + version + "/bin"
+	case "php":
+		return runtimeRoot + "/php/" + version + "/bin"
+	}
+	return ""
+}
+
+// phpCommands are linked without their version suffix, so `php` (and composer, which
+// runs `env php`) uses the chosen version.
+var phpCommands = []string{"php", "phpize", "php-config", "phar", "phar.phar"}
+
+// ensurePHPBin keeps a folder of plain-named links to one installed PHP version's commands.
+func ensurePHPBin(version string) (string, bool) {
+	if _, err := os.Stat(phpBinRoot + "/php" + version); err != nil {
+		return "", false
+	}
+	dir := runtimeBinFor("php", version)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", false
+	}
+	for _, c := range phpCommands {
+		target, link := phpBinRoot+"/"+c+version, dir+"/"+c
+		if _, err := os.Stat(target); err != nil {
+			_ = os.Remove(link)
+			continue
+		}
+		if cur, err := os.Readlink(link); err == nil && cur == target {
+			continue
+		}
+		tmp := link + ".tmp"
+		_ = os.Remove(tmp)
+		if os.Symlink(target, tmp) != nil || os.Rename(tmp, link) != nil {
+			_ = os.Remove(tmp)
+		}
+	}
+	return dir, true
+}
+
+// runtimePath builds a PATH with the chosen runtimes first; versions that are not
+// installed (or invalid) are left out, so the system's own command is used instead.
+func runtimePath(rt map[string]string) string {
+	var dirs []string
+	for _, kind := range spec.RuntimeKinds {
+		v := rt[kind]
+		if v == "" || spec.Runtimes(map[string]string{kind: v}).Validate() != nil {
+			continue
+		}
+		if kind == "php" {
+			if d, ok := ensurePHPBin(v); ok && safeDirRe.MatchString(d) {
+				dirs = append(dirs, d)
+			}
+			continue
+		}
+		if d := runtimeBinFor(kind, v); dirExists(d) {
+			dirs = append(dirs, d)
+		}
+	}
+	return strings.Join(append(dirs, systemPath), ":")
+}
+
+// safeDirRe keeps PATH safe to put unquoted in a cron line.
+var safeDirRe = regexp.MustCompile(`^/[A-Za-z0-9._/-]+$`)
+
+func dirExists(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && st.IsDir() && safeDirRe.MatchString(p)
+}
+
+// profilePath restores the PATH a panel terminal was opened with: Debian's /etc/profile
+// resets PATH in login shells, and profile.d scripts run after that.
+var profilePath = "/etc/profile.d/kitepanel-path.sh"
+
+const profileScript = `# Managed by KitePanel: a panel terminal keeps the runtime versions it was opened with.
+if [ -n "${KITEPANEL_PATH:-}" ]; then PATH="$KITEPANEL_PATH"; export PATH; fi
+`
+
+func ensureProfilePath() {
+	if b, err := os.ReadFile(profilePath); err == nil && string(b) == profileScript {
+		return
+	}
+	tmp := profilePath + ".tmp"
+	if os.WriteFile(tmp, []byte(profileScript), 0o644) == nil {
+		_ = os.Rename(tmp, profilePath)
+	}
+}

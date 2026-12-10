@@ -18,6 +18,8 @@ func TestValidateSetting(t *testing.T) {
 		{"ip_whitelist", "10.0.0.0/8,1.2.3.4"}: true, {"ip_whitelist", "nope"}: false,
 		{"session_hours", "0"}: false, {"session_hours", "24"}: true,
 		{"panel_name", "<script>"}: false, {"panel_name", "My Panel"}: false, {"unknown", "x"}: false,
+		{"runtime_php", ""}: true, {"runtime_php", "8.1"}: true, {"runtime_php", "7.4"}: false, {"runtime_nodejs", "22"}: true,
+		{"runtime_go", "1.26"}: true, {"runtime_python", "3.12; id"}: false, {"runtime_ruby", "3.3"}: false,
 	}
 	for kv, ok := range cases {
 		if validateSetting(kv[0], kv[1]) != ok {
