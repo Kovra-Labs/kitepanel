@@ -9,6 +9,14 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.17.0] - 2026-12-10
+
+### Added
+- **App Store shows which versions this server can install**: the install dialog asks the agent, which checks the server's package repositories and those the install would add (for example the Ondřej Surý PHP repository). Versions that are not built for the server's OS release are greyed out as "not available for this OS". Applies to apps with one package per version (PHP, PostgreSQL); the answer is cached for 30 minutes.
+
+### Fixed
+- Installing a version no repository offers (for example PHP 8.6, or any PHP but 8.5, on Ubuntu 26.04 while the PPA has no builds for it yet) now stops before `apt-get install` with one clear message, instead of a "Unable to locate package" error per package. A missing extension is named, so it can be deselected. The repository added by the failed install is removed again, as before.
+
 ## [0.16.0] - 2026-12-09
 
 ### Added

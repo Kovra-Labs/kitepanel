@@ -35,13 +35,22 @@ function InstallModal({
   // A string key keeps the set stable across realtime refreshes, so the chosen version is not reset.
   const installedKey = (server?.apps ?? []).filter((a) => a.id === app?.id).map((a) => a.version).sort().join('\n')
   const installed = useMemo(() => new Set(installedKey ? installedKey.split('\n') : []), [installedKey])
+  // Versions the server's OS has no packages for; empty while checking or if the check fails.
+  const avail = useApi<{ unavailable: string[] }>(app && server?.online ? `/apps/${encodeURIComponent(app.id)}/availability` : null)
+  const unavailableKey = (avail.data?.unavailable ?? []).join('\n')
+  const unavailable = useMemo(() => new Set(unavailableKey ? unavailableKey.split('\n') : []), [unavailableKey])
 
   useEffect(() => {
     if (!app) return
-    setVersion(app.versions.find((v) => !installed.has(v)) ?? app.versions[0])
     setOptions((app.options ?? []).filter((o) => o.default).map((o) => o.id))
     setError('')
-  }, [app, installed])
+  }, [app])
+
+  useEffect(() => {
+    if (!app) return
+    const ok = (v: string) => !installed.has(v) && !unavailable.has(v)
+    setVersion((cur) => (cur && app.versions.includes(cur) && ok(cur) ? cur : (app.versions.find(ok) ?? app.versions[0])))
+  }, [app, installed, unavailable])
 
   if (!app) return null
   const up = catalog.upstream[app.id] ?? {}
@@ -74,7 +83,7 @@ function InstallModal({
           <Button variant="secondary" onClick={onClose}>
             {t('Cancel')}
           </Button>
-          <Button loading={busy} disabled={!server?.online || installed.has(version) || conflicts.length > 0 || missing.length > 0} onClick={submit}>
+          <Button loading={busy} disabled={!server?.online || installed.has(version) || unavailable.has(version) || conflicts.length > 0 || missing.length > 0} onClick={submit}>
             {t('Install')}
           </Button>
         </>
@@ -88,15 +97,22 @@ function InstallModal({
         <Field label={t('Version')} htmlFor="app-version">
           <Select id="app-version" value={version} onChange={(e) => setVersion(e.target.value)}>
             {app.versions.map((v) => (
-              <option key={v} value={v} disabled={installed.has(v)}>
+              <option key={v} value={v} disabled={installed.has(v) || unavailable.has(v)}>
                 {v}
                 {up[v] ? t(' - latest {latest}', { latest: up[v].latest }) : ''}
                 {up[v]?.eol ? t(' (end of life)') : ''}
                 {installed.has(v) ? t(' (installed)') : ''}
+                {unavailable.has(v) && !installed.has(v) ? t(' (not available for this OS)') : ''}
               </option>
             ))}
           </Select>
         </Field>
+        {avail.loading && <p className="text-xs text-muted">{t('Checking which versions this server can install…')}</p>}
+        {unavailable.size > 0 && (
+          <p className="text-xs text-muted">
+            {t('Not offered for {os} by the package repositories yet: {v1}.', { os: server?.os_version ? `${server.os} ${server.os_version}` : (server?.os ?? ''), v1: app.versions.filter((v) => unavailable.has(v)).join(', ') })}
+          </p>
+        )}
         {up[version]?.eol && <Alert tone="warn">{t('This branch no longer receives security updates upstream. Prefer a supported version.')}</Alert>}
         {app.options && app.options.length > 0 && (
           <fieldset>
@@ -289,6 +305,7 @@ export default function AppStore() {
       )}
       {installing && (
         <InstallModal
+          key={installing?.id}
           app={installing}
           server={live}
           catalog={cat}

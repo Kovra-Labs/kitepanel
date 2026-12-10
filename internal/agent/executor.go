@@ -190,6 +190,9 @@ func (e *Executor) step(ctx context.Context, app *catalog.App, env catalog.Env, 
 		}
 		switch s.Op {
 		case "apt_install":
+			if err := e.checkInstallable(ctx, app, env, pkgs); err != nil {
+				return err
+			}
 			return e.cmd(ctx, "apt-get", append([]string{"install", "-y", "--no-install-recommends"}, pkgs...)...)
 		case "apt_upgrade":
 			return e.cmd(ctx, "apt-get", append([]string{"install", "-y", "--only-upgrade"}, pkgs...)...)

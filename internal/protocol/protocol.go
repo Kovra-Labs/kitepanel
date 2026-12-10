@@ -152,11 +152,12 @@ const (
 	ReqSecurityBan      = "security.ban"
 	ReqSecurityUnban    = "security.unban"
 
-	ReqAppFile      = "app.file"     // read a catalog-listed config file
-	ReqSiteStats    = "site.stats"   // request statistics from a website's access log
-	ReqSiteTraffic  = "site.traffic" // 24h request counts for many websites at once
-	ReqBackupList   = "backup.list"
-	ReqBackupDelete = "backup.delete"
+	ReqAppFile         = "app.file"         // read a catalog-listed config file
+	ReqAppAvailability = "app.availability" // versions of an app this host cannot install
+	ReqSiteStats       = "site.stats"       // request statistics from a website's access log
+	ReqSiteTraffic     = "site.traffic"     // 24h request counts for many websites at once
+	ReqBackupList      = "backup.list"
+	ReqBackupDelete    = "backup.delete"
 
 	ReqWAFStats = "waf.stats"
 	ReqWAFUnban = "waf.unban"

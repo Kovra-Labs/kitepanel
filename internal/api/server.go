@@ -191,6 +191,7 @@ func (s *Server) Handler() http.Handler {
 	p("POST /api/apps/refresh", auth.PermAppsManage, s.refreshVersions)
 	p("POST /api/apps/action", auth.PermAppsManage, s.runAppAction)
 	p("POST /api/apps/service", auth.PermAppsManage, s.appService)
+	p("GET /api/apps/{app}/availability", auth.PermAppsManage, s.appAvailability)
 	p("GET /api/apps/{app}/{version}/config", auth.PermAppsManage, s.getAppConfig)
 	p("PUT /api/apps/{app}/{version}/config", auth.PermAppsManage, s.putAppConfig)
 	p("GET /api/apps/{app}/{version}/files", auth.PermAppsManage, s.appFiles)

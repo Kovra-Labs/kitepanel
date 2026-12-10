@@ -186,6 +186,18 @@ func (s *Server) autoUpdateApps(ctx context.Context) {
 	}
 }
 
+// appAvailability asks the agent which versions of an app its OS cannot install.
+func (s *Server) appAvailability(w http.ResponseWriter, r *http.Request) {
+	app := catalog.Default.App(r.PathValue("app"))
+	if app == nil {
+		writeErr(w, 404, "app not found")
+		return
+	}
+	if data, ok := s.fileCall(w, r, protocol.ReqAppAvailability, map[string]any{"app": app.ID}); ok {
+		writeRaw(w, data)
+	}
+}
+
 // App settings and service control
 
 func (s *Server) installedApp(w http.ResponseWriter, r *http.Request, appID, version string) (*catalog.App, bool) {
