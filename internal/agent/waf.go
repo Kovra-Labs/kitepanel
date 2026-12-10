@@ -561,7 +561,7 @@ func computeWAFStats(q wafStatsReq, now time.Time) *WAFStats {
 	rules, sites, ips, countries := map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}
 	for _, d := range q.Sites {
 		dir := spec.SiteLogRoot + "/" + d
-		lines := 0
+		lines, recent := 0, 0
 		_, _ = scanBack(dir+"/access.log", 0, func(line []byte, _ int64) bool {
 			if lines++; lines > maxCountLines {
 				st.Approx = true
@@ -598,7 +598,8 @@ func computeWAFStats(q wafStatsReq, now time.Time) *WAFStats {
 					countries[cc]++
 				}
 			}
-			if len(st.Recent) < 100 {
+			if recent < 50 {
+				recent++
 				st.Recent = append(st.Recent, wafEvent{LogEntry: ev, Site: d, Country: cc})
 			}
 			return true
@@ -620,8 +621,144 @@ func finishStats(st *WAFStats, rules, sites, ips, countries map[string]int) {
 	st.Bans = wafBans.list()
 }
 
+// --- event list: filtered and paged on the agent, newest first ---
+
+const (
+	maxEventPage  = 100
+	maxEventsSeek = 10_000 // deepest event a page may reach
+)
+
+type wafEventsReq struct {
+	Hours int      `json:"hours"`
+	Sites []string `json:"sites"`
+	Rule  string   `json:"rule"`
+	Q     string   `json:"q"`
+	Page  int      `json:"page"`
+	Per   int      `json:"per_page"`
+}
+
+type WAFEvents struct {
+	Events []wafEvent `json:"events"`
+	Total  int        `json:"total"`
+	Page   int        `json:"page"`
+	Per    int        `json:"per_page"`
+	Approx bool       `json:"approx"`
+}
+
+func (q *wafEventsReq) normalize() error {
+	if q.Hours != 1 && q.Hours != 24 && q.Hours != 168 && q.Hours != 720 {
+		q.Hours = 24
+	}
+	if q.Per < 1 || q.Per > maxEventPage {
+		q.Per = 50
+	}
+	q.Page = max(q.Page, 1)
+	if (q.Page-1)*q.Per >= maxEventsSeek {
+		q.Page = (maxEventsSeek-1)/q.Per + 1
+	}
+	if len(q.Rule) > 32 || len(q.Q) > 200 {
+		return userErr("filter too long")
+	}
+	q.Q = strings.ToLower(strings.TrimSpace(q.Q))
+	for _, d := range q.Sites {
+		if !spec.ValidDomain(d) {
+			return userErr("invalid website")
+		}
+	}
+	return nil
+}
+
+func (q *wafEventsReq) match(e wafEvent) bool {
+	if q.Rule != "" && e.Result != q.Rule {
+		return false
+	}
+	if q.Q == "" {
+		return true
+	}
+	for _, v := range []string{e.IP, e.Path, e.Site, e.UA, e.Country} {
+		if strings.Contains(strings.ToLower(v), q.Q) {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *RPC) wafEvents(_ context.Context, req protocol.Request) (any, error) {
+	var q wafEventsReq
+	if err := params(req, &q); err != nil {
+		return nil, err
+	}
+	if err := q.normalize(); err != nil {
+		return nil, err
+	}
+	if r.DryRun {
+		_, evs := fakeWAFData(wafStatsReq{Hours: q.Hours, Sites: q.Sites})
+		return pageWAFEvents(q, evs, false), nil
+	}
+	return computeWAFEvents(q, time.Now()), nil
+}
+
+// computeWAFEvents counts every match but keeps only the newest page*per of each site.
+func computeWAFEvents(q wafEventsReq, now time.Time) *WAFEvents {
+	since := now.Unix() - int64(q.Hours)*3600
+	keep := q.Page * q.Per
+	geo := geoDB.load()
+	var all []wafEvent
+	total, approx := 0, false
+	for _, d := range q.Sites {
+		kept, lines := 0, 0
+		_, _ = scanBack(spec.SiteLogRoot+"/"+d+"/waf.log", 0, func(line []byte, _ int64) bool {
+			if lines++; lines > maxCountLines {
+				approx = true
+				return false
+			}
+			ev := parseWAFLine(line)
+			if ev.Time < since {
+				return ev.Time == 0
+			}
+			e := wafEvent{LogEntry: ev, Site: d}
+			if geo {
+				e.Country = geoDB.country(ev.IP)
+			}
+			if !q.match(e) {
+				return true
+			}
+			total++
+			if kept < keep {
+				kept++
+				all = append(all, e)
+			}
+			return true
+		})
+	}
+	out := pageWAFEvents(q, all, approx)
+	out.Total = max(out.Total, total)
+	return out
+}
+
+func pageWAFEvents(q wafEventsReq, evs []wafEvent, approx bool) *WAFEvents {
+	m := evs[:0:0]
+	for _, e := range evs {
+		if q.match(e) {
+			m = append(m, e)
+		}
+	}
+	sort.SliceStable(m, func(i, j int) bool { return m[i].Time > m[j].Time })
+	out := &WAFEvents{Total: len(m), Page: q.Page, Per: q.Per, Approx: approx, Events: []wafEvent{}}
+	if from := (q.Page - 1) * q.Per; from < len(m) {
+		out.Events = m[from:min(from+q.Per, len(m))]
+	}
+	return out
+}
+
 // fakeWAFStats gives the dry-run UI believable, clearly synthetic numbers.
 func fakeWAFStats(q wafStatsReq) *WAFStats {
+	st, _ := fakeWAFData(q)
+	return st
+}
+
+// fakeWAFData also returns every synthetic event, before the stats keep the latest 50.
+func fakeWAFData(q wafStatsReq) (*WAFStats, []wafEvent) {
 	now := time.Now()
 	st := newStats(q, now)
 	st.Geo = true
@@ -672,7 +809,7 @@ func fakeWAFStats(q wafStatsReq) *WAFStats {
 			if t > now.Unix() {
 				t = now.Unix()
 			}
-			if len(st.Recent) < 400 {
+			if len(st.Recent) < 2000 {
 				status := 403
 				if rule == "cc" {
 					status = 429
@@ -681,6 +818,7 @@ func fakeWAFStats(q wafStatsReq) *WAFStats {
 			}
 		}
 	}
+	all := slices.Clone(st.Recent)
 	finishStats(st, rules, sites, ips, countries)
 	for i := range st.IPs {
 		st.IPs[i].Country = poolCC[slices.Index(pool, st.IPs[i].Key)]
@@ -688,7 +826,7 @@ func fakeWAFStats(q wafStatsReq) *WAFStats {
 	if len(st.Bans) == 0 {
 		st.Bans = []WAFBan{{IP: pool[0], Until: now.Add(37 * time.Minute).Unix(), Hits: 212, Site: domains[0]}}
 	}
-	return st
+	return st, all
 }
 
 // --- auto-ban: watches waf.log and bans IPs that keep getting blocked ---

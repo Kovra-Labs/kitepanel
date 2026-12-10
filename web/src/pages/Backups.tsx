@@ -6,7 +6,7 @@ import { useApi, useDocumentTitle } from '../lib/hooks'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import { ago, bytes, dateTime } from '../lib/format'
 import type { Job } from '../lib/types'
-import { JobLogModal } from '../components/jobs'
+import { JobProgress } from '../components/jobs'
 import { ActionMenu, Alert, Badge, Button, Card, Checkbox, ConfirmModal, EmptyState, Field, Input, Loading, Modal, PageHeader, Select, Table, Tabs, useToast } from '../components/ui'
 import { tt, useT } from '../lib/i18n'
 import { rowProps } from '../components/datatable'
@@ -667,7 +667,7 @@ export default function Backups() {
           }}
         />
       )}
-      <JobLogModal jobId={jobId} onClose={() => setJobId(null)} />
+      <JobProgress jobId={jobId} onClose={() => setJobId(null)} />
     </>
   )
 }

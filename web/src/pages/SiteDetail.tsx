@@ -9,10 +9,10 @@ import { useBranding } from '../lib/branding'
 import { useApi, useDocumentTitle } from '../lib/hooks'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import { bytes, dateTime } from '../lib/format'
-import type { AppStatus, Category, Job, Server, Site } from '../lib/types'
+import type { AppStatus, Job, Server, Site } from '../lib/types'
 import { formToBody, isAppType, runsApp, SiteFields, siteToForm, type SiteFormValue } from '../components/siteform'
 import { DeleteSiteModal } from '../components/sitedelete'
-import { JobLogModal, JobsTable } from '../components/jobs'
+import { JobProgress, JobsTable } from '../components/jobs'
 import { Alert, Badge, Button, Card, CardHeader, Checkbox, CopyField, cx, Field, IconButton, Input, Loading, Modal, Segmented, Select, Tabs, useToast } from '../components/ui'
 import { SiteStatus, SSLBadge, siteTypeLabel } from './Websites'
 import { tt, useT } from '../lib/i18n'
@@ -21,7 +21,7 @@ import { ErrorPagesTab, NginxTab } from '../components/sitenginx'
 
 type Tab = 'settings' | 'monitoring' | 'app' | 'ssl' | 'errors' | 'nginx' | 'logs' | 'activity' | 'danger'
 
-function SettingsTab({ site, server, categories, onJob }: { site: Site; server?: Server; categories: Category[]; onJob: (id: string) => void }) {
+function SettingsTab({ site, server, onJob }: { site: Site; server?: Server; onJob: (id: string) => void }) {
   const t = useT()
   const { can } = useAuth()
   const [form, setForm] = useState<SiteFormValue>(() => siteToForm(site))
@@ -47,7 +47,7 @@ function SettingsTab({ site, server, categories, onJob }: { site: Site; server?:
         <CardHeader title={t('Website settings')} description={t('Saving rewrites the Nginx and PHP-FPM configuration; it is validated first and rolled back on error.')} />
         <fieldset disabled={readOnly} className="space-y-4 p-5">
           {error && <Alert>{error}</Alert>}
-          <SiteFields value={form} onChange={setForm} server={server} categories={categories} isNew={false} canCategorize={can('sites.create')} siteId={can('files') ? site.id : undefined} />
+          <SiteFields value={form} onChange={setForm} server={server} isNew={false} siteId={can('files') ? site.id : undefined} />
           {!readOnly && (
             <div className="flex justify-end border-t border-border pt-4">
               <Button loading={busy} onClick={save}>
@@ -619,7 +619,6 @@ export default function SiteDetail() {
   const { can } = useAuth()
   const site = useApi<Site>(`/sites/${id}`)
   const server = useApi<Server>('/server')
-  const cats = useApi<Category[]>('/categories')
   const [tab, setTab] = useState<Tab>('settings')
   const [jobId, setJobId] = useState<string | null>(null)
   const [term, setTerm] = useState(false)
@@ -701,7 +700,7 @@ export default function SiteDetail() {
           <Alert tone="warn">{t('This website uses its own nginx config: domain, document root, PHP and upload changes are saved but not applied to nginx. Switch back in the Nginx tab.')}</Alert>
         </div>
       )}
-      {tab === 'settings' && <SettingsTab site={s} server={server.data ?? undefined} categories={cats.data ?? []} onJob={setJobId} />}
+      {tab === 'settings' && <SettingsTab site={s} server={server.data ?? undefined} onJob={setJobId} />}
       {tab === 'monitoring' && <MonitoringTab site={s} />}
       {tab === 'app' && (s.type === 'compose' ? <ComposeTab site={s} onJob={setJobId} /> : <AppTab site={s} onJob={setJobId} />)}
       {tab === 'ssl' && <SSLTab site={s} server={server.data ?? undefined} onJob={setJobId} />}
@@ -714,7 +713,7 @@ export default function SiteDetail() {
         </Card>
       )}
       {tab === 'danger' && <DangerTab site={s} />}
-      <JobLogModal jobId={jobId} onClose={() => setJobId(null)} />
+      <JobProgress jobId={jobId} onClose={() => setJobId(null)} />
       {term && <TerminalModal query={new URLSearchParams({ site: s.id, as: 'site' }).toString()} folder={`/www/wwwroot/${s.domain}`} asRoot={false} onClose={() => setTerm(false)} />}
     </>
   )

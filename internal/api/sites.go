@@ -111,7 +111,6 @@ type siteInput struct {
 	ForceHTTPS     bool              `json:"force_https"`
 	Enabled        bool              `json:"enabled"`
 	UploadMB       int               `json:"upload_mb"`
-	CategoryID     *string           `json:"category_id"`
 	Note           string            `json:"note"`
 	DocRoot        string            `json:"doc_root"`
 	StarterPage    bool              `json:"starter_page"`
@@ -248,7 +247,7 @@ func (s *Server) createSite(w http.ResponseWriter, r *http.Request) {
 	}
 	x := &store.Site{Domain: in.Domain, Aliases: in.Aliases, Type: in.Type, Preset: in.Preset, PHPVersion: in.PHPVersion, ProxyURL: in.ProxyURL,
 		RuntimeVersion: in.RuntimeVersion, AppPort: in.AppPort, AppCommand: in.AppCommand, AppBuild: in.AppBuild, Env: in.Env,
-		Enabled: true, UploadMB: in.UploadMB, CategoryID: in.CategoryID, Note: strings.TrimSpace(in.Note), DocRoot: in.DocRoot, Flat: true}
+		Enabled: true, UploadMB: in.UploadMB, Note: strings.TrimSpace(in.Note), DocRoot: in.DocRoot, Flat: true}
 	if x.Type == "compose" {
 		writeErr(w, 422, errComposeGone)
 		return
@@ -273,8 +272,6 @@ func (s *Server) createSite(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(err, store.ErrConflict):
 			writeErr(w, 409, "a website with this domain already exists")
-		case strings.Contains(err.Error(), "FOREIGN KEY"):
-			writeErr(w, 422, "category does not exist")
 		default:
 			internalErr(w, r, err)
 		}
@@ -310,16 +307,13 @@ func (s *Server) updateSite(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 422, "issue a certificate first (SSL tab)")
 		return
 	}
-	if !userCanCreateSites(r) && in.CategoryID != nil && (x.CategoryID == nil || *in.CategoryID != *x.CategoryID) {
-		in.CategoryID = x.CategoryID // only admins organize categories
-	}
 	if in.Type == "compose" && x.Type != "compose" {
 		writeErr(w, 422, errComposeGone)
 		return
 	}
 	runtimeBefore := s.runtimesFor(x)
 	x.Aliases, x.Type, x.Preset, x.PHPVersion, x.ProxyURL = in.Aliases, in.Type, in.Preset, in.PHPVersion, in.ProxyURL
-	x.SSL, x.ForceHTTPS, x.Enabled, x.UploadMB, x.CategoryID, x.Note = in.SSL, in.ForceHTTPS, in.Enabled, in.UploadMB, in.CategoryID, strings.TrimSpace(in.Note)
+	x.SSL, x.ForceHTTPS, x.Enabled, x.UploadMB, x.Note = in.SSL, in.ForceHTTPS, in.Enabled, in.UploadMB, strings.TrimSpace(in.Note)
 	x.RuntimeVersion, x.AppPort, x.AppCommand, x.AppBuild, x.Env = in.RuntimeVersion, in.AppPort, in.AppCommand, in.AppBuild, in.Env
 	if in.DocRoot != "" {
 		x.DocRoot = in.DocRoot
@@ -344,10 +338,6 @@ func (s *Server) updateSite(w http.ResponseWriter, r *http.Request) {
 	}
 	s.sealEnv(x)
 	if err := s.store.UpdateSite(r.Context(), x); err != nil {
-		if strings.Contains(err.Error(), "FOREIGN KEY") {
-			writeErr(w, 422, "category does not exist")
-			return
-		}
 		internalErr(w, r, err)
 		return
 	}

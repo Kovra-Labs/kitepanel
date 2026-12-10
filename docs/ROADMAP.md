@@ -11,7 +11,7 @@
 ## Done - v0.2 (self-hosted websites)
 - Single-server focus: the dashboard monitors this server; remote servers removed
 - Installer installs nothing else; every service comes from the App Store and is configurable there (Nginx, PHP, MariaDB/MySQL, PostgreSQL, Redis) with start/stop/restart
-- Websites on Nginx: static, PHP (per-site PHP version, FPM pool, Linux user, `open_basedir`), reverse proxy with WebSockets; aliases; WordPress/Laravel presets; categories
+- Websites on Nginx: static, PHP (per-site PHP version, FPM pool, Linux user, `open_basedir`), reverse proxy with WebSockets; aliases; WordPress/Laravel presets
 - Let's Encrypt (certbot webroot) with auto-renewal, force HTTPS + HSTS
 - Databases & users (MariaDB/MySQL, PostgreSQL), password reset
 - Cron jobs (per site or system), run now, log files

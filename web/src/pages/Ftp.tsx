@@ -8,7 +8,7 @@ import { useApi, useDocumentTitle } from '../lib/hooks'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import { ago } from '../lib/format'
 import type { Job, Site } from '../lib/types'
-import { JobLogModal } from '../components/jobs'
+import { JobProgress } from '../components/jobs'
 import { ActionMenu, Alert, Badge, Button, Card, Checkbox, ConfirmModal, CopyField, EmptyState, Field, Input, Loading, Modal, PageHeader, Select, Table, useToast } from '../components/ui'
 import { useT } from '../lib/i18n'
 
@@ -277,7 +277,7 @@ export default function Ftp() {
           }
         }}
       />
-      <JobLogModal jobId={jobId} onClose={() => setJobId(null)} />
+      <JobProgress jobId={jobId} onClose={() => setJobId(null)} />
     </>
   )
 }

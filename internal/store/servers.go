@@ -10,62 +10,6 @@ import (
 
 var ErrConflict = errors.New("already exists")
 
-type Category struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Color       string `json:"color"`
-	Description string `json:"description"`
-	SiteCount   int    `json:"site_count"`
-	CreatedAt   int64  `json:"created_at"`
-}
-
-func (s *Store) ListCategories(ctx context.Context) ([]*Category, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT c.id, c.name, c.color, c.description, c.created_at,
-		(SELECT COUNT(*) FROM sites s WHERE s.category_id=c.id) FROM categories c ORDER BY c.name`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []*Category{}
-	for rows.Next() {
-		c := &Category{}
-		if err := rows.Scan(&c.ID, &c.Name, &c.Color, &c.Description, &c.CreatedAt, &c.SiteCount); err != nil {
-			return nil, err
-		}
-		out = append(out, c)
-	}
-	return out, rows.Err()
-}
-
-func (s *Store) SaveCategory(ctx context.Context, c *Category) error {
-	var err error
-	if c.ID == "" {
-		id := NewID()
-		_, err = s.DB.ExecContext(ctx, `INSERT INTO categories(id, name, color, description, created_at) VALUES(?,?,?,?,?)`, id, c.Name, c.Color, c.Description, now())
-		if err == nil {
-			c.ID = id
-			c.CreatedAt = now()
-		}
-	} else {
-		var res sql.Result
-		res, err = s.DB.ExecContext(ctx, `UPDATE categories SET name=?, color=?, description=? WHERE id=?`, c.Name, c.Color, c.Description, c.ID)
-		if err == nil {
-			if n, _ := res.RowsAffected(); n == 0 {
-				return ErrNotFound
-			}
-		}
-	}
-	if err != nil && strings.Contains(err.Error(), "UNIQUE") {
-		return ErrConflict
-	}
-	return err
-}
-
-func (s *Store) DeleteCategory(ctx context.Context, id string) error {
-	_, err := s.DB.ExecContext(ctx, `DELETE FROM categories WHERE id=?`, id)
-	return err
-}
-
 type InstalledApp struct {
 	ID      string `json:"id"`
 	Version string `json:"version"`
@@ -76,7 +20,6 @@ type InstalledApp struct {
 type Server struct {
 	ID           string         `json:"id"`
 	Name         string         `json:"name"`
-	CategoryID   *string        `json:"category_id"`
 	SecretHash   string         `json:"-"`
 	Hostname     string         `json:"hostname"`
 	OS           string         `json:"os"`
@@ -93,19 +36,15 @@ type Server struct {
 	Enrolled     bool           `json:"enrolled"`
 }
 
-const serverCols = `id, name, category_id, secret_hash, hostname, os, os_version, arch, agent_version, ip, cpus, mem_total, apps, last_seen_at, created_at`
+const serverCols = `id, name, secret_hash, hostname, os, os_version, arch, agent_version, ip, cpus, mem_total, apps, last_seen_at, created_at`
 
 func scanServer(row interface{ Scan(...any) error }) (*Server, error) {
 	sv := &Server{}
-	var cat sql.NullString
 	var seen sql.NullInt64
 	var apps string
-	err := row.Scan(&sv.ID, &sv.Name, &cat, &sv.SecretHash, &sv.Hostname, &sv.OS, &sv.OSVersion, &sv.Arch, &sv.AgentVersion, &sv.IP, &sv.CPUs, &sv.MemTotal, &apps, &seen, &sv.CreatedAt)
+	err := row.Scan(&sv.ID, &sv.Name, &sv.SecretHash, &sv.Hostname, &sv.OS, &sv.OSVersion, &sv.Arch, &sv.AgentVersion, &sv.IP, &sv.CPUs, &sv.MemTotal, &apps, &seen, &sv.CreatedAt)
 	if err != nil {
 		return nil, notFound(err)
-	}
-	if cat.Valid {
-		sv.CategoryID = &cat.String
 	}
 	if seen.Valid {
 		sv.LastSeenAt = &seen.Int64
@@ -152,17 +91,12 @@ func (s *Store) ServerByID(ctx context.Context, id string) (*Server, error) {
 
 func (s *Store) CreateServer(ctx context.Context, sv *Server) error {
 	sv.ID = NewID()
-	if _, err := s.DB.ExecContext(ctx, `INSERT INTO servers(id, name, category_id, created_at) VALUES(?,?,?,?)`, sv.ID, sv.Name, sv.CategoryID, now()); err != nil {
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO servers(id, name, created_at) VALUES(?,?,?)`, sv.ID, sv.Name, now()); err != nil {
 		return err
 	}
 	sv.CreatedAt = now()
 	sv.Apps = []InstalledApp{}
 	return nil
-}
-
-func (s *Store) UpdateServerMeta(ctx context.Context, id string, name string, categoryID *string) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE servers SET name=?, category_id=? WHERE id=?`, name, categoryID, id)
-	return err
 }
 
 func (s *Store) DeleteServer(ctx context.Context, id string) error {

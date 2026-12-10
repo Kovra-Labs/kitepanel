@@ -5,7 +5,7 @@ import { useAuth } from '../lib/auth'
 import { useBranding } from '../lib/branding'
 import { useApi, useDocumentTitle } from '../lib/hooks'
 import { ago } from '../lib/format'
-import type { Category, Role, Site, User } from '../lib/types'
+import type { Role, Site, User } from '../lib/types'
 import {
   Alert,
   Badge,
@@ -40,7 +40,7 @@ function genPassword() {
   return Array.from(a, (n) => chars[n % chars.length]).join('') + (a[0] % 10)
 }
 
-function UserForm({ user, sites, categories, onClose, onSaved }: { user: User | 'new'; sites: Site[]; categories: Category[]; onClose: () => void; onSaved: () => void }) {
+function UserForm({ user, sites, onClose, onSaved }: { user: User | 'new'; sites: Site[]; onClose: () => void; onSaved: () => void }) {
   const t = useT()
   const { me } = useAuth()
   const isNew = user === 'new'
@@ -58,7 +58,6 @@ function UserForm({ user, sites, categories, onClose, onSaved }: { user: User | 
   const toggleSites = (ids: string[], on: boolean) =>
     setForm((f) => ({ ...f, site_ids: on ? Array.from(new Set([...f.site_ids, ...ids])) : f.site_ids.filter((x) => !ids.includes(x)) }))
 
-  const groups = [...categories.map((c) => ({ key: String(c.id), name: c.name, color: c.color, sites: sites.filter((s) => s.category_id === c.id) })), { key: 'none', name: 'Uncategorised', color: '', sites: sites.filter((s) => !s.category_id) }].filter((g) => g.sites.length)
 
   const save = async () => {
     setBusy(true)
@@ -119,33 +118,24 @@ function UserForm({ user, sites, categories, onClose, onSaved }: { user: User | 
         {scoped && (
           <fieldset className="rounded-lg border border-border p-3">
             <legend className="px-1 text-[13px] font-medium">{t('Website access')}</legend>
-            {groups.length === 0 ? (
+            {sites.length === 0 ? (
               <p className="p-1 text-[13px] text-muted">{t('No websites yet.')}</p>
             ) : (
-              <div className="max-h-64 space-y-3 overflow-y-auto">
-                {groups.map((g) => {
-                  const ids = g.sites.map((s) => s.id)
-                  const all = ids.every((id) => form.site_ids.includes(id))
-                  return (
-                    <div key={g.key}>
-                      <Checkbox
-                        label={
-                          <span className="inline-flex items-center gap-1.5 font-medium">
-                            {g.color && <span className="size-2 rounded-sm" style={{ background: g.color }} aria-hidden />}
-                            {g.name} <span className="font-normal text-subtle">{t('· all')} {ids.length}</span>
-                          </span>
-                        }
-                        checked={all}
-                        onChange={(e) => toggleSites(ids, e.target.checked)}
-                      />
-                      <div className="ml-6 grid grid-cols-1 sm:grid-cols-2">
-                        {g.sites.map((s) => (
-                          <Checkbox key={s.id} label={s.domain} checked={form.site_ids.includes(s.id)} onChange={(e) => toggleSites([s.id], e.target.checked)} />
-                        ))}
-                      </div>
-                    </div>
-                  )
-                })}
+              <div className="max-h-64 overflow-y-auto">
+                <Checkbox
+                  label={
+                    <span className="font-medium">
+                      {t('All websites')} <span className="font-normal text-subtle">{sites.length}</span>
+                    </span>
+                  }
+                  checked={sites.every((x) => form.site_ids.includes(x.id))}
+                  onChange={(e) => toggleSites(sites.map((x) => x.id), e.target.checked)}
+                />
+                <div className="ml-6 grid grid-cols-1 sm:grid-cols-2">
+                  {sites.map((x) => (
+                    <Checkbox key={x.id} label={x.domain} checked={form.site_ids.includes(x.id)} onChange={(e) => toggleSites([x.id], e.target.checked)} />
+                  ))}
+                </div>
               </div>
             )}
           </fieldset>
@@ -164,7 +154,6 @@ export default function Users() {
   const toast = useToast()
   const users = useApi<User[]>('/users')
   const sites = useApi<Site[]>('/sites')
-  const categories = useApi<Category[]>('/categories')
   const [editing, setEditing] = useState<User | 'new' | null>(null)
   const [deleting, setDeleting] = useState<User | null>(null)
   const [resetFor, setResetFor] = useState<User | null>(null)
@@ -172,6 +161,8 @@ export default function Users() {
 
   if (users.loading && !users.data) return <Loading />
   const canTouch = (u: User) => me?.user.role === 'owner' || u.role === 'developer' || u.role === 'viewer'
+  // Owners edit themselves under Profile; no role change from this list.
+  const canEdit = (u: User) => canTouch(u) && u.role !== 'owner'
 
   return (
     <>
@@ -201,7 +192,7 @@ export default function Users() {
             </thead>
             <tbody>
               {users.data.map((u) => (
-                <tr key={u.id} {...rowProps(canTouch(u) ? () => setEditing(u) : undefined)}>
+                <tr key={u.id} {...rowProps(canEdit(u) ? () => setEditing(u) : undefined)}>
                   <td>
                     <div className="flex items-center gap-3">
                       <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary-soft text-xs font-semibold text-primary-text uppercase">{u.username[0]}</span>
@@ -234,9 +225,11 @@ export default function Users() {
                         }}>
                           <KeyRound className="size-4" />
                         </IconButton>
-                        <IconButton label={t('Edit')} onClick={() => setEditing(u)}>
-                          <Pencil className="size-4" />
-                        </IconButton>
+                        {canEdit(u) && (
+                          <IconButton label={t('Edit')} onClick={() => setEditing(u)}>
+                            <Pencil className="size-4" />
+                          </IconButton>
+                        )}
                         {u.id !== me?.user.id && (
                           <IconButton label={t('Delete')} onClick={() => setDeleting(u)} className="hover:text-danger-text">
                             <Trash2 className="size-4" />
@@ -255,7 +248,6 @@ export default function Users() {
         <UserForm
           user={editing}
           sites={sites.data ?? []}
-          categories={categories.data ?? []}
           onClose={() => setEditing(null)}
           onSaved={() => {
             setEditing(null)

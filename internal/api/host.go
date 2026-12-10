@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -69,69 +68,6 @@ func (s *Server) localMetrics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, pts)
-}
-
-// Categories
-
-func (s *Server) listCategories(w http.ResponseWriter, r *http.Request) {
-	cats, err := s.store.ListCategories(r.Context())
-	if err != nil {
-		internalErr(w, r, err)
-		return
-	}
-	writeJSON(w, 200, cats)
-}
-
-func (s *Server) saveCategory(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Name        string `json:"name"`
-		Color       string `json:"color"`
-		Description string `json:"description"`
-	}
-	if !readJSON(w, r, &in) {
-		return
-	}
-	in.Name = strings.TrimSpace(in.Name)
-	if !nameRe.MatchString(in.Name) || !colorRe.MatchString(in.Color) || len(in.Description) > 255 {
-		writeErr(w, 422, "invalid name, color (#rrggbb) or description (max 255)")
-		return
-	}
-	c := &store.Category{Name: in.Name, Color: strings.ToLower(in.Color), Description: strings.TrimSpace(in.Description)}
-	if r.PathValue("id") != "" {
-		id, ok := pathID(r)
-		if !ok {
-			writeErr(w, 404, "category not found")
-			return
-		}
-		c.ID = id
-	}
-	if err := s.store.SaveCategory(r.Context(), c); err != nil {
-		switch {
-		case errors.Is(err, store.ErrConflict):
-			writeErr(w, 409, "category name already exists")
-		case isNotFound(err):
-			writeErr(w, 404, "category not found")
-		default:
-			internalErr(w, r, err)
-		}
-		return
-	}
-	s.audit(r, "category.saved", c.Name)
-	writeJSON(w, 200, c)
-}
-
-func (s *Server) deleteCategory(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(r)
-	if !ok {
-		writeErr(w, 404, "category not found")
-		return
-	}
-	if err := s.store.DeleteCategory(r.Context(), id); err != nil {
-		internalErr(w, r, err)
-		return
-	}
-	s.audit(r, "category.deleted", id)
-	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
 // Agent endpoints

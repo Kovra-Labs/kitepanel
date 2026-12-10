@@ -289,6 +289,36 @@ func (s *Server) wafStats(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// wafEvents lists blocked requests on protected websites, filtered and paged by the agent.
+func (s *Server) wafEvents(w http.ResponseWriter, r *http.Request) {
+	set, err := s.loadWAF(r.Context())
+	if err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	_, domains, err := s.wafConfig(r.Context(), set)
+	if err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	if domains == nil {
+		domains = []string{}
+	}
+	q := r.URL.Query()
+	hours, _ := strconv.Atoi(q.Get("hours"))
+	page, _ := strconv.Atoi(q.Get("page"))
+	per, _ := strconv.Atoi(q.Get("per_page"))
+	rule, search := q.Get("rule"), q.Get("q")
+	if len(rule) > 32 || len(search) > 200 {
+		writeErr(w, 400, "filter too long")
+		return
+	}
+	p := map[string]any{"hours": hours, "sites": domains, "rule": rule, "q": search, "page": page, "per_page": per}
+	if data, ok := s.fileCall(w, r, protocol.ReqWAFEvents, p); ok {
+		writeRaw(w, data)
+	}
+}
+
 func (s *Server) wafUnban(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		IP string `json:"ip"`

@@ -166,9 +166,10 @@ const (
 	ReqBackupDelete    = "backup.delete"
 	ReqBackupUpload    = "backup.upload" // one chunk of an uploaded backup
 
-	ReqWAFStats = "waf.stats"
-	ReqWAFUnban = "waf.unban"
-	ReqWAFGeo   = "waf.geo"
+	ReqWAFStats  = "waf.stats"
+	ReqWAFEvents = "waf.events" // blocked requests, filtered and paged
+	ReqWAFUnban  = "waf.unban"
+	ReqWAFGeo    = "waf.geo"
 )
 
 type Request struct {

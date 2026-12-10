@@ -13,7 +13,7 @@ type Perm string
 const (
 	PermUsersManage    Perm = "users.manage"
 	PermSettingsManage Perm = "settings.manage"
-	PermSitesCreate    Perm = "sites.create" // add/delete websites, categories, system cron jobs
+	PermSitesCreate    Perm = "sites.create" // add/delete websites, system cron jobs
 	PermSitesManage    Perm = "sites.manage" // change assigned websites and their databases/cron
 	PermAppsManage     Perm = "apps.manage"  // install/configure server software
 	PermTerminal       Perm = "terminal"     // root shell

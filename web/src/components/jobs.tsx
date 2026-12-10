@@ -5,7 +5,7 @@ import { useApi } from '../lib/hooks'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import { ago, dateTime } from '../lib/format'
 import type { Job, JobStatus } from '../lib/types'
-import { Badge, EmptyState, Loading, Modal, Table } from './ui'
+import { Badge, EmptyState, Loading, Modal, Table, useToast } from './ui'
 import { tt, useT } from '../lib/i18n'
 import { rowProps } from './datatable'
 
@@ -100,6 +100,66 @@ export function JobLogModal({ jobId, onClose }: { jobId: string | null; onClose:
       )}
     </Modal>
   )
+}
+
+// Only installs and updates open the live log; other tasks report with a toast when done.
+const logActions = new Set(['install', 'update', 'agent.update'])
+const finished = (s: JobStatus) => s === 'success' || s === 'failed' || s === 'stopped'
+
+/** Follows a job just started from the UI; onClose runs when the log is closed or the task ends. */
+export function JobProgress({ jobId, onClose }: { jobId: string | null; onClose: () => void }) {
+  const t = useT()
+  const toast = useToast()
+  const [job, setJob] = useState<Job | null>(null)
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
+  const reported = useRef<string | null>(null)
+  // A fast job can finish before its GET returns.
+  const early = useRef<Job | null>(null)
+
+  const report = useCallback(
+    (j: Job) => {
+      if (reported.current === j.id || !finished(j.status)) return
+      reported.current = j.id
+      const name = describeJob(j)
+      if (j.status === 'success') toast('ok', t('{name}: done', { name }))
+      else toast('danger', j.error ? `${name}: ${j.error}` : t('{name}: failed. See Activity.', { name }))
+      closeRef.current()
+    },
+    [t, toast],
+  )
+
+  useEffect(() => {
+    setJob(null)
+    if (!jobId) return
+    let live = true
+    api
+      .get<Job>(`/jobs/${jobId}`)
+      .then((j) => {
+        if (!live) return
+        setJob(j)
+        if (!logActions.has(j.action)) report(early.current?.id === j.id ? { ...j, ...early.current } : j)
+      })
+      .catch(() => live && closeRef.current())
+    return () => {
+      live = false
+    }
+  }, [jobId, report])
+
+  useRealtimeEvent(
+    useCallback(
+      (e: RtEvent) => {
+        const d = e.data as Job
+        if (e.type !== 'job.done' || !jobId || d.id !== jobId) return
+        if (!job) early.current = d
+        else if (!logActions.has(job.action)) report({ ...job, ...d })
+      },
+      [jobId, job, report],
+    ),
+  )
+
+  if (!jobId || !job || !logActions.has(job.action)) return null
+  return <JobLogModal jobId={jobId} onClose={onClose} />
 }
 
 export function JobsTable({ siteId }: { siteId?: string }) {

@@ -372,3 +372,39 @@ http {
 		t.Fatalf("nginx -t: %v\n%s\n%s", err, out, conf)
 	}
 }
+
+func TestWAFEventsFilterAndPage(t *testing.T) {
+	var evs []wafEvent
+	// 120 newer scanner hits push the single bot hit out of any "latest 50" list.
+	for i := range 120 {
+		evs = append(evs, wafEvent{LogEntry: LogEntry{Time: int64(1000 + i), IP: "198.51.100.1", Path: "/.env", Result: "scanner"}, Site: "a.test"})
+	}
+	evs = append(evs, wafEvent{LogEntry: LogEntry{Time: 10, IP: "203.0.113.9", Path: "/", Result: "bad-ua", UA: "sqlmap/1.7"}, Site: "b.test"})
+
+	q := wafEventsReq{Hours: 24, Rule: "bad-ua", Page: 1, Per: 50}
+	if err := q.normalize(); err != nil {
+		t.Fatal(err)
+	}
+	if out := pageWAFEvents(q, evs, false); out.Total != 1 || len(out.Events) != 1 || out.Events[0].IP != "203.0.113.9" {
+		t.Fatalf("rule filter: %+v", out)
+	}
+	q = wafEventsReq{Hours: 24, Q: "SQLMAP", Page: 1}
+	_ = q.normalize()
+	if out := pageWAFEvents(q, evs, false); out.Total != 1 {
+		t.Fatalf("search: %+v", out)
+	}
+	q = wafEventsReq{Hours: 24, Page: 3, Per: 50}
+	_ = q.normalize()
+	out := pageWAFEvents(q, evs, false)
+	if out.Total != 121 || len(out.Events) != 21 || out.Events[len(out.Events)-1].Result != "bad-ua" || out.Events[0].Time != 1019 {
+		t.Fatalf("page 3: total %d, %d events", out.Total, len(out.Events))
+	}
+	q = wafEventsReq{Hours: 5, Page: 1_000_000, Per: 1000, Sites: []string{"a.test"}}
+	if err := q.normalize(); err != nil || q.Hours != 24 || q.Per != 50 || (q.Page-1)*q.Per >= maxEventsSeek {
+		t.Fatalf("normalize: %+v %v", q, err)
+	}
+	bad := wafEventsReq{Sites: []string{"../etc"}}
+	if bad.normalize() == nil {
+		t.Fatal("accepted an invalid website")
+	}
+}

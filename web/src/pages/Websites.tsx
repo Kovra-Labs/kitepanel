@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
-import { FolderOpen, Globe, Lock, LockOpen, Plus, Search, Settings2, Tags, Trash2 } from 'lucide-react'
+import { FolderOpen, Globe, Lock, LockOpen, Plus, Search, Settings2, Trash2 } from 'lucide-react'
 import { api, errorMessage } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { useBranding } from '../lib/branding'
@@ -8,14 +8,14 @@ import { useApi, useDocumentTitle } from '../lib/hooks'
 import { tt, useT } from '../lib/i18n'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import { dateTime } from '../lib/format'
-import type { Category, Database, Job, Server, Site } from '../lib/types'
+import type { Database, Job, Server, Site } from '../lib/types'
 import { dbEngines, freeDbName, siteDbBase } from '../lib/dbname'
 import { Credentials } from '../components/dbcredentials'
 import { emptySiteForm, formToBody, isAppType, runtimeInfo, SiteFields, type SiteFormValue } from '../components/siteform'
-import { JobLogModal } from '../components/jobs'
+import { JobProgress } from '../components/jobs'
 import { DeleteSiteModal } from '../components/sitedelete'
 import { Sparkline } from '../components/charts'
-import { Alert, Badge, Button, buttonClass, Card, CategoryTag, Checkbox, cx, EmptyState, Field, IconButton, Input, Loading, Modal, PageHeader, Select, Table, useToast } from '../components/ui'
+import { Alert, Badge, Button, Card, Checkbox, cx, EmptyState, Field, IconButton, Input, Loading, Modal, PageHeader, Select, Table, useToast } from '../components/ui'
 import { rowProps } from '../components/datatable'
 
 export function SiteStatus({ site }: { site: Site }) {
@@ -55,12 +55,10 @@ type NewDb = { db: Database; password: string; port?: number }
 
 function CreateSite({
   server,
-  categories,
   onClose,
   onCreated,
 }: {
   server?: Server
-  categories: Category[]
   onClose: () => void
   onCreated: (site: Site, job: Job, db?: NewDb, dbError?: string) => void
 }) {
@@ -127,7 +125,7 @@ function CreateSite({
         className="space-y-4"
       >
         {error && <Alert>{t(error)}</Alert>}
-        <SiteFields value={form} onChange={setForm} server={server} categories={categories} isNew canCategorize />
+        <SiteFields value={form} onChange={setForm} server={server} isNew />
         {starterOK && (
           <div className="rounded-lg border border-border p-3">
             <Checkbox
@@ -195,10 +193,8 @@ export default function Websites() {
   const { can } = useAuth()
   const navigate = useNavigate()
   const sites = useApi<Site[]>('/sites')
-  const cats = useApi<Category[]>('/categories')
   const server = useApi<Server>('/server')
   const [q, setQ] = useState('')
-  const [cat, setCat] = useState<string | 'all'>('all')
   const [creating, setCreating] = useState(false)
   const [job, setJob] = useState<{ id: string; site: string; db?: NewDb } | null>(null)
   const [creds, setCreds] = useState<(NewDb & { site?: string }) | null>(null)
@@ -215,15 +211,12 @@ export default function Websites() {
 
   const list = useMemo(
     () =>
-      (sites.data ?? []).filter(
-        (s) => (cat === 'all' || s.category_id === cat) && (!q || s.domain.includes(q.toLowerCase()) || s.aliases.some((a) => a.includes(q.toLowerCase()))),
-      ),
-    [sites.data, q, cat],
+      (sites.data ?? []).filter((s) => !q || s.domain.includes(q.toLowerCase()) || s.aliases.some((a) => a.includes(q.toLowerCase()))),
+    [sites.data, q],
   )
 
   if (sites.loading && !sites.data) return <Loading />
   if (sites.error) return <Alert>{sites.error}</Alert>
-  const catMap = new Map((cats.data ?? []).map((c) => [c.id, c]))
   const hasNginx = server.data?.apps?.some((a) => a.id === 'nginx')
   const create = can('sites.create')
 
@@ -234,14 +227,9 @@ export default function Websites() {
         description={t('Every website gets its own Linux user, PHP-FPM pool and folder under /www/wwwroot.')}
         actions={
           create && (
-            <>
-              <Link to="/websites/categories" className={buttonClass('secondary')}>
-                <Tags className="size-4" aria-hidden /> {t('Categories')}
-              </Link>
-              <Button icon={<Plus className="size-4" />} disabled={!hasNginx} title={hasNginx ? undefined : t('Install Nginx first')} onClick={() => setCreating(true)}>
-                {t('Add website')}
-              </Button>
-            </>
+            <Button icon={<Plus className="size-4" />} disabled={!hasNginx} title={hasNginx ? undefined : t('Install Nginx first')} onClick={() => setCreating(true)}>
+              {t('Add website')}
+            </Button>
           )
         }
       />
@@ -265,21 +253,6 @@ export default function Websites() {
             <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-subtle" aria-hidden />
             <Input aria-label={t('Search websites')} className="pl-9" placeholder={t('Search domains')} value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
-          {(cats.data?.length ?? 0) > 0 && (
-            <div className="flex flex-wrap gap-1.5" role="group" aria-label={t('Filter by category')}>
-              {[{ id: 'all' as const, name: t('All') }, ...(cats.data ?? [])].map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  aria-pressed={cat === c.id}
-                  onClick={() => setCat(c.id)}
-                  className={cx('h-8 rounded-lg border px-3 text-[13px] font-medium transition-colors', cat === c.id ? 'border-primary bg-primary-soft text-primary-text' : 'border-border bg-surface text-muted hover:text-fg')}
-                >
-                  {c.name}
-                </button>
-              ))}
-            </div>
-          )}
         </div>
       )}
       <Card>
@@ -287,7 +260,7 @@ export default function Websites() {
           <EmptyState
             icon={<Globe className="size-6" />}
             title={t(sites.data?.length ? 'No websites match' : 'No websites yet')}
-            description={t(sites.data?.length ? 'Try another search or category.' : create ? 'Add a domain to create its web root, PHP pool and Nginx configuration.' : 'An administrator has not assigned any website to you yet.')}
+            description={t(sites.data?.length ? 'Try another search.' : create ? 'Add a domain to create its web root, PHP pool and Nginx configuration.' : 'An administrator has not assigned any website to you yet.')}
             action={
               !sites.data?.length && create && hasNginx ? (
                 <Button icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>
@@ -305,13 +278,11 @@ export default function Websites() {
                 <th>SSL</th>
                 <th>{t('Status')}</th>
                 <th className="hidden sm:table-cell">{t('Requests · 24h')}</th>
-                <th className="hidden md:table-cell">{t('Category')}</th>
                 <th className="text-right">{t('Actions')}</th>
               </tr>
             </thead>
             <tbody>
               {list.map((s) => {
-                const c = s.category_id ? catMap.get(s.category_id) : undefined
                 return (
                   <tr key={s.id} {...rowProps(() => navigate(`/websites/${s.id}`))}>
                     <td>
@@ -333,7 +304,6 @@ export default function Websites() {
                     <td className="hidden sm:table-cell">
                       <TrafficCell t={traffic.data?.[s.id]} loading={traffic.loading && !traffic.data} />
                     </td>
-                    <td className="hidden md:table-cell">{c ? <CategoryTag name={c.name} color={c.color} /> : <span className="text-subtle">-</span>}</td>
                     <td className="text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-0.5">
                         <Link to={`/websites/${s.id}`} aria-label={t('Manage {domain}', { domain: s.domain })} title={t('Manage')} className="inline-flex size-8 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-fg">
@@ -361,7 +331,6 @@ export default function Websites() {
       {creating && (
         <CreateSite
           server={server.data ?? undefined}
-          categories={cats.data ?? []}
           onClose={() => setCreating(false)}
           onCreated={(site, j, db, dbError) => {
             setCreating(false)
@@ -385,7 +354,7 @@ export default function Websites() {
           }}
         />
       )}
-      <JobLogModal
+      <JobProgress
         jobId={job?.id ?? null}
         onClose={() => {
           const id = job?.site

@@ -28,7 +28,6 @@ type Site struct {
 	ForceHTTPS     bool              `json:"force_https"`
 	Enabled        bool              `json:"enabled"`
 	UploadMB       int               `json:"upload_mb"`
-	CategoryID     *string           `json:"category_id"`
 	Note           string            `json:"note"`
 	Status         string            `json:"status"` // pending | active | error
 	SSLExpiresAt   *int64            `json:"ssl_expires_at"`
@@ -45,25 +44,21 @@ type Site struct {
 	CreatedAt      int64             `json:"created_at"`
 }
 
-const siteCols = `id, domain, aliases, type, preset, php_version, proxy_url, runtime_version, app_port, app_command, app_build, app_env, ssl, force_https, enabled, upload_mb, category_id, note, status, ssl_expires_at, created_at, wildcard, ssl_dns, sys_user, error_pages, error_html, doc_root, nginx_conf, flat, docker_access`
+const siteCols = `id, domain, aliases, type, preset, php_version, proxy_url, runtime_version, app_port, app_command, app_build, app_env, ssl, force_https, enabled, upload_mb, note, status, ssl_expires_at, created_at, wildcard, ssl_dns, sys_user, error_pages, error_html, doc_root, nginx_conf, flat, docker_access`
 
 func scanSite(row interface{ Scan(...any) error }) (*Site, error) {
 	x := &Site{}
 	var aliases string
-	var cat sql.NullString
 	var exp sql.NullInt64
 	var errHTML string
 	err := row.Scan(&x.ID, &x.Domain, &aliases, &x.Type, &x.Preset, &x.PHPVersion, &x.ProxyURL,
 		&x.RuntimeVersion, &x.AppPort, &x.AppCommand, &x.AppBuild, &x.AppEnvSealed, &x.SSL, &x.ForceHTTPS, &x.Enabled,
-		&x.UploadMB, &cat, &x.Note, &x.Status, &exp, &x.CreatedAt, &x.Wildcard, &x.SSLDNS, &x.SysUser, &x.ErrorPages, &errHTML, &x.DocRoot, &x.NginxConf, &x.Flat, &x.DockerAccess)
+		&x.UploadMB, &x.Note, &x.Status, &exp, &x.CreatedAt, &x.Wildcard, &x.SSLDNS, &x.SysUser, &x.ErrorPages, &errHTML, &x.DocRoot, &x.NginxConf, &x.Flat, &x.DockerAccess)
 	if err != nil {
 		return nil, notFound(err)
 	}
 	if json.Unmarshal([]byte(aliases), &x.Aliases) != nil || x.Aliases == nil {
 		x.Aliases = []string{}
-	}
-	if cat.Valid {
-		x.CategoryID = &cat.String
 	}
 	if errHTML != "" {
 		_ = json.Unmarshal([]byte(errHTML), &x.ErrorHTML)
@@ -149,10 +144,10 @@ func (s *Store) CreateSite(ctx context.Context, x *Site) error {
 		x.DocRoot = "public"
 	}
 	_, err := s.DB.ExecContext(ctx, `INSERT INTO sites(id, sys_user, domain, aliases, type, preset, php_version, proxy_url, runtime_version, app_port, app_command, app_build, app_env,
-		ssl, force_https, enabled, upload_mb, category_id, note, status, created_at, doc_root, flat)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, x.ID, x.SysUser, x.Domain, string(al), x.Type, x.Preset, x.PHPVersion, x.ProxyURL,
+		ssl, force_https, enabled, upload_mb, note, status, created_at, doc_root, flat)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, x.ID, x.SysUser, x.Domain, string(al), x.Type, x.Preset, x.PHPVersion, x.ProxyURL,
 		x.RuntimeVersion, x.AppPort, x.AppCommand, x.AppBuild, x.AppEnvSealed, x.SSL, x.ForceHTTPS, x.Enabled,
-		x.UploadMB, x.CategoryID, x.Note, "pending", now(), x.DocRoot, x.Flat)
+		x.UploadMB, x.Note, "pending", now(), x.DocRoot, x.Flat)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return ErrConflict
@@ -166,8 +161,8 @@ func (s *Store) CreateSite(ctx context.Context, x *Site) error {
 func (s *Store) UpdateSite(ctx context.Context, x *Site) error {
 	al, _ := json.Marshal(x.Aliases)
 	_, err := s.DB.ExecContext(ctx, `UPDATE sites SET aliases=?, type=?, preset=?, php_version=?, proxy_url=?, runtime_version=?, app_port=?, app_command=?, app_build=?, app_env=?,
-		ssl=?, force_https=?, enabled=?, upload_mb=?, category_id=?, note=?, doc_root=?, docker_access=?, status='pending' WHERE id=?`,
-		string(al), x.Type, x.Preset, x.PHPVersion, x.ProxyURL, x.RuntimeVersion, x.AppPort, x.AppCommand, x.AppBuild, x.AppEnvSealed, x.SSL, x.ForceHTTPS, x.Enabled, x.UploadMB, x.CategoryID, x.Note, x.DocRoot, x.DockerAccess, x.ID)
+		ssl=?, force_https=?, enabled=?, upload_mb=?, note=?, doc_root=?, docker_access=?, status='pending' WHERE id=?`,
+		string(al), x.Type, x.Preset, x.PHPVersion, x.ProxyURL, x.RuntimeVersion, x.AppPort, x.AppCommand, x.AppBuild, x.AppEnvSealed, x.SSL, x.ForceHTTPS, x.Enabled, x.UploadMB, x.Note, x.DocRoot, x.DockerAccess, x.ID)
 	return err
 }
 

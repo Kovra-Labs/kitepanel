@@ -11,7 +11,7 @@ that hosts your websites. The panel (Go + React, a single binary) runs unprivile
 ## Features
 
 - **Dashboard**: realtime CPU, memory, disk, load, network and disk I/O of this server (WebSocket, every 2 s) plus 30-day history, with a getting-started checklist.
-- **Websites** (Nginx): PHP (generic, WordPress, Laravel presets), static HTML or reverse proxy to a local app (WebSockets supported). Each site gets its own Linux user, PHP-FPM pool with `open_basedir`, `/www/wwwroot/<domain>` folder and logs. Configs are validated (`nginx -t`, `php-fpm -t`) and rolled back on error. Group sites into **categories**.
+- **Websites** (Nginx): PHP (generic, WordPress, Laravel presets), static HTML or reverse proxy to a local app (WebSockets supported). Each site gets its own Linux user, PHP-FPM pool with `open_basedir`, `/www/wwwroot/<domain>` folder and logs. Configs are validated (`nginx -t`, `php-fpm -t`) and rolled back on error.
 - **Per-website nginx**: editable document root, neutral error pages for nginx's own errors (default, custom HTML per status, or off), and an nginx config editor for admins (tested with `nginx -t`, rolled back on error).
 - **SSL**: free Let's Encrypt certificates via certbot (webroot), automatic renewal, force HTTPS + HSTS.
 - **Databases**: MariaDB/MySQL and PostgreSQL databases with a dedicated local user; passwords are shown once and never stored by the panel.

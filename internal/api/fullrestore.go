@@ -101,12 +101,6 @@ func (s *Server) fullRestoreDone(ctx context.Context, data json.RawMessage) {
 	if json.Unmarshal(data, &out) != nil {
 		return
 	}
-	cats := map[string]bool{}
-	if list, err := s.store.ListCategories(ctx); err == nil {
-		for _, c := range list {
-			cats[c.ID] = true
-		}
-	}
 	added, cronChanged := 0, false
 	for _, x := range out.Sites {
 		var b siteBundle
@@ -131,9 +125,6 @@ func (s *Server) fullRestoreDone(ctx context.Context, data json.RawMessage) {
 		if row["domain"] != x.Domain || id == "" || row["sys_user"] != x.User || (x.Record != nil && store.SysUserFor(id) != x.User) {
 			slog.Warn("full restore: website record does not match", "domain", x.Domain)
 			continue
-		}
-		if c, ok := row["category_id"].(string); ok && !cats[c] {
-			row["category_id"] = nil
 		}
 		if env, ok := row["app_env"].(string); ok && env != "" {
 			if _, err := s.sealer.Open(env); err != nil {

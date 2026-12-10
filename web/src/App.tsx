@@ -18,7 +18,6 @@ const Cron = lazy(() => import('./pages/Cron'))
 const Terminal = lazy(() => import('./pages/Terminal'))
 const AppStore = lazy(() => import('./pages/AppStore'))
 const Jobs = lazy(() => import('./pages/Jobs'))
-const Categories = lazy(() => import('./pages/Categories'))
 const Users = lazy(() => import('./pages/Users'))
 const Settings = lazy(() => import('./pages/Settings'))
 const Profile = lazy(() => import('./pages/Profile'))
@@ -61,7 +60,6 @@ export default function App() {
                 >
                   <Route index element={<Dashboard />} />
                   <Route path="websites" element={<Websites />} />
-                  <Route path="websites/categories" element={<RequirePerm perm="sites.create"><Categories /></RequirePerm>} />
                   <Route path="websites/:id" element={<SiteDetail />} />
                   <Route path="databases" element={<Databases />} />
                   <Route path="ftp" element={<Ftp />} />

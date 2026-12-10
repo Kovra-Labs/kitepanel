@@ -98,7 +98,7 @@ func TestNginxErrorPagesLive(t *testing.T) {
 		res.Body.Close()
 		return res.StatusCode, string(b)
 	}
-	panelPage := func(b string, code string) bool { return strings.Contains(b, `<p class="code">`+code+`</p>`) }
+	panelPage := func(b string, code string) bool { return strings.Contains(b, `<h1>`+code+`</h1>`) }
 	for _, tc := range []struct {
 		host, path, code string
 		panel            bool

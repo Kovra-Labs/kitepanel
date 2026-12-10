@@ -9,6 +9,25 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.21.0] - 2026-12-10
+
+### Added
+- App Store search (name, description, category) and a compact list layout; the filter is now All or Installed.
+- WAF Events are filtered and paged on the server (rule, IP, path, website, user agent), 50 per page over the newest 10,000 matches, and update live every 5 seconds on the first page.
+
+### Changed
+- New design for the default Nginx error pages, with an icon for each status. No scripts, no auto refresh, still no branding or server details.
+- The live job log opens only for installs and updates. Other tasks run in the background and report with a notification when they finish; every log is still in Activity.
+- The country database card is gone from the WAF Region tab: the database downloads and updates itself.
+- The Edit button is hidden on owner accounts in Users; owners edit their own details under Profile.
+
+### Removed
+- Website and server categories: the Categories page, the filter, the column and the field in the website form, and the `/api/categories` endpoints. The update drops the `categories` table and the `category_id` columns; user website access is unchanged.
+
+### Fixed
+- Filtering WAF Events by a rule (Malicious bot, for example) showed nothing when its blocks were older than the latest 50 events.
+- The WAF overview's recent events came from the first protected website only.
+
 ## [0.20.0] - 2026-12-10
 
 ### Added

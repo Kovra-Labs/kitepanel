@@ -5,7 +5,7 @@ import { useAuth } from '../lib/auth'
 import { useBranding } from '../lib/branding'
 import { useApi, useDocumentTitle } from '../lib/hooks'
 import type { Cron, Job, Site } from '../lib/types'
-import { JobLogModal } from '../components/jobs'
+import { JobProgress } from '../components/jobs'
 import { Alert, Badge, Button, Card, Checkbox, ConfirmModal, EmptyState, Field, IconButton, Input, Loading, Modal, PageHeader, Select, Table, useToast } from '../components/ui'
 import { tt, useT } from '../lib/i18n'
 import { rowProps } from '../components/datatable'
@@ -231,7 +231,7 @@ export default function CronPage() {
           }
         }}
       />
-      <JobLogModal jobId={jobId} onClose={() => setJobId(null)} />
+      <JobProgress jobId={jobId} onClose={() => setJobId(null)} />
     </>
   )
 }

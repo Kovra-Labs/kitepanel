@@ -20,15 +20,6 @@ export interface Me {
   csrf: string
 }
 
-export interface Category {
-  id: string
-  name: string
-  color: string
-  description: string
-  site_count: number
-  created_at: number
-}
-
 export interface Metrics {
   ts: number
   cpu: number
@@ -181,7 +172,6 @@ export interface Site {
   force_https: boolean
   enabled: boolean
   upload_mb: number
-  category_id: string | null
   note: string
   status: 'pending' | 'active' | 'error' | 'deleting'
   ssl_expires_at: number | null

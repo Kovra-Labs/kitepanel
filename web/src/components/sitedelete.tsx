@@ -5,7 +5,6 @@ import { useApi } from '../lib/hooks'
 import { useT } from '../lib/i18n'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import type { Database, Job, Site } from '../lib/types'
-import { JobLogModal } from './jobs'
 import { Alert, Button, Checkbox, Field, Input, Modal, useToast } from './ui'
 
 /**
@@ -27,7 +26,6 @@ export function DeleteSiteModal({ site, onClose, onDeleted }: { site: Site; onCl
   const [error, setError] = useState('')
   const [jobId, setJobId] = useState<string | null>(null)
   const [settled, setSettled] = useState(false)
-  const [showLog, setShowLog] = useState(true)
 
   const settle = useCallback(
     (j: Pick<Job, 'id' | 'status' | 'error'>) => {
@@ -38,10 +36,10 @@ export function DeleteSiteModal({ site, onClose, onDeleted }: { site: Site; onCl
         onDeleted()
       } else {
         toast('danger', t('Could not delete {domain}: {v0}', { domain: site.domain, v0: j.error || t('see the log for details') }))
-        if (!showLog) onClose()
+        onClose()
       }
     },
-    [jobId, settled, showLog, withDb, linked.length, site.domain, toast, t, onDeleted, onClose],
+    [jobId, settled, withDb, linked.length, site.domain, toast, t, onDeleted, onClose],
   )
   useRealtimeEvent(useCallback((e: RtEvent) => e.type === 'job.done' && settle(e.data as Job), [settle]))
   // The job may finish before the realtime event is seen.
@@ -66,7 +64,8 @@ export function DeleteSiteModal({ site, onClose, onDeleted }: { site: Site; onCl
     }
   }
 
-  if (jobId) return showLog ? <JobLogModal jobId={jobId} onClose={() => (settled ? onClose() : setShowLog(false))} /> : null
+  // Deleting runs in the background; the toast reports the result.
+  if (jobId) return null
   return (
     <Modal
       open

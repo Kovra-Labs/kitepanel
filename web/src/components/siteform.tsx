@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Boxes, Code2, CornerLeftUp, FileCode2, Folder, Globe, Plus, Server as ServerIcon, Trash2 } from 'lucide-react'
 import { useApi } from '../lib/hooks'
 import { useAuth } from '../lib/auth'
-import type { Category, Server, Site, SiteType } from '../lib/types'
+import type { Server, Site, SiteType } from '../lib/types'
 import { Alert, Checkbox, Field, IconButton, Input, Select, Textarea, cx } from './ui'
 import { tt, useT } from '../lib/i18n'
 
@@ -23,7 +23,6 @@ export interface SiteFormValue {
   /** New layout: an empty document root means the website folder itself. */
   flat: boolean
   docker_access: boolean
-  category_id: string | null
   note: string
   enabled: boolean
   ssl: boolean
@@ -47,7 +46,6 @@ export function siteToForm(s: Site): SiteFormValue {
     doc_root: s.doc_root === '.' ? '' : s.doc_root || 'public',
     flat: !!s.flat,
     docker_access: !!s.docker_access,
-    category_id: s.category_id,
     note: s.note,
     enabled: s.enabled,
     ssl: s.ssl,
@@ -73,7 +71,6 @@ export function emptySiteForm(server?: Server): SiteFormValue {
     doc_root: '',
     flat: true,
     docker_access: false,
-    category_id: null,
     note: '',
     enabled: true,
     ssl: false,
@@ -191,17 +188,13 @@ export function SiteFields({
   value,
   onChange,
   server,
-  categories,
   isNew,
-  canCategorize,
   siteId,
 }: {
   value: SiteFormValue
   onChange: (v: SiteFormValue) => void
   server?: Server
-  categories: Category[]
   isNew: boolean
-  canCategorize: boolean
   /** Lets the document root field browse the website's folders. */
   siteId?: string
 }) {
@@ -310,18 +303,6 @@ export function SiteFields({
         </Field>
       )}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        {canCategorize && (
-          <Field label={tr('Category')} htmlFor="site-cat">
-            <Select id="site-cat" value={value.category_id ?? ''} onChange={(e) => set('category_id', e.target.value || null)}>
-              <option value="">{tr('None')}</option>
-              {categories.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </Select>
-          </Field>
-        )}
         <Field label={tr('Upload limit (MB)')} htmlFor="site-upload">
           <Input id="site-upload" type="number" min={1} max={4096} value={value.upload_mb} onChange={(e) => set('upload_mb', Number(e.target.value))} />
         </Field>

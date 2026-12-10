@@ -142,15 +142,6 @@ export function StatusDot({ online, label }: { online: boolean; label?: string }
   )
 }
 
-export function CategoryTag({ name, color }: { name: string; color: string }) {
-  return (
-    <span className="inline-flex h-6 max-w-full items-center gap-1.5 rounded-md border border-border bg-surface px-2 text-xs font-medium text-muted">
-      <span className="size-2 shrink-0 rounded-sm" style={{ background: color }} aria-hidden />
-      <span className="truncate">{name}</span>
-    </span>
-  )
-}
-
 /* ---------- Form controls ---------- */
 
 const control =

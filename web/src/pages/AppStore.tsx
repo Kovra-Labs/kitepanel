@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router'
-import { AlertTriangle, CheckCircle2, ExternalLink, Package, RefreshCw, Settings2, ShieldCheck } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, ExternalLink, Package, RefreshCw, Search, Settings2, ShieldCheck } from 'lucide-react'
 import { api, errorMessage } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { useBranding } from '../lib/branding'
@@ -8,10 +8,10 @@ import { useApi, useDocumentTitle } from '../lib/hooks'
 import { useRealtime, useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import { ago } from '../lib/format'
 import type { Catalog, CatalogApp, Server } from '../lib/types'
-import { JobLogModal } from '../components/jobs'
+import { JobProgress } from '../components/jobs'
 import { ManageModal } from '../components/appmanage'
 import { AppLogo } from '../components/applogo'
-import { Alert, Badge, Button, Card, Checkbox, cx, EmptyState, Field, Loading, Modal, PageHeader, Select, useToast } from '../components/ui'
+import { Alert, Badge, Button, Card, Checkbox, cx, EmptyState, Field, Input, Loading, Modal, PageHeader, Select, useToast } from '../components/ui'
 import { tt, useT } from '../lib/i18n'
 
 function InstallModal({
@@ -148,7 +148,8 @@ export default function AppStore() {
   const [params, setParams] = useSearchParams()
   const catalog = useApi<Catalog>('/apps')
   const server = useApi<Server>('/server')
-  const [category, setCategory] = useState('all')
+  const [filter, setFilter] = useState<'all' | 'installed'>('all')
+  const [q, setQ] = useState('')
   const [installing, setInstalling] = useState<CatalogApp | null>(null)
   const [managing, setManaging] = useState<CatalogApp | null>(null)
   const [jobId, setJobId] = useState<string | null>(null)
@@ -179,7 +180,13 @@ export default function AppStore() {
   if (catalog.error) return <Alert>{catalog.error}</Alert>
   if (!catalog.data) return null
   const cat = catalog.data
-  const apps = cat.apps.filter((a) => category === 'all' || (category === 'installed' ? server.data?.apps?.some((x) => x.id === a.id) : a.category === category))
+  const needle = q.trim().toLowerCase()
+  const catName = (id: string) => cat.categories.find((c) => c.id === id)?.name ?? ''
+  const apps = cat.apps.filter(
+    (a) =>
+      (filter === 'all' || server.data?.apps?.some((x) => x.id === a.id)) &&
+      (!needle || [a.name, a.id, a.description, tt(a.description), catName(a.category)].some((v) => v.toLowerCase().includes(needle))),
+  )
   const manage = can('apps.manage')
   const live = server.data?.id ? { ...server.data, online: rt.online ?? server.data.online } : undefined
 
@@ -213,96 +220,102 @@ export default function AppStore() {
         }
       />
       {!live && <Alert tone="warn">{t('The server agent is not connected yet.')}</Alert>}
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label={t('Filter by category')}>
-          {[{ id: 'all', name: tt('All') }, { id: 'installed', name: tt('Installed') }, ...cat.categories.map((c) => ({ ...c, name: tt(c.name) }))].map((c) => (
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <div className="relative w-full sm:w-72">
+          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-subtle" aria-hidden />
+          <Input type="search" aria-label={t('Search apps')} className="pl-9" placeholder={t('Search apps')} value={q} onChange={(e) => setQ(e.target.value)} />
+        </div>
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label={t('Filter apps')}>
+          {(['all', 'installed'] as const).map((id) => (
             <button
-              key={c.id}
+              key={id}
               type="button"
-              aria-pressed={category === c.id}
-              onClick={() => setCategory(c.id)}
+              aria-pressed={filter === id}
+              onClick={() => setFilter(id)}
               className={cx(
                 'h-8 rounded-lg border px-3 text-[13px] font-medium transition-colors',
-                category === c.id ? 'border-primary bg-primary-soft text-primary-text' : 'border-border bg-surface text-muted hover:text-fg',
+                filter === id ? 'border-primary bg-primary-soft text-primary-text' : 'border-border bg-surface text-muted hover:text-fg',
               )}
             >
-              {c.name}
+              {id === 'all' ? t('All') : t('Installed')}
             </button>
           ))}
         </div>
-        <span className="text-xs text-subtle">{t('Upstream versions checked')} {cat.checked_at ? ago(cat.checked_at) : 'never'}</span>
+        <span className="text-xs text-subtle sm:ml-auto">{t('Upstream versions checked')} {cat.checked_at ? ago(cat.checked_at) : 'never'}</span>
       </div>
-      {apps.length === 0 ? (
-        <Card>
-          <EmptyState icon={<Package className="size-6" />} title={category === 'installed' ? t('Nothing installed yet') : t('No apps in this category')} />
-        </Card>
-      ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {apps.map((a) => {
-            const inst = live?.apps.filter((x) => x.id === a.id) ?? []
-            const up = cat.upstream[a.id] ?? {}
-            const down = inst.filter((x) => x.status && x.status !== 'active')
-            return (
-              <Card key={a.id} className="flex h-full flex-col p-5">
-                <div className="flex items-start gap-3">
-                  <AppLogo id={a.id} name={a.name} />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <h3 className="truncate font-semibold">{a.name}</h3>
-                      <a href={a.homepage} target="_blank" rel="noopener noreferrer" className="text-subtle hover:text-fg" aria-label={t('{name} homepage', { name: a.name })}>
-                        <ExternalLink className="size-3.5" />
-                      </a>
+      <Card>
+        {apps.length === 0 ? (
+          <EmptyState icon={<Package className="size-6" />} title={needle ? t('No apps match') : filter === 'installed' ? t('Nothing installed yet') : t('No apps')} />
+        ) : (
+          <ul className="divide-y divide-border">
+            {apps.map((a) => {
+              const inst = live?.apps.filter((x) => x.id === a.id) ?? []
+              const up = cat.upstream[a.id] ?? {}
+              const down = inst.filter((x) => x.status && x.status !== 'active')
+              return (
+                <li key={a.id} className="flex flex-col gap-3 px-5 py-4 md:flex-row md:items-center md:gap-5">
+                  <div className="flex min-w-0 flex-1 items-start gap-3">
+                    <AppLogo id={a.id} name={a.name} />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <h3 className="truncate font-semibold">{a.name}</h3>
+                        <a href={a.homepage} target="_blank" rel="noopener noreferrer" className="text-subtle hover:text-fg" aria-label={t('{name} homepage', { name: a.name })}>
+                          <ExternalLink className="size-3.5" />
+                        </a>
+                        <span className="text-xs text-subtle">{tt(catName(a.category))}</span>
+                      </div>
+                      <p className="line-clamp-1 text-[13px] text-muted" title={tt(a.description)}>
+                        {tt(a.description)}
+                      </p>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        {a.versions.slice(0, 6).map((v) => (
+                          <Badge key={v} tone={inst.some((x) => x.version === v) ? 'ok' : up[v]?.eol ? 'danger' : 'neutral'}>
+                            {v}
+                            {up[v] && up[v].latest !== v && <span className="font-normal opacity-75">· {up[v].latest}</span>}
+                          </Badge>
+                        ))}
+                        {a.versions.length > 6 && <Badge>+{a.versions.length - 6}</Badge>}
+                        <span className="truncate text-xs text-subtle" title={a.source}>
+                          {t('Source: {source}', { source: a.source })}
+                        </span>
+                      </div>
                     </div>
-                    <p className="text-xs text-subtle">{cat.categories.find((c) => c.id === a.category)?.name}</p>
                   </div>
-                </div>
-                <p className="mt-3 line-clamp-2 min-h-10 text-[13px] text-muted">{tt(a.description)}</p>
-                <div className="mt-3 flex flex-wrap gap-1.5">
-                  {a.versions.slice(0, 6).map((v) => (
-                    <Badge key={v} tone={inst.some((x) => x.version === v) ? 'ok' : up[v]?.eol ? 'danger' : 'neutral'}>
-                      {v}
-                      {up[v] && up[v].latest !== v && <span className="font-normal opacity-75">· {up[v].latest}</span>}
-                    </Badge>
-                  ))}
-                  {a.versions.length > 6 && <Badge>+{a.versions.length - 6}</Badge>}
-                </div>
-                <p className="mt-3 mb-4 truncate text-xs text-subtle" title={a.source}>
-                  {t('Source: {source}', { source: a.source })}
-                </p>
-                <div className="mt-auto flex items-center justify-between gap-2 border-t border-border pt-4">
-                  {inst.length ? (
-                    down.length ? (
-                      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-warn-text">
-                        <AlertTriangle className="size-4" aria-hidden /> {down.map((x) => `${x.version} ${tt(x.status ?? "")}`).join(', ')}
-                      </span>
+                  <div className="flex shrink-0 items-center justify-between gap-3 md:justify-end">
+                    {inst.length ? (
+                      down.length ? (
+                        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-warn-text">
+                          <AlertTriangle className="size-4" aria-hidden /> {down.map((x) => `${x.version} ${tt(x.status ?? '')}`).join(', ')}
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ok-text">
+                          <CheckCircle2 className="size-4" aria-hidden /> {t('Installed {v1}', { v1: inst.map((x) => x.version).join(', ') })}
+                        </span>
+                      )
                     ) : (
-                      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ok-text">
-                        <CheckCircle2 className="size-4" aria-hidden /> {t('Installed {v1}', { v1: inst.map((x) => x.version).join(', ') })}
-                      </span>
-                    )
-                  ) : (
-                    <span className="text-xs text-subtle">{t('Not installed')}</span>
-                  )}
-                  {manage && (
-                    <div className="flex gap-2">
-                      {inst.length > 0 && (
-                        <Button size="sm" variant="secondary" icon={<Settings2 className="size-3.5" />} onClick={() => setManaging(a)}>
-                          {t('Manage')}
-                        </Button>
-                      )}
-                      {(!inst.length || a.multi) && (
-                        <Button size="sm" disabled={!live} onClick={() => setInstalling(a)}>
-                          {inst.length ? t('Add version') : t('Install')}
-                        </Button>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </Card>
-            )
-          })}
-        </div>
-      )}
+                      <span className="text-xs text-subtle">{t('Not installed')}</span>
+                    )}
+                    {manage && (
+                      <div className="flex gap-2">
+                        {inst.length > 0 && (
+                          <Button size="sm" variant="secondary" icon={<Settings2 className="size-3.5" />} onClick={() => setManaging(a)}>
+                            {t('Manage')}
+                          </Button>
+                        )}
+                        {(!inst.length || a.multi) && (
+                          <Button size="sm" disabled={!live} onClick={() => setInstalling(a)}>
+                            {inst.length ? t('Add version') : t('Install')}
+                          </Button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </Card>
       {installing && (
         <InstallModal
           key={installing?.id}
@@ -317,7 +330,7 @@ export default function AppStore() {
         />
       )}
       {managing && live && <ManageModal app={managing} server={live} catalog={cat} onClose={() => setManaging(null)} onJob={setJobId} />}
-      <JobLogModal jobId={jobId} onClose={() => setJobId(null)} />
+      <JobProgress jobId={jobId} onClose={() => setJobId(null)} />
     </>
   )
 }

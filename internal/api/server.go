@@ -176,11 +176,6 @@ func (s *Server) Handler() http.Handler {
 	p("POST /api/sites/{id}/build", auth.PermSitesManage, s.buildApp)
 	p("DELETE /api/sites/{id}", auth.PermSitesCreate, s.deleteSite)
 
-	a("GET /api/categories", s.listCategories)
-	p("POST /api/categories", auth.PermSitesCreate, s.saveCategory)
-	p("PUT /api/categories/{id}", auth.PermSitesCreate, s.saveCategory)
-	p("DELETE /api/categories/{id}", auth.PermSitesCreate, s.deleteCategory)
-
 	a("GET /api/databases", s.listDatabases)
 	a("GET /api/dbtools", s.getDBTools)
 	p("POST /api/dbtools", auth.PermAppsManage, s.setupDBTools)
@@ -294,6 +289,7 @@ func (s *Server) Handler() http.Handler {
 	wf := auth.PermWAF
 	p("GET /api/waf", wf, s.getWAF)
 	p("GET /api/waf/stats", wf, s.wafStats)
+	p("GET /api/waf/events", wf, s.wafEvents)
 	p("PUT /api/waf/global", wf, s.putWAFGlobal)
 	p("PUT /api/waf/sites/{id}", wf, s.putWAFSite)
 	p("POST /api/waf/block", wf, s.wafBlockIP)

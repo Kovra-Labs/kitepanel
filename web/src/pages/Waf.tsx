@@ -1,14 +1,14 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router'
-import { Ban, Download, Globe2, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { Ban, Download, Globe2, Pencil, Plus, RefreshCw, Search, Trash2 } from 'lucide-react'
 import { api, errorMessage } from '../lib/api'
 import { useBranding } from '../lib/branding'
 import { useApi, useDocumentTitle } from '../lib/hooks'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
-import { ago, dateTime } from '../lib/format'
+import { dateTime } from '../lib/format'
 import type { Job } from '../lib/types'
 import { Alert, Badge, Button, Card, CardHeader, Checkbox, EmptyState, Field, IconButton, Input, Loading, Modal, PageHeader, Segmented, Select, Tabs, Textarea, cx, useToast } from '../components/ui'
-import { DataTable, downloadCSV, type Column } from '../components/datatable'
+import { DataTable, downloadCSV, Pager, type Column } from '../components/datatable'
 import { LineChart } from '../components/charts'
 import { Ranked, StatTile as Tile } from '../components/stats'
 import { WorldMap, countryName, flag } from '../components/worldmap'
@@ -78,6 +78,14 @@ interface Stats {
   bans: { ip: string; until: number; hits: number; site: string }[]
 }
 
+interface EventPage {
+  events: Event[]
+  total: number
+  page: number
+  per_page: number
+  approx: boolean
+}
+
 type Tab = 'overview' | 'map' | 'events' | 'sites' | 'lists' | 'region'
 
 const ruleLabels: Record<string, string> = {
@@ -131,7 +139,7 @@ function useStats(hours: string) {
   return useApi<Stats>(`/waf/stats?hours=${hours}`)
 }
 
-function RangeBar({ hours, setHours, stats }: { hours: string; setHours: (h: string) => void; stats: ReturnType<typeof useStats> }) {
+function RangeBar({ hours, setHours, stats }: { hours: string; setHours: (h: string) => void; stats: { data: { approx: boolean } | null; loading: boolean; reload: () => void } }) {
   const t = useT()
   return (
     <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -247,11 +255,33 @@ function AttackMap({ hours, setHours }: { hours: string; setHours: (h: string) =
   )
 }
 
+const perPage = 50
+const livePoll = 5000
+
 function Events({ hours, setHours, block }: { hours: string; setHours: (h: string) => void; block: (ip: string) => void }) {
   const t = useT()
-  const stats = useStats(hours)
   const [rule, setRule] = useState('')
-  const rows = (stats.data?.recent ?? []).filter((e) => !rule || e.result === rule)
+  const [input, setInput] = useState('')
+  const [q, setQ] = useState('')
+  const [page, setPage] = useState(1)
+  const [live, setLive] = useState(true)
+  useEffect(() => {
+    const id = setTimeout(() => setQ(input.trim()), 300)
+    return () => clearTimeout(id)
+  }, [input])
+  useEffect(() => setPage(1), [hours, rule, q])
+  const qs = new URLSearchParams({ hours, page: String(page), per_page: String(perPage) })
+  if (rule) qs.set('rule', rule)
+  if (q) qs.set('q', q)
+  const ev = useApi<EventPage>(`/waf/events?${qs}`)
+  const reload = ev.reload
+  // Live: refresh the first page while the tab is visible; older pages stay still.
+  useEffect(() => {
+    if (!live || page !== 1) return
+    const id = setInterval(() => document.visibilityState === 'visible' && reload(), livePoll)
+    return () => clearInterval(id)
+  }, [live, page, reload])
+  const rows = ev.data?.events ?? []
   const cols: Column<Event>[] = [
     { key: 'time', header: 'Time', cell: (e) => <span className="text-muted tabular-nums">{dateTime(e.time)}</span> },
     { key: 'rule', header: 'Rule', cell: (e) => <Badge tone={e.result === 'cc' ? 'warn' : 'danger'}>{tt(ruleLabels[e.result ?? '']) ?? e.result}</Badge> },
@@ -291,29 +321,45 @@ function Events({ hours, setHours, block }: { hours: string; setHours: (h: strin
   ]
   return (
     <>
-      <RangeBar hours={hours} setHours={setHours} stats={stats} />
+      <RangeBar hours={hours} setHours={setHours} stats={ev} />
+      {ev.error && (
+        <div className="mb-4">
+          <Alert>{ev.error}</Alert>
+        </div>
+      )}
       <Card>
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border p-4">
+        <div className="flex flex-wrap items-center gap-2 border-b border-border p-4">
           <Select aria-label={t('Rule')} className="w-full sm:w-52" value={rule} onChange={(e) => setRule(e.target.value)}>
             <option value="">{t('All rules')}</option>
             {Object.entries(ruleLabels).map(([k, v]) => (
               <option key={k} value={k}>
-                {v}
+                {tt(v)}
               </option>
             ))}
           </Select>
-          <Button
-            size="sm"
-            variant="ghost"
-            icon={<Download className="size-3.5" />}
-            disabled={!rows.length}
-            onClick={() => downloadCSV('waf-events.csv', ['time', 'rule', 'method', 'path', 'status', 'ip', 'country', 'site', 'user_agent'], rows.map((e) => [new Date(e.time * 1000).toISOString(), e.result, e.method, e.path, e.status, e.ip, e.country, e.site, e.ua]))}
-          >
-            CSV
-          </Button>
+          <div className="relative w-full sm:w-64">
+            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-subtle" aria-hidden />
+            <Input type="search" aria-label={t('Search IP, path or website')} className="pl-9" placeholder={t('Search IP, path or website')} value={input} onChange={(e) => setInput(e.target.value)} />
+          </div>
+          <div className="ml-auto flex items-center gap-3">
+            <Checkbox label={t('Live')} checked={live} onChange={(e) => setLive(e.target.checked)} />
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={<Download className="size-3.5" />}
+              disabled={!rows.length}
+              onClick={() => downloadCSV('waf-events.csv', ['time', 'rule', 'method', 'path', 'status', 'ip', 'country', 'site', 'user_agent'], rows.map((e) => [new Date(e.time * 1000).toISOString(), e.result, e.method, e.path, e.status, e.ip, e.country, e.site, e.ua]))}
+            >
+              CSV
+            </Button>
+          </div>
         </div>
-        <DataTable rows={rows} columns={cols} rowKey={(e, i) => `${e.time}${e.ip}${i}`} loading={stats.loading} dense empty={t('No blocked requests in this period.')} />
-        <p className="border-t border-border px-5 py-2 text-xs text-muted">{t('Latest 50 events. Full history: Logs → Websites → WAF blocks.')}</p>
+        <DataTable rows={rows} columns={cols} rowKey={(e, i) => `${e.time}${e.ip}${e.site}${i}`} loading={ev.loading} dense empty={t('No blocked requests in this period.')} />
+        {/* The agent pages through the newest 10,000 matches. */}
+        {ev.data && <Pager page={page} total={Math.min(ev.data.total, 10_000)} perPage={perPage} onPage={setPage} />}
+        <p className="border-t border-border px-5 py-2 text-xs text-muted">
+          {live && page === 1 ? t('Live: new events appear automatically.') : t('Paused: turn on Live to follow new events.')}
+        </p>
       </Card>
     </>
   )
@@ -560,17 +606,6 @@ function Region({ data, run }: { data: WAFData; run: ReturnType<typeof useJob> }
   const toggle = (c: string) => setSel((s) => (s.includes(c) ? s.filter((x) => x !== c) : [...s, c]))
   return (
     <div className="space-y-6">
-      <Card className="flex flex-wrap items-center gap-4 p-5">
-        <div className="min-w-0 flex-1">
-          <div className="font-medium">{t('Country database')}</div>
-          <p className="text-[13px] text-muted">
-            {data.geo?.present ? t('Updated {ago}. Updated automatically every month.', { ago: ago(data.geo.updated) }) : t('Not downloaded yet: it is downloaded automatically once the server is online. Needed for region blocking and the attack map.')} {t('Data: DB-IP Lite (CC BY 4.0).')}
-          </p>
-        </div>
-        <Button variant={data.geo?.present ? 'secondary' : 'primary'} icon={<Download className="size-4" />} onClick={() => run('post', '/waf/geoip')}>
-          {data.geo?.present ? t('Update') : t('Download')}
-        </Button>
-      </Card>
       <Card>
         <CardHeader title={t('Blocked countries')} description={t('Visitors from these countries get 403 on websites with Region blocking turned on.')} />
         <div className="space-y-4 p-5">
