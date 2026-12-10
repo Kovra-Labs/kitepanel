@@ -620,6 +620,12 @@ func (s *Server) onJobDone(ctx context.Context, j *store.Job, res protocol.JobRe
 	if j.SiteID != nil {
 		siteID = *j.SiteID
 	}
+	if strings.HasPrefix(j.Action, "app.") && res.OK {
+		// Cron lines carry the runtimes' PATH: a runtime installed or removed changes it.
+		if crons, err := s.store.ListCrons(ctx, nil); err == nil && len(crons) > 0 {
+			s.syncCron(ctx, nil)
+		}
+	}
 	switch j.Action {
 	case spec.ActionSiteApply:
 		_ = s.store.SetSiteStatus(ctx, siteID, map[bool]string{true: "active", false: "error"}[res.OK])

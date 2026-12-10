@@ -438,8 +438,8 @@ var cronPath = runtimePath
 // cronScript is the shell line of a job: its runtimes' PATH, its folder, then the command.
 func cronScript(c spec.Cron, dir string) string {
 	script := "cd " + dir + " && ( " + c.Command + " )"
-	if len(c.Runtimes) > 0 {
-		script = "PATH=" + cronPath(c.Runtimes) + "; export PATH; " + script
+	if p := cronPath(c.Runtimes); len(c.Runtimes) > 0 || p != systemPath {
+		script = "PATH=" + p + "; export PATH; " + script
 	}
 	return script
 }

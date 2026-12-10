@@ -39,6 +39,8 @@ func TestRuntimePath(t *testing.T) {
 	}
 
 	// Not installed, invalid or missing: the system's own commands.
+	os.RemoveAll(root + "/node")
+	os.RemoveAll(root + "/python")
 	for _, rt := range []map[string]string{nil, {"php": "8.0"}, {"php": "../../etc"}, {"ruby": "3"}, {"go": "1.26"}} {
 		if p := runtimePath(rt); p != systemPath {
 			t.Errorf("%v: %s", rt, p)
@@ -72,5 +74,21 @@ func TestCronScriptRuntimes(t *testing.T) {
 	}
 	if err := (&spec.Cron{ID: tid(1), Schedule: "@daily", Command: "x", Runtimes: spec.Runtimes{"php": "5.6"}}).Validate(); err == nil {
 		t.Fatal("unknown PHP version accepted")
+	}
+}
+
+// With no version chosen, a shell gets the newest installed Node.js, Python and Go.
+func TestRuntimePathNewestInstalled(t *testing.T) {
+	root, _ := fakeRuntimes(t)
+	for _, d := range []string{"/node/22/bin", "/node/24/bin", "/go/1.25/bin", "/python/cpython-3.12.4-linux/bin"} {
+		os.MkdirAll(root+d, 0o755)
+	}
+	want := root + "/node/24/bin:" + root + "/python/cpython-3.12.4-linux/bin:" + root + "/go/1.25/bin:" + systemPath
+	if p := runtimePath(nil); p != want {
+		t.Fatalf("PATH\n got %s\nwant %s", p, want)
+	}
+	// A chosen version still wins.
+	if p := runtimePath(map[string]string{"nodejs": "22"}); !strings.HasPrefix(p, root+"/node/22/bin:") {
+		t.Fatalf("chosen version: %s", p)
 	}
 }

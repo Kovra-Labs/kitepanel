@@ -144,11 +144,21 @@ func (e *Executor) zipSite(ctx context.Context, user, base, part string) error {
 }
 
 func (e *Executor) tarSite(ctx context.Context, base, part string) error {
+	return e.tarDir(ctx, base, part, "./tmp", "./.kp/tmp")
+}
+
+// tarDir archives dir without the given ./paths.
+func (e *Executor) tarDir(ctx context.Context, base, part string, exclude ...string) error {
 	if !fileExists(base) {
 		return errors.New("the website folder does not exist")
 	}
-	e.Log("$ tar -czf " + part + " --exclude=./tmp --exclude=./.kp/tmp -C " + base + " .")
-	c := exec.CommandContext(ctx, "tar", "--create", "--gzip", "--file", part, "--exclude=./tmp", "--exclude=./.kp/tmp", "--warning=no-file-changed", "-C", base, ".")
+	args := []string{"--create", "--gzip", "--file", part}
+	for _, x := range exclude {
+		args = append(args, "--exclude="+x)
+	}
+	args = append(args, "--warning=no-file-changed", "-C", base, ".")
+	e.Log("$ tar " + strings.Join(args, " "))
+	c := exec.CommandContext(ctx, "tar", args...)
 	var out bytes.Buffer
 	c.Stdout, c.Stderr = &out, &out
 	err := c.Run()

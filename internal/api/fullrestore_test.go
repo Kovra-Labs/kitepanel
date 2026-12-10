@@ -39,13 +39,26 @@ func TestFullRestoreReaddsDeleted(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = st.SetSettings(ctx, map[string]string{wafSettingKey: `{"sites":{"` + site.ID + `":{"enabled":true,"mode":"block","sqli":true}}}`})
+	dev := &store.User{Username: "dev", Email: "dev@example.com", PasswordHash: "x", Role: "developer"}
+	if err := st.CreateUser(ctx, dev); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.SetUserSites(ctx, dev.ID, []string{site.ID})
+	for _, b := range []*store.BackupSchedule{{Kind: "site", TargetID: site.ID, Frequency: "daily", Hour: 2, Keep: 5, Format: "zip", Enabled: true},
+		{Kind: "database", TargetID: db.ID, Frequency: "weekly", Hour: 4, Keep: 3, Enabled: true}} {
+		if err := st.SaveBackupSchedule(ctx, b); err != nil {
+			t.Fatal(err)
+		}
+	}
 	j := spec.FullBackupJob{Sites: []spec.FullSite{{Domain: "a.com", User: site.SysUser}}, Databases: []spec.FullDB{{Engine: "mysql", Name: "a_db", User: "a_user"}}}
 	s.panelRows(ctx, &j, []string{site.ID}, []string{db.ID})
 	if err := j.Validate(false); err != nil {
 		t.Fatal(err)
 	}
+	_ = st.DeleteBackupSchedulesFor(ctx, "site", site.ID)
+	_ = st.DeleteBackupSchedulesFor(ctx, "database", db.ID)
 	_ = st.DeleteDatabase(ctx, db.ID)
-	_ = st.DeleteSite(ctx, site.ID) // cascades to its cron job and FTP account
+	_ = st.DeleteSite(ctx, site.ID) // cascades to its cron job, FTP account and user access
 	s.forgetWAFSite(ctx, site.ID)
 	if c, _ := st.ListCrons(ctx, nil); len(c) != 0 {
 		t.Fatalf("cron not deleted with the site: %d", len(c))
@@ -80,6 +93,18 @@ func TestFullRestoreReaddsDeleted(t *testing.T) {
 	if w, _ := s.loadWAF(ctx); !w.Sites[site.ID].Enabled || !w.Sites[site.ID].SQLi {
 		t.Fatalf("WAF settings: %+v", w.Sites)
 	}
+	if ids, _ := st.UserSiteIDs(ctx, dev.ID); len(ids) != 1 || ids[0] != site.ID {
+		t.Fatalf("user access: %v", ids)
+	}
+	scheds, _ := st.ListBackupSchedules(ctx)
+	if len(scheds) != 2 {
+		t.Fatalf("backup schedules: %d", len(scheds))
+	}
+	for _, b := range scheds {
+		if (b.Kind == "site" && (b.TargetID != site.ID || b.Format != "zip" || b.Keep != 5)) || (b.Kind == "database" && b.TargetID != db.ID) {
+			t.Fatalf("schedule: %+v", b)
+		}
+	}
 	// Running it again changes nothing; edits made since are kept.
 	_ = st.SetSettings(ctx, map[string]string{wafSettingKey: `{"sites":{"` + site.ID + `":{"enabled":true,"mode":"log"}}}`})
 	s.fullRestoreDone(ctx, raw)
@@ -88,6 +113,9 @@ func TestFullRestoreReaddsDeleted(t *testing.T) {
 	}
 	if c, _ := st.ListCrons(ctx, nil); len(c) != 1 {
 		t.Fatalf("cron duplicated: %d", len(c))
+	}
+	if sc, _ := st.ListBackupSchedules(ctx); len(sc) != 2 {
+		t.Fatalf("schedules duplicated: %d", len(sc))
 	}
 	if w, _ := s.loadWAF(ctx); w.Sites[site.ID].Mode != "log" {
 		t.Fatalf("existing WAF settings overwritten: %+v", w.Sites[site.ID])
@@ -116,5 +144,25 @@ func TestFullRestoreOldBackupWithoutRecords(t *testing.T) {
 	dbs, _ := st.ListDatabases(ctx, nil)
 	if len(dbs) != 1 || dbs[0].Name != "old_db" || dbs[0].Status != "active" {
 		t.Fatalf("databases: %+v", dbs)
+	}
+}
+
+// Backups made by 0.19.1 hold a database's row alone, not in a bundle.
+func TestFullRestoreDatabaseRow0191(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	sealer, _ := secure.LoadSealer(dir)
+	s := &Server{store: st, sealer: sealer, settings: newSettingsCache(st)}
+	ctx := context.Background()
+	row, _ := json.Marshal(map[string]any{"id": "01a25e14-0000-7000-8000-000000000001", "engine": "mysql", "name": "old_db", "username": "old_user", "note": "n", "status": "active", "created_at": 1})
+	raw, _ := json.Marshal(map[string]any{"databases": []spec.FullDB{{Engine: "mysql", Name: "old_db", User: "old_user", Record: row}}})
+	s.fullRestoreDone(ctx, raw)
+	d, err := st.DatabaseByID(ctx, "01a25e14-0000-7000-8000-000000000001")
+	if err != nil || d.Note != "n" {
+		t.Fatalf("database: %+v %v", d, err)
 	}
 }

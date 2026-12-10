@@ -307,7 +307,7 @@ func (a *Agent) runJob(ctx context.Context, id string, job protocol.Job, send fu
 	if strings.HasPrefix(job.Action, "app.") {
 		resetAvailability()
 	}
-	if !strings.HasPrefix(job.Action, "app.") && job.Action != spec.ActionService && job.Action != spec.ActionRepair && job.Action != spec.ActionClean {
+	if !strings.HasPrefix(job.Action, "app.") && job.Action != spec.ActionService && job.Action != spec.ActionRepair && job.Action != spec.ActionClean && job.Action != spec.ActionFullRestore {
 		return
 	}
 	send(protocol.TypeApps, "", DetectApps(ctx))

@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/kitepanel/kitepanel/internal/catalog"
 	"github.com/kitepanel/kitepanel/internal/spec"
 )
 
@@ -70,12 +71,31 @@ func ensurePHPBin(version string) (string, bool) {
 	return dir, true
 }
 
-// runtimePath builds a PATH with the chosen runtimes first; versions that are not
-// installed (or invalid) are left out, so the system's own command is used instead.
+// newestRuntime is the newest installed version of a runtime the App Store puts in its own
+// folder (Node.js, Python, Go), or "".
+func newestRuntime(kind string) string {
+	app := catalog.Default.App(kind)
+	if kind == "php" || app == nil {
+		return "" // PHP's newest version is already the system's php
+	}
+	for _, v := range app.Versions { // newest first
+		if dirExists(runtimeBinFor(kind, v)) {
+			return v
+		}
+	}
+	return ""
+}
+
+// runtimePath builds a PATH with the chosen runtimes first; a runtime with no version
+// chosen uses its newest installed one. Versions that are not installed (or invalid) are
+// left out, so the system's own command is used instead.
 func runtimePath(rt map[string]string) string {
 	var dirs []string
 	for _, kind := range spec.RuntimeKinds {
 		v := rt[kind]
+		if v == "" {
+			v = newestRuntime(kind)
+		}
 		if v == "" || spec.Runtimes(map[string]string{kind: v}).Validate() != nil {
 			continue
 		}

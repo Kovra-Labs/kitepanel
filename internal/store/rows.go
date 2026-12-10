@@ -9,7 +9,7 @@ import (
 
 // Rows of these tables travel in full server backups, so a deleted website or database
 // comes back in the panel when its files are restored.
-var rowTables = map[string]bool{"sites": true, "databases": true, "crons": true, "ftp_accounts": true}
+var rowTables = map[string]bool{"sites": true, "databases": true, "crons": true, "ftp_accounts": true, "backup_schedules": true}
 
 // ExportRows returns every column of every row of table, by id.
 func (s *Store) ExportRows(ctx context.Context, table string) (map[string]map[string]any, error) {
@@ -104,4 +104,29 @@ func (s *Store) columns(ctx context.Context, table string) (map[string]bool, err
 		out[n] = true
 	}
 	return out, rows.Err()
+}
+
+// SiteAccess lists, by website, the users given access to it.
+func (s *Store) SiteAccess(ctx context.Context) (map[string][]string, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT site_id, user_id FROM user_sites ORDER BY user_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]string{}
+	for rows.Next() {
+		var site, user string
+		if err := rows.Scan(&site, &user); err != nil {
+			return nil, err
+		}
+		out[site] = append(out[site], user)
+	}
+	return out, rows.Err()
+}
+
+// GrantSiteAccess gives a user access to a website when both exist.
+func (s *Store) GrantSiteAccess(ctx context.Context, userID, siteID string) error {
+	_, err := s.DB.ExecContext(ctx, `INSERT OR IGNORE INTO user_sites(user_id, site_id)
+		SELECT u.id, s.id FROM users u, sites s WHERE u.id=? AND s.id=?`, userID, siteID)
+	return err
 }

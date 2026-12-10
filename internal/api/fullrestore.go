@@ -15,10 +15,29 @@ import (
 // siteBundle is a website's panel data in a full backup: its row, cron jobs, FTP accounts
 // and WAF settings.
 type siteBundle struct {
-	Site  map[string]any   `json:"site"`
-	Crons []map[string]any `json:"crons,omitempty"`
-	FTP   []map[string]any `json:"ftp,omitempty"`
-	WAF   *wafSiteSettings `json:"waf,omitempty"`
+	Site      map[string]any   `json:"site"`
+	Crons     []map[string]any `json:"crons,omitempty"`
+	FTP       []map[string]any `json:"ftp,omitempty"`
+	WAF       *wafSiteSettings `json:"waf,omitempty"`
+	Schedules []map[string]any `json:"schedules,omitempty"` // backup schedules
+	Access    []string         `json:"access,omitempty"`    // users given access to it
+}
+
+// dbBundle is a database's panel data. 0.19.1 stored the row alone.
+type dbBundle struct {
+	Database  map[string]any   `json:"database"`
+	Schedules []map[string]any `json:"schedules,omitempty"`
+}
+
+// schedulesFor returns the backup schedules of one website or database.
+func schedulesFor(rows map[string]map[string]any, kind, id string) []map[string]any {
+	var out []map[string]any
+	for _, r := range rows {
+		if r["kind"] == kind && r["target_id"] == id {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // bySite groups exported rows by their site_id.
@@ -39,13 +58,15 @@ func (s *Server) panelRows(ctx context.Context, j *spec.FullBackupJob, siteIDs, 
 		crons, _ := s.store.ExportRows(ctx, "crons")
 		ftp, _ := s.store.ExportRows(ctx, "ftp_accounts")
 		cronsBy, ftpBy := bySite(crons), bySite(ftp)
+		scheds, _ := s.store.ExportRows(ctx, "backup_schedules")
+		access, _ := s.store.SiteAccess(ctx)
 		var waf map[string]wafSiteSettings
 		if w, err := s.loadWAF(ctx); err == nil {
 			waf = w.Sites
 		}
 		for i := range j.Sites {
 			id := siteIDs[i]
-			b := siteBundle{Site: rows[id], Crons: cronsBy[id], FTP: ftpBy[id]}
+			b := siteBundle{Site: rows[id], Crons: cronsBy[id], FTP: ftpBy[id], Schedules: schedulesFor(scheds, "site", id), Access: access[id]}
 			if ws, ok := waf[id]; ok {
 				b.WAF = &ws
 			}
@@ -53,8 +74,9 @@ func (s *Server) panelRows(ctx context.Context, j *spec.FullBackupJob, siteIDs, 
 		}
 	}
 	if rows, err := s.store.ExportRows(ctx, "databases"); err == nil {
+		scheds, _ := s.store.ExportRows(ctx, "backup_schedules")
 		for i := range j.Databases {
-			j.Databases[i].Record, _ = json.Marshal(rows[dbIDs[i]])
+			j.Databases[i].Record, _ = json.Marshal(dbBundle{Database: rows[dbIDs[i]], Schedules: schedulesFor(scheds, "database", dbIDs[i])})
 		}
 	}
 }
@@ -141,6 +163,16 @@ func (s *Server) fullRestoreDone(ctx context.Context, data json.RawMessage) {
 	}
 	for _, d := range out.Databases {
 		row, err := decodeRow(d.Record)
+		var scheds []map[string]any
+		if _, ok := row["database"]; ok {
+			var b dbBundle
+			dec := json.NewDecoder(bytes.NewReader(d.Record))
+			dec.UseNumber()
+			if dec.Decode(&b) != nil || b.Database == nil {
+				continue
+			}
+			row, scheds = b.Database, b.Schedules
+		}
 		if err != nil {
 			row = map[string]any{"id": store.NewID(), "engine": d.Engine, "name": d.Name, "username": d.User, "created_at": time.Now().Unix()}
 		}
@@ -161,13 +193,18 @@ func (s *Server) fullRestoreDone(ctx context.Context, data json.RawMessage) {
 			}
 		}
 		row["status"] = "active" // created and imported by the restore
-		if err := s.store.ImportRow(ctx, "databases", row); err != nil {
-			if !errors.Is(err, store.ErrConflict) {
-				slog.Error("full restore: re-adding database", "name", d.Name, "err", err)
-			}
+		err = s.store.ImportRow(ctx, "databases", row)
+		if err != nil && !errors.Is(err, store.ErrConflict) {
+			slog.Error("full restore: re-adding database", "name", d.Name, "err", err)
 			continue
 		}
-		added++
+		if err == nil {
+			added++
+		}
+		id, _ := row["id"].(string)
+		if db, gerr := s.store.DatabaseByID(ctx, id); gerr == nil && db.Name == d.Name {
+			s.importSchedules(ctx, "database", id, scheds)
+		}
 	}
 	if added > 0 {
 		slog.Info("full restore: re-added to the panel", "count", added)
@@ -230,5 +267,21 @@ func (s *Server) restoreSiteExtras(ctx context.Context, site *store.Site, b site
 		}
 		wafMu.Unlock()
 	}
+	s.importSchedules(ctx, "site", site.ID, b.Schedules)
+	for _, u := range b.Access {
+		_ = s.store.GrantSiteAccess(ctx, u, site.ID)
+	}
 	return crons
+}
+
+// importSchedules re-adds missing backup schedules of one website or database.
+func (s *Server) importSchedules(ctx context.Context, kind, id string, rows []map[string]any) {
+	for _, r := range rows {
+		if r["kind"] != kind || r["target_id"] != id {
+			continue
+		}
+		if err := s.store.ImportRow(ctx, "backup_schedules", r); err != nil && !errors.Is(err, store.ErrConflict) {
+			slog.Error("full restore: re-adding backup schedule", "kind", kind, "err", err)
+		}
+	}
 }

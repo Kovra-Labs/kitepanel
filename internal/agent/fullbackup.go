@@ -63,6 +63,7 @@ type fullManifest struct {
 	DBUsers   []dbUser              `json:"db_users"`
 	Panel     string                `json:"panel,omitempty"`
 	Logins    map[string][]ftpLogin `json:"logins,omitempty"` // SFTP/FTP logins by domain
+	Apps      []fullApp             `json:"apps,omitempty"`   // App Store software installed at backup time
 	Configs   []string              `json:"configs"`
 	Warnings  []string              `json:"warnings,omitempty"`
 }
@@ -161,6 +162,7 @@ func (e *Executor) FullBackup(ctx context.Context, j spec.FullBackupJob) (json.R
 	if len(j.Sites) > 0 {
 		_ = os.MkdirAll(filepath.Join(stage, "sites"), 0o700)
 	}
+	hasData := false
 	for _, s := range j.Sites {
 		dst := filepath.Join(stage, "sites", s.Domain+".tar.gz")
 		if e.DryRun {
@@ -171,6 +173,15 @@ func (e *Executor) FullBackup(ctx context.Context, j spec.FullBackupJob) (json.R
 			continue
 		}
 		m.Sites = append(m.Sites, s)
+		// A flat website's home folder (SSH keys, git and tool settings) lives outside it.
+		if data := spec.SiteDataDir(s.Domain, s.Flat); data != spec.SiteBase(s.Domain) && fileExists(data) && !e.DryRun {
+			_ = os.MkdirAll(filepath.Join(stage, "sitedata"), 0o700)
+			if err := e.tarDir(ctx, data, filepath.Join(stage, "sitedata", s.Domain+".tar.gz"), "./tmp", "./logs"); err != nil {
+				warn("website " + s.Domain + " home folder: " + err.Error())
+			} else {
+				hasData = true
+			}
+		}
 		if l := captureLogins(s.Domain); len(l) > 0 {
 			if m.Logins == nil {
 				m.Logins = map[string][]ftpLogin{}
@@ -181,6 +192,10 @@ func (e *Executor) FullBackup(ctx context.Context, j spec.FullBackupJob) (json.R
 	if len(m.Sites) > 0 {
 		names = append(names, "sites")
 	}
+	if hasData {
+		names = append(names, "sitedata")
+	}
+	m.Apps = backupApps(ctx)
 
 	mb, _ := json.MarshalIndent(m, "", "  ")
 	if err := os.WriteFile(filepath.Join(stage, "manifest.json"), mb, 0o600); err != nil {
@@ -422,6 +437,8 @@ func (e *Executor) FullRestore(ctx context.Context, j spec.FullBackupJob) (json.
 			if err := json.NewDecoder(io.LimitReader(tr, 32<<20)).Decode(m); err != nil || m.Format != fullFormat {
 				return nil, errors.New("this is not a KitePanel full backup")
 			}
+			// Software first, so configs, databases and websites find what they need.
+			e.installMissingApps(ctx, m.Apps, warn)
 			if want("sites") || want("configs") {
 				// PHP pools and app units need the website users.
 				for _, s := range m.Sites {
@@ -463,6 +480,15 @@ func (e *Executor) FullRestore(ctx context.Context, j spec.FullBackupJob) (json.
 			}
 			restored = append(restored, "database "+d.Name)
 			dbs = append(dbs, d)
+		case strings.HasPrefix(name, "sitedata/") && want("sites"):
+			domain := strings.TrimSuffix(strings.TrimPrefix(name, "sitedata/"), ".tar.gz")
+			s, ok := manifestSite(m, domain)
+			if !ok || !slices.ContainsFunc(sites, func(x spec.FullSite) bool { return x.Domain == domain }) {
+				continue // only for websites restored above
+			}
+			if err := e.restoreSiteData(ctx, s, tr); err != nil {
+				warn("website " + domain + " home folder: " + err.Error())
+			}
 		case strings.HasPrefix(name, "sites/") && want("sites"):
 			domain := strings.TrimSuffix(strings.TrimPrefix(name, "sites/"), ".tar.gz")
 			s, ok := manifestSite(m, domain)

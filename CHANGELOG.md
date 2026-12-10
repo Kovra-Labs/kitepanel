@@ -9,6 +9,16 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.19.2] - 2026-12-10
+
+### Added
+- **Full restore sets the server up as it was**: full backups list the App Store software that was installed (with its options, such as PHP extensions). A restore installs what this server lacks first, then restores configs, databases and websites, so a restore on a new server runs without installing anything by hand. Software that conflicts with what is installed (MySQL vs MariaDB) is left out with a warning.
+- Full backups keep each website's home folder (`/www/sitedata/<domain>`: SSH keys, git and tool settings), and a restore puts it back.
+- A restored website or database also gets back its backup schedules, and its users get back their access to it.
+
+### Fixed
+- `node: command not found` (also `go`, `python`) in a website's terminal and cron jobs after installing the runtime from the App Store: with no default version chosen in Settings, terminals and cron jobs now use the newest installed version. Installing or removing a runtime updates existing cron jobs.
+
 ## [0.19.1] - 2026-12-10
 
 ### Fixed

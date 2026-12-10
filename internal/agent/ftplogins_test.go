@@ -3,7 +3,10 @@ package agent
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+
+	"github.com/kitepanel/kitepanel/internal/catalog"
 )
 
 func TestCaptureLogins(t *testing.T) {
@@ -26,5 +29,14 @@ func TestCaptureLogins(t *testing.T) {
 	}
 	if shadowHashRe.MatchString("x:y") || shadowHashRe.MatchString("a\nb") {
 		t.Fatal("unsafe hash accepted")
+	}
+}
+
+func TestOptionsIn(t *testing.T) {
+	app := catalog.Default.App("php")
+	pkgs := map[string]string{"php8.3-fpm": "1", "php8.3-mysql": "1", "php8.2-pgsql": "1"}
+	got := optionsIn(app, "8.3", pkgs)
+	if !slices.Contains(got, "mysql") || slices.Contains(got, "pgsql") {
+		t.Fatalf("options: %v", got)
 	}
 }

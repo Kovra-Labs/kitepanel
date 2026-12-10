@@ -190,7 +190,7 @@ export default function Settings() {
 
       <Section
         title={t('Default runtimes')}
-        description={t('Versions the server terminal and server cron jobs use for php, node, python and go. A website terminal and its cron jobs always use the website\'s own version.')}
+        description={t('Versions terminals and cron jobs use for php, node, python and go. A website always uses its own version for its own type (a PHP website its PHP version); for the others, and on the server, these apply. Not chosen: the newest installed version.')}
         onSave={save('runtimes', RUNTIMES.map((r) => r.key))}
         saving={saving === 'runtimes'}
         dirty={dirty(RUNTIMES.map((r) => r.key))}
@@ -203,7 +203,7 @@ export default function Settings() {
             return (
               <Field key={r.key} label={r.name} htmlFor={`s-${r.key}`}>
                 <Select id={`s-${r.key}`} value={cur} onChange={(e) => set(r.key, e.target.value)}>
-                  <option value="">{t('System default')}</option>
+                  <option value="">{t('Newest installed')}</option>
                   {versions.map((v) => (
                     <option key={v} value={v}>
                       {r.name} {v}
