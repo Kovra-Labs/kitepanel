@@ -51,6 +51,8 @@ type Hello struct {
 	// fails its other open jobs: they were cut off by a restart.
 	Jobs        []string `json:"jobs,omitempty"`
 	ReportsJobs bool     `json:"reports_jobs,omitempty"`
+	// KeyPinned: the agent accepts any controller certificate of the same key.
+	KeyPinned bool `json:"key_pinned,omitempty"`
 }
 
 type Metrics struct {

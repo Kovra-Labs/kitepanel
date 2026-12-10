@@ -95,7 +95,8 @@ func (a *Agent) Run(ctx context.Context) {
 
 func (a *Agent) session(ctx context.Context) error {
 	wsURL := "ws" + strings.TrimPrefix(a.cfg.URL, "http") + "/api/agent/ws"
-	hc := &http.Client{Transport: &http.Transport{TLSClientConfig: tlsutil.PinnedConfig(a.cfg.Fingerprint)}}
+	var seenPin string
+	hc := &http.Client{Transport: &http.Transport{TLSClientConfig: tlsutil.PinnedKeyConfig(a.cfg.Fingerprint, a.cfg.KeyPin, func(p string) { seenPin = p })}}
 	dctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	conn, _, err := websocket.Dial(dctx, wsURL, &websocket.DialOptions{
 		HTTPClient: hc,
@@ -106,6 +107,13 @@ func (a *Agent) session(ctx context.Context) error {
 		return err
 	}
 	defer conn.CloseNow()
+	if a.cfg.KeyPin == "" && seenPin != "" && a.cfg.path != "" {
+		a.cfg.KeyPin = seenPin
+		if err := a.cfg.Save(a.cfg.path); err != nil {
+			a.cfg.KeyPin = ""
+			slog.Warn("could not save the controller key pin", "err", err)
+		}
+	}
 	conn.SetReadLimit(8 << 20)
 	slog.Info("connected to controller", "url", a.cfg.URL, "server_id", a.cfg.ServerID, "dry_run", a.dryRun)
 
@@ -151,7 +159,7 @@ func (a *Agent) session(ctx context.Context) error {
 	a.jobsMu.Unlock()
 	send(protocol.TypeHello, "", protocol.Hello{Hostname: host, OS: a.osInfo.ID, OSVersion: a.osInfo.VersionID, Codename: a.osInfo.Codename,
 		Arch: runtime.GOARCH, AgentVersion: a.version, CPUs: runtime.NumCPU(), MemTotal: mem["MemTotal"], DryRun: a.dryRun,
-		Jobs: running, ReportsJobs: true})
+		Jobs: running, ReportsJobs: true, KeyPinned: a.cfg.KeyPin != ""})
 	send(protocol.TypeApps, "", DetectApps(ctx))
 
 	go func() {

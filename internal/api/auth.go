@@ -266,6 +266,7 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u.SiteIDs = ids
+	s.noteHost(r, u.Role)
 	writeJSON(w, 200, map[string]any{"user": u, "permissions": auth.Permissions(u.Role), "csrf": sess.CSRF})
 }
 

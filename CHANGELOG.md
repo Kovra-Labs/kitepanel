@@ -9,6 +9,15 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.20.0] - 2026-12-10
+
+### Added
+- The API keys page shows the panel's certificate key pin and a ready `curl -k --pinnedpubkey …` example, so scripts can reach the API safely over the self-signed certificate.
+
+### Changed
+- The panel's self-signed certificate now covers the address you open the panel with, such as a public IP behind NAT (Tencent Cloud, AWS, …) or a domain. curl and other tools no longer fail with "no alternative certificate subject name matches". The certificate keeps its key and is swapped without a restart.
+- Agents now pin the panel's public key as well as its certificate, learned on their first connection after the update. The certificate is only reissued once every server's agent is online and pins the key, so no agent loses its connection.
+
 ## [0.19.3] - 2026-12-10
 
 ### Changed

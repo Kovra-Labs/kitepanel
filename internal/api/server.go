@@ -35,6 +35,7 @@ type Server struct {
 	version     string
 	fingerprint string // controller TLS cert fingerprint ("" when not pinned)
 	spkiPin     string // curl --pinnedpubkey value
+	selfTLS     *selfTLS
 	started     time.Time
 	loginIP     *auth.Limiter
 	loginUser   *auth.Limiter
@@ -65,6 +66,9 @@ type Options struct {
 	Fingerprint string
 	SPKIPin     string
 	Web         fs.FS
+	// Self-signed certificate files and how to load a reissued one ("" when not self-signed).
+	CertFile, KeyFile string
+	ReloadTLS         func() error
 }
 
 func New(o Options) *Server {
@@ -83,6 +87,9 @@ func New(o Options) *Server {
 		apiIP:       auth.NewLimiter(20, 15*time.Minute, 15*time.Minute),
 		totpLast:    map[string]int64{},
 	}
+	if o.CertFile != "" && o.ReloadTLS != nil {
+		s.selfTLS = &selfTLS{certFile: o.CertFile, keyFile: o.KeyFile, reload: o.ReloadTLS}
+	}
 	s.settings = newSettingsCache(o.Store)
 	o.Hub.OnJobDone = s.onJobDone
 	o.Hub.OnConnect = func(ctx context.Context, _ string) {
@@ -92,6 +99,7 @@ func New(o Options) *Server {
 		s.resyncDBTools(ctx)
 		s.resyncWAF(ctx)
 		s.autoGeoIP(ctx)
+		s.addCertNames(ctx)
 		s.moveSiteData(ctx)
 	}
 	return s
@@ -237,6 +245,7 @@ func (s *Server) Handler() http.Handler {
 	}
 	mux.Handle("GET /api/v1/me", s.requireAPIKey(http.HandlerFunc(s.apiMe)))
 	p("GET /api/apikeys", auth.PermAPIKeys, s.listAPIKeys)
+	p("GET /api/apikeys/pin", auth.PermAPIKeys, s.apiKeyPin)
 	p("POST /api/apikeys", auth.PermAPIKeys, s.createAPIKey)
 	p("DELETE /api/apikeys/{id}", auth.PermAPIKeys, s.deleteAPIKey)
 

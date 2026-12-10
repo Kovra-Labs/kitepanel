@@ -138,6 +138,14 @@ func (h *Hub) Control(serverID, jobID, action string) error {
 	return h.send(serverID, protocol.TypeJobCtl, jobID, protocol.JobControl{Action: action})
 }
 
+// KeyPinned reports whether the server's agent is online and pins the controller's key.
+func (h *Hub) KeyPinned(serverID string) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	a := h.agents[serverID]
+	return a != nil && a.hello.KeyPinned
+}
+
 // AgentVersion is the version the connected agent reported, or "" when offline.
 func (h *Hub) AgentVersion(serverID string) string {
 	h.mu.RLock()

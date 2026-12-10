@@ -15,6 +15,10 @@ type Config struct {
 	ServerID    FlexID `json:"server_id"`
 	Secret      string `json:"secret"`
 	Fingerprint string `json:"fingerprint"`
+	// KeyPin pins the controller's public key, learned on a connection the fingerprint
+	// verified; it keeps working when the controller reissues its certificate.
+	KeyPin string `json:"key_pin,omitempty"`
+	path   string
 }
 
 // FlexID reads a server id written as a number (agents enrolled before v0.6) or a UUID.
@@ -39,7 +43,7 @@ func LoadConfig(path string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &Config{}
+	c := &Config{path: path}
 	return c, json.Unmarshal(b, c)
 }
 

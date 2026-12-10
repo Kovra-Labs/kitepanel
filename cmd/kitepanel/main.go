@@ -111,9 +111,18 @@ func serve(args []string) error {
 		pin, _ = tlsutil.SPKIPin(certFile)
 	}
 
-	h := hub.New(st)
-	srv := api.New(api.Options{Config: cfg, Store: st, Hub: h, Sealer: sealer, Version: Version,
-		Fingerprint: fingerprint, SPKIPin: pin, Web: web.Dist()})
+	var certs *tlsutil.Reloader
+	if cfg.TLS {
+		if certs, err = tlsutil.NewReloader(certFile, keyFile); err != nil {
+			return err
+		}
+	}
+	opts := api.Options{Config: cfg, Store: st, Hub: hub.New(st), Sealer: sealer, Version: Version,
+		Fingerprint: fingerprint, SPKIPin: pin, Web: web.Dist()}
+	if fingerprint != "" {
+		opts.CertFile, opts.KeyFile, opts.ReloadTLS = certFile, keyFile, certs.Reload
+	}
+	srv := api.New(opts)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	go srv.RunScheduler(ctx)
@@ -129,11 +138,14 @@ func serve(args []string) error {
 		MaxHeaderBytes:    64 << 10,
 		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12},
 	}
+	if certs != nil {
+		httpSrv.TLSConfig.GetCertificate = certs.GetCertificate // reloads without a restart
+	}
 	errc := make(chan error, 1)
 	go func() {
 		if cfg.TLS {
 			slog.Info("KitePanel listening", "addr", "https://"+cfg.Addr, "version", Version, "fingerprint", fingerprint)
-			errc <- httpSrv.ListenAndServeTLS(certFile, keyFile)
+			errc <- httpSrv.ListenAndServeTLS("", "")
 		} else {
 			slog.Warn("TLS disabled: use only behind a TLS-terminating proxy or for development")
 			slog.Info("KitePanel listening", "addr", "http://"+cfg.Addr, "version", Version)

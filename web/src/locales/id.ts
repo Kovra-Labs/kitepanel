@@ -1127,6 +1127,8 @@ const id: Record<string, string> = {
   'User agent': 'User agent',
   'User deleted': 'Pengguna dihapus',
   'User saved': 'Pengguna disimpan',
+  'The panel uses its own (self-signed) certificate. --pinnedpubkey makes curl talk only to this panel; -k then only skips the certificate authority check. Never use -k without the pin: anyone between you and the panel could read the key.': 'Panel memakai sertifikatnya sendiri (self-signed). --pinnedpubkey membuat curl hanya mau terhubung ke panel ini; -k lalu hanya melewati pengecekan otoritas sertifikat. Jangan pakai -k tanpa pin: siapa pun di antara kamu dan panel bisa membaca key-nya.',
+  'Certificate key pin': 'Pin kunci sertifikat',
   'Using the API': 'Memakai API',
   'Value': 'Nilai',
   'Verification': 'Verifikasi',

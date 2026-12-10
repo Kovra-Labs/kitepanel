@@ -128,6 +128,7 @@ export function ApiKeys() {
   const tr = useT()
   const toast = useToast()
   const keys = useApi<ApiKey[]>('/apikeys')
+  const tls = useApi<{ pin: string; self_signed: boolean }>('/apikeys/pin')
   const [creating, setCreating] = useState(false)
   const [token, setToken] = useState('')
   const [revoke, setRevoke] = useState<ApiKey | null>(null)
@@ -197,7 +198,18 @@ export function ApiKeys() {
       <Card>
         <CardHeader title={tr('Using the API')} description={tr('Send the key in the Authorization header. Responses are JSON, newest first; pass ?before= from the previous page to go back further.')} />
         <div className="space-y-4 p-5 text-[13px]">
-          <pre className="overflow-x-auto rounded-lg bg-term p-3 font-mono text-xs leading-relaxed text-term-fg">{`curl -H "Authorization: Bearer kpk_…" "${origin}/api/v1/logs/sites/example.com/access?status=5xx&limit=100"`}</pre>
+          <pre className="overflow-x-auto rounded-lg bg-term p-3 font-mono text-xs leading-relaxed text-term-fg">{`curl ${tls.data?.self_signed && tls.data.pin ? `-k --pinnedpubkey "${tls.data.pin}" ` : ''}-H "Authorization: Bearer kpk_…" "${origin}/api/v1/logs/sites/example.com/access?status=5xx&limit=100"`}</pre>
+          {tls.data?.self_signed && tls.data.pin && (
+            <div className="space-y-2">
+              <p className="text-muted">
+                {tr('The panel uses its own (self-signed) certificate. --pinnedpubkey makes curl talk only to this panel; -k then only skips the certificate authority check. Never use -k without the pin: anyone between you and the panel could read the key.')}
+              </p>
+              <div>
+                <div className="mb-1 text-xs font-medium text-muted">{tr('Certificate key pin')}</div>
+                <CopyField value={tls.data.pin} />
+              </div>
+            </div>
+          )}
           <div className="relative overflow-x-auto">
             <table className="w-full text-left text-[13px]">
               <thead className="text-xs text-muted uppercase">
