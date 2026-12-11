@@ -114,6 +114,9 @@ func (u *Updater) Latest(ctx context.Context, channel string) (*Release, error) 
 			continue
 		}
 		out := &Release{Version: strings.TrimPrefix(r.TagName, "v"), Notes: r.Body, URL: r.HTMLURL, PublishedAt: r.PublishedAt, Prerelease: r.Prerelease}
+		if !strings.HasPrefix(out.URL, "https://") {
+			out.URL = "" // the panel links to it: never a javascript: or http: address
+		}
 		for _, a := range r.Assets {
 			switch a.Name {
 			case asset:

@@ -1697,6 +1697,8 @@ const id: Record<string, string> = {
   'Move to folder': 'Pindahkan ke folder',
   'Choose another folder.': 'Pilih folder lain.',
   'a folder cannot be moved into itself': 'folder tidak bisa dipindahkan ke dalam dirinya sendiri',
+  'cannot copy a folder into itself': 'folder tidak bisa disalin ke dalam dirinya sendiri',
+  'that path leaves the allowed folder': 'path itu keluar dari folder yang diizinkan',
   'you may not delete databases': 'Anda tidak diizinkan menghapus database',
   'compose.yaml in the folder': 'compose.yaml di folder',
   'Any local port': 'Port lokal apa saja',

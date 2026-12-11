@@ -258,9 +258,11 @@ function ReleaseNotes({ release }: { release: NonNullable<UpdateInfo['release']>
   return (
     <div className="mt-3 max-h-[50vh] overflow-y-auto rounded-lg border border-border bg-surface p-3">
       {sections.length ? <NoteList sections={sections} max={Infinity} /> : <p className="text-[13px] text-muted">{t('This release has no notes.')}</p>}
-      <a href={release.url} target="_blank" rel="noopener noreferrer" className="mt-2 inline-block text-[13px] text-primary-text underline">
-        {t('Release notes on GitHub')}
-      </a>
+      {release.url && (
+        <a href={release.url} target="_blank" rel="noopener noreferrer" className="mt-2 inline-block text-[13px] text-primary-text underline">
+          {t('Release notes on GitHub')}
+        </a>
+      )}
     </div>
   )
 }

@@ -346,7 +346,8 @@ func fsCopy(_ context.Context, root *os.Root, q fsReq) (any, error) {
 	if _, err := root.Lstat(to); err == nil {
 		return nil, userErr("already exists")
 	}
-	if to == from || strings.HasPrefix(to+"/", from+"/") {
+	// "." is the root: every destination is inside it, and the walk would copy its own copy forever.
+	if from == "." || to == from || strings.HasPrefix(to+"/", from+"/") {
 		return nil, userErr("cannot copy a folder into itself")
 	}
 	var total int64

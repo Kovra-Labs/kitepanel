@@ -757,8 +757,6 @@ func (s *Server) onJobDone(ctx context.Context, j *store.Job, res protocol.JobRe
 	}
 }
 
-func idString(id string) string { return id }
-
 // siteStats returns request statistics from the website's access log.
 func (s *Server) siteStats(w http.ResponseWriter, r *http.Request) {
 	x, ok := s.loadSite(w, r)

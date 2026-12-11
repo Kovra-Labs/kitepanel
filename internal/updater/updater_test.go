@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"slices"
 	"strconv"
 	"testing"
@@ -49,5 +50,25 @@ func TestFetchReportsProgress(t *testing.T) {
 	}
 	if _, err := u.fetch(t.Context(), srv.URL, 1000, nil); err == nil {
 		t.Fatal("oversized download accepted")
+	}
+}
+
+// The panel links to the release page, so only https addresses get through.
+func TestLatestDropsUnsafeReleaseLink(t *testing.T) {
+	for link, want := range map[string]string{"javascript:alert(1)": "", "http://example.com/r": "", "https://github.com/x/y/releases/tag/v1.0.0": "https://github.com/x/y/releases/tag/v1.0.0"} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			a := "kitepanel_linux_" + runtime.GOARCH + ".tar.gz"
+			w.Write([]byte(`[{"tag_name":"v1.0.0","html_url":` + strconv.Quote(link) + `,"assets":[{"name":"` + a + `","browser_download_url":"https://x/a"},{"name":"` + a + `.sig","browser_download_url":"https://x/s"}]}]`))
+		}))
+		u := New("x/y", "0.1.0")
+		u.APIBase = srv.URL
+		rel, err := u.Latest(t.Context(), "stable")
+		srv.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rel.URL != want {
+			t.Errorf("%s: got %q", link, rel.URL)
+		}
 	}
 }

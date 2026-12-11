@@ -9,6 +9,17 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.25.2] - 2026-12-12
+
+### Fixed
+- Copying the top folder of a website (or of the server) in the file manager copied the copy into itself without end until the 10 GB limit or a full disk. It is now refused like copying any folder into itself.
+
+### Security
+- The link to a release's notes is only shown when it is an https address.
+
+### Changed
+- CI also runs staticcheck.
+
 ## [0.25.1] - 2026-12-11
 
 ### Fixed

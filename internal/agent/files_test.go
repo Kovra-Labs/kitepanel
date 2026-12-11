@@ -87,7 +87,7 @@ func TestFilesScopeEscapes(t *testing.T) {
 }
 
 func TestFilesServerScope(t *testing.T) {
-	dir, server, _ := sandbox(t)
+	dir, server, site := sandbox(t)
 	for _, p := range []string{"/", "/etc", "/www", "/www/wwwroot", "/opt/kitepanel"} {
 		if _, err := call(t, fsDelete, fsReq{Scope: server, Paths: []string{p}}); err == nil || !strings.Contains(err.Error(), "protected") {
 			t.Errorf("delete %s: %v", p, err)
@@ -130,6 +130,15 @@ func TestFilesServerScope(t *testing.T) {
 	}
 	if _, err := call(t, fsCopy, fsReq{Scope: server, Path: "/www", To: "/www/wwwroot/copy"}); err == nil {
 		t.Error("copy into itself allowed")
+	}
+	// The root holds every destination: copying it used to recurse until the disk filled up.
+	for _, from := range []string{"", "/", "/.."} {
+		if _, err := call(t, fsCopy, fsReq{Scope: site, Path: from, To: "/app/copy"}); err == nil {
+			t.Errorf("copy of the root %q into itself allowed", from)
+		}
+	}
+	if _, err := os.Stat(dir + "/www/wwwroot/a.example.com/app/copy"); err == nil {
+		t.Error("root copy created a folder")
 	}
 }
 
