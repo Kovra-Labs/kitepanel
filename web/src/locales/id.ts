@@ -2104,6 +2104,22 @@ const id: Record<string, string> = {
   'Breadcrumb': 'Jejak navigasi',
   'password must be 10-128 characters': 'kata sandi harus 10-128 karakter',
   'password must contain letters and digits': 'kata sandi harus berisi huruf dan angka',
+  // Git deploy history
+  'A deploy is running. Open its log to follow each step.': 'Deploy sedang berjalan. Buka log-nya untuk mengikuti setiap langkah.',
+  'Deploy history': 'Riwayat deploy',
+  'Each deploy, by hand or on push, is listed here with its log.': 'Setiap deploy, manual atau saat push, tercatat di sini beserta log-nya.',
+  'Last deploy {when}: {result}.': 'Deploy terakhir {when}: {result}.',
+  'Leave the Secret field empty: the address itself is the secret. If the panel uses its own (self-signed) certificate, turn SSL verification off in the webhook.': 'Kosongkan kolom Secret: alamat ini sendiri adalah rahasianya. Jika panel memakai sertifikat sendiri (self-signed), matikan SSL verification di webhook.',
+  'No deploys yet': 'Belum ada deploy',
+  'Press Deploy now or push to the branch.': 'Klik Deploy sekarang atau push ke branch.',
+  'succeeded': 'berhasil',
+  'stopped': 'dihentikan',
+  'Started by': 'Dipicu oleh',
+  'Push (webhook)': 'Push (webhook)',
+  'Manual': 'Manual',
+  'Duration': 'Durasi',
+  // Git deploy history
+  'Deploy {domain} from Git ({branch})': 'Deploy {domain} dari Git ({branch})',
 }
 
 export default id

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -145,6 +146,8 @@ func (s *Server) queueAppJob(ctx context.Context, sv *store.Server, userID *stri
 	return job, 0, nil
 }
 
+var jobActionRe = regexp.MustCompile(`^[a-z][a-z0-9_.]{0,39}$`)
+
 func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 	ids, err := s.allowedSites(r.Context(), userFrom(r.Context()))
 	if err != nil {
@@ -152,7 +155,12 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	siteID := r.URL.Query().Get("site_id")
-	jobs, err := s.store.ListJobs(r.Context(), ids, siteID, 50)
+	action := r.URL.Query().Get("action")
+	if action != "" && !jobActionRe.MatchString(action) {
+		writeErr(w, 422, "invalid action")
+		return
+	}
+	jobs, err := s.store.ListJobs(r.Context(), ids, siteID, action, 50)
 	if err != nil {
 		internalErr(w, r, err)
 		return

@@ -9,6 +9,12 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.25.0] - 2026-12-11
+
+### Added
+- Deploy history on a website's Git tab: every deploy, by hand or on push, with its status (running, succeeded, failed), start time, duration, what started it and the error, updated live. Each row opens the full log. Deploy now opens the live log right away, and the log ends with the commit that is now in place.
+- The Git tab explains what to put in the webhook form: leave Secret empty, and turn SSL verification off when the panel uses its own certificate.
+
 ## [0.24.0] - 2026-12-11
 
 ### Added

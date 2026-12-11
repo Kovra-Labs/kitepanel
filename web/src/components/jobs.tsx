@@ -34,6 +34,8 @@ function translateTitle(s: string) {
   if (tt(s) !== s) return tt(s)
   const full = /^Full server backup \((\d+) websites, (\d+) databases\)$/.exec(s)
   if (full) return tt('Full server backup ({sites} websites, {dbs} databases)', { sites: full[1], dbs: full[2] })
+  const git = /^Deploy (\S+) from Git \((.+)\)$/.exec(s)
+  if (git) return tt('Deploy {domain} from Git ({branch})', { domain: git[1], branch: git[2] })
   const p = titlePrefixes.find((x) => s.startsWith(x + ' '))
   return p ? `${tt(p)} ${s.slice(p.length + 1)}` : s
 }
@@ -106,8 +108,8 @@ export function JobLogModal({ jobId, onClose }: { jobId: string | null; onClose:
   )
 }
 
-// Only installs and updates open the live log; every task reports with a toast when done.
-const logActions = new Set(['install', 'update', 'agent.update'])
+// Installs, updates and Git deploys open the live log; every task reports with a toast when done.
+const logActions = new Set(['install', 'update', 'agent.update', 'site.git_deploy'])
 export const jobFinished = (s: JobStatus) => s === 'success' || s === 'failed' || s === 'stopped'
 const pollEvery = 3000
 

@@ -54,3 +54,31 @@ func TestAppJobsAndStates(t *testing.T) {
 		t.Fatalf("paused job after disconnect: %q", j.Status)
 	}
 }
+
+func TestListJobsByAction(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	sv := &Server{Name: "local"}
+	if err := st.CreateServer(ctx, sv); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []string{"site.git_deploy", "site.apply", "site.git_deploy"} {
+		if err := st.CreateJob(ctx, &Job{ServerID: sv.ID, Action: a, Params: "{}"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all, _ := st.ListJobs(ctx, nil, "", "", 50)
+	deploys, err := st.ListJobs(ctx, nil, "", "site.git_deploy", 50)
+	if err != nil || len(all) != 3 || len(deploys) != 2 {
+		t.Fatalf("all %d, deploys %d, %v", len(all), len(deploys), err)
+	}
+	for _, j := range deploys {
+		if j.Action != "site.git_deploy" {
+			t.Fatalf("got %s", j.Action)
+		}
+	}
+}

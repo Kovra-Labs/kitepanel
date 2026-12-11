@@ -1,10 +1,14 @@
-import { useEffect, useId, useState } from 'react'
-import { GitBranch, KeyRound, Link2, Rocket, Save, Trash2 } from 'lucide-react'
+import { useCallback, useEffect, useId, useState } from 'react'
+import { GitBranch, History, KeyRound, Link2, Rocket, Save, ScrollText, Trash2 } from 'lucide-react'
 import { api, errorMessage } from '../lib/api'
 import { useApi } from '../lib/hooks'
+import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
+import { ago, dateTime } from '../lib/format'
+import { DataTable } from './datatable'
+import { JobLogModal, JobStatusBadge } from './jobs'
 import { useT } from '../lib/i18n'
 import type { Job, Site } from '../lib/types'
-import { Alert, Button, Card, CardHeader, CopyField, Field, Input, Loading, useConfirm, useToast } from './ui'
+import { Alert, Button, Card, CardHeader, CopyField, EmptyState, Field, IconButton, Input, Loading, useConfirm, useToast } from './ui'
 
 interface GitSettings {
   repo: string
@@ -112,6 +116,8 @@ export function GitTab({ site, onJob, canEdit }: { site: Site; onJob: (id: strin
         </div>
       </Card>
 
+      {saved.repo && <DeployHistory site={site} />}
+
       {ssh && canEdit && (
         <Card>
           <CardHeader
@@ -164,9 +170,116 @@ export function GitTab({ site, onJob, canEdit }: { site: Site; onJob: (id: strin
               </p>
             )}
             <p className="text-xs text-muted">{t('The panel must be reachable from the Git host for webhooks to work.')}</p>
+            <p className="text-xs text-muted">{t('Leave the Secret field empty: the address itself is the secret. If the panel uses its own (self-signed) certificate, turn SSL verification off in the webhook.')}</p>
           </div>
         </Card>
       )}
     </div>
+  )
+}
+
+const isRunning = (j: Job) => j.status === 'queued' || j.status === 'running' || j.status === 'paused'
+
+function seconds(n: number) {
+  const s = Math.max(0, Math.round(n))
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`
+}
+
+/** Time a job took, counting up every second while it runs. */
+function Elapsed({ job }: { job: Job }) {
+  const running = isRunning(job)
+  const [now, setNow] = useState(() => Date.now() / 1000)
+  useEffect(() => {
+    if (!running) return
+    const id = setInterval(() => setNow(Date.now() / 1000), 1000)
+    return () => clearInterval(id)
+  }, [running])
+  return <span className="tabular-nums">{seconds((job.finished_at ?? (running ? now : job.created_at)) - job.created_at)}</span>
+}
+
+/** Recent deploys of this website with their status, live, and their logs. */
+function DeployHistory({ site }: { site: Site }) {
+  const t = useT()
+  const res = useApi<Job[]>(`/jobs?site_id=${site.id}&action=site.git_deploy`)
+  const [open, setOpen] = useState<string | null>(null)
+  const reload = res.reload
+  useRealtimeEvent(
+    useCallback(
+      (e: RtEvent) => {
+        const j = e.data as Job
+        if ((e.type === 'job.created' || e.type === 'job.state' || e.type === 'job.done') && j.site_id === site.id && j.action === 'site.git_deploy') reload()
+      },
+      [site.id, reload],
+    ),
+  )
+  const jobs = res.data ?? []
+  const current = jobs.find(isRunning)
+  const last = jobs.find((j) => !isRunning(j))
+  return (
+    <Card>
+      <CardHeader
+        title={t('Deploy history')}
+        description={
+          current
+            ? t('A deploy is running. Open its log to follow each step.')
+            : last
+              ? t('Last deploy {when}: {result}.', { when: ago(last.created_at), result: t(last.status === 'success' ? 'succeeded' : last.status === 'failed' ? 'failed' : 'stopped') })
+              : t('Each deploy, by hand or on push, is listed here with its log.')
+        }
+        actions={
+          current && (
+            <Button variant="secondary" icon={<ScrollText className="size-4" />} onClick={() => setOpen(current.id)}>
+              {t('Show log')}
+            </Button>
+          )
+        }
+      />
+      {res.error ? (
+        <div className="p-5">
+          <Alert>{res.error}</Alert>
+        </div>
+      ) : jobs.length === 0 && !res.loading ? (
+        <EmptyState icon={<History className="size-6" />} title={t('No deploys yet')} description={t('Press Deploy now or push to the branch.')} />
+      ) : (
+        <DataTable
+          rows={jobs.slice(0, 20)}
+          rowKey={(j) => j.id}
+          loading={res.loading}
+          dense
+          onRowClick={(j) => setOpen(j.id)}
+          columns={[
+            { key: 'status', header: 'Status', primary: true, cell: (j) => <JobStatusBadge status={j.status} /> },
+            {
+              key: 'started',
+              header: 'Started',
+              cell: (j) => (
+                <span className="text-muted" title={dateTime(j.created_at)}>
+                  {ago(j.created_at)}
+                </span>
+              ),
+            },
+            { key: 'took', header: 'Duration', cell: (j) => <Elapsed job={j} /> },
+            { key: 'trigger', header: 'Started by', cell: (j) => <span className="text-muted">{t(j.user_id ? 'Manual' : 'Push (webhook)')}</span> },
+            {
+              key: 'error',
+              header: 'Result',
+              className: 'max-w-72 truncate',
+              cell: (j) => (j.error ? <span className="text-danger-text" title={j.error}>{t(j.error)}</span> : <span className="text-subtle">-</span>),
+            },
+            {
+              key: 'actions',
+              header: '',
+              align: 'right',
+              cell: (j) => (
+                <IconButton label={t('Show log')} onClick={() => setOpen(j.id)}>
+                  <ScrollText className="size-4" />
+                </IconButton>
+              ),
+            },
+          ]}
+        />
+      )}
+      <JobLogModal jobId={open} onClose={() => setOpen(null)} />
+    </Card>
   )
 }

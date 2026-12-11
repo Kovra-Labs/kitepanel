@@ -150,6 +150,9 @@ func (e *Executor) GitDeploy(ctx context.Context, g spec.GitDeploy) error {
 		return errors.New("could not update the files")
 	}
 	_ = git("submodule", "update", "--init", "--recursive", "--depth", "1")
+	// Shows which commit is now live in the job log.
+	e.Log("commit now in place:")
+	_ = e.cmdEnvAs(ctx, gitEnv(s.Domain), cred, "git", "-C", target, "log", "-1", "--format=%h %s (%an, %cr)")
 	if g.Command != "" {
 		env := gitEnv(s.Domain)
 		if s.IsApp() {
@@ -168,6 +171,7 @@ func (e *Executor) GitDeploy(ctx context.Context, g spec.GitDeploy) error {
 			e.Log("could not restart the app: " + err.Error())
 		}
 	}
+	e.Log("deploy finished")
 	return nil
 }
 

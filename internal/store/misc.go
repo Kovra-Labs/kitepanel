@@ -139,12 +139,17 @@ func (s *Store) OpenJobsBefore(ctx context.Context, serverID string, t int64) ([
 }
 
 // ListJobs returns recent jobs; allowSites != nil restricts to jobs of those websites.
-func (s *Store) ListJobs(ctx context.Context, allowSites []string, siteID string, limit int) ([]*Job, error) {
+// ListJobs returns the newest jobs; siteID and action narrow the list when not empty.
+func (s *Store) ListJobs(ctx context.Context, allowSites []string, siteID, action string, limit int) ([]*Job, error) {
 	q := `SELECT id, server_id, site_id, user_id, action, params, status, error, created_at, finished_at FROM jobs WHERE 1=1`
 	args := []any{}
 	if siteID != "" {
 		q += ` AND site_id=?`
 		args = append(args, siteID)
+	}
+	if action != "" {
+		q += ` AND action=?`
+		args = append(args, action)
 	}
 	if allowSites != nil {
 		q += ` AND site_id IN (SELECT value FROM json_each(?))`
