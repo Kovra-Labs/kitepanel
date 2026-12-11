@@ -54,8 +54,16 @@ jobs:
         with:
           name: web-dist
           path: web/dist
-      # nginx lets the tests check the configs the agent writes with "nginx -t".
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq nginx
+      # nginx lets the tests check the configs the agent writes with "nginx -t". Install it from
+      # nginx.org like the panel does (Ubuntu's 1.24 lacks "http2 on"), and let the tests bind
+      # the low ports in those configs without root.
+      - name: nginx from nginx.org
+        run: |
+          curl -fsSL https://nginx.org/keys/nginx_signing.key | sudo tee /etc/apt/keyrings/nginx.asc >/dev/null
+          echo "deb [signed-by=/etc/apt/keyrings/nginx.asc] https://nginx.org/packages/ubuntu $(lsb_release -cs) nginx" | sudo tee /etc/apt/sources.list.d/nginx.list
+          sudo apt-get update -qq && sudo apt-get install -y -qq nginx
+          nginx -v
+          sudo sysctl -w net.ipv4.ip_unprivileged_port_start=0
       - name: gofmt
         run: test -z "$(gofmt -l cmd internal)" || { gofmt -l cmd internal; exit 1; }
       - run: go vet ./...
