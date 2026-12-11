@@ -92,6 +92,19 @@ func gitEnv(domain string) []string {
 	}
 }
 
+// commandEnv is what the command after a pull gets on a non-app website: the runtimes its
+// terminal has (the website's PHP version, Node.js from the App Store…) and a writable HOME
+// for composer and npm caches.
+func commandEnv(s spec.Site, rt spec.Runtimes) []string {
+	return []string{
+		"PATH=" + runtimePath(rt),
+		"HOME=" + spec.SiteDataDir(s.Domain, s.Flat),
+		"USER=" + s.User,
+		"LANG=C.UTF-8",
+		"GIT_TERMINAL_PROMPT=0",
+	}
+}
+
 // GitDeploy fetches the branch into the deploy folder and runs the command, all as the
 // website user. Files that are not in the repository (uploads, .env) are left alone.
 func (e *Executor) GitDeploy(ctx context.Context, g spec.GitDeploy) error {
@@ -154,7 +167,7 @@ func (e *Executor) GitDeploy(ctx context.Context, g spec.GitDeploy) error {
 	e.Log("commit now in place:")
 	_ = e.cmdEnvAs(ctx, gitEnv(s.Domain), cred, "git", "-C", target, "log", "-1", "--format=%h %s (%an, %cr)")
 	if g.Command != "" {
-		env := gitEnv(s.Domain)
+		env := commandEnv(s, g.Runtimes)
 		if s.IsApp() {
 			env = appEnv(s)
 			for k, v := range s.Env {

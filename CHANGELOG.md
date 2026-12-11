@@ -9,6 +9,11 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.25.1] - 2026-12-11
+
+### Fixed
+- The command after a Git deploy did not find Node.js, Python or Go installed from the App Store ("npm: not found"), and ran the newest PHP instead of the website's own version. It now gets the same runtimes as the website's terminal, and composer and npm keep their caches in the website's data folder.
+
 ## [0.25.0] - 2026-12-11
 
 ### Added

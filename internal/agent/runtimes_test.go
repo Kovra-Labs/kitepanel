@@ -92,3 +92,18 @@ func TestRuntimePathNewestInstalled(t *testing.T) {
 		t.Fatalf("chosen version: %s", p)
 	}
 }
+
+// A Laravel site's deploy command needs npm from the App Store and the site's own PHP.
+func TestDeployCommandFindsSiteRuntimes(t *testing.T) {
+	root, bin := fakeRuntimes(t)
+	os.WriteFile(bin+"/php8.3", []byte("#!/bin/sh\n"), 0o755)
+	os.MkdirAll(root+"/node/24/bin", 0o755)
+	s := spec.Site{Domain: "shop.example", User: "kpshop", Type: "php", PHPVersion: "8.3"}
+	env := strings.Join(commandEnv(s, s.Runtimes(nil)), "\n")
+	if !strings.Contains(env, "PATH="+root+"/php/8.3/bin:"+root+"/node/24/bin:") {
+		t.Fatalf("PATH lacks the site's PHP or Node.js:\n%s", env)
+	}
+	if !strings.Contains(env, "HOME="+spec.SiteDataDir(s.Domain, false)+"\n") {
+		t.Fatalf("HOME:\n%s", env)
+	}
+}

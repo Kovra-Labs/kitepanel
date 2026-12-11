@@ -103,6 +103,7 @@ func (s *Server) queueGitDeploy(r *http.Request, x *store.Site, userID *string) 
 		return nil, 409, "set up Git deploy first"
 	}
 	j := gitJob(x, g)
+	j.Runtimes = s.runtimesFor(x)
 	if err := j.Validate(); err != nil {
 		return nil, 422, err.Error()
 	}

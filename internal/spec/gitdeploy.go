@@ -20,6 +20,8 @@ type GitDeploy struct {
 	Branch  string `json:"branch"`
 	Dir     string `json:"dir"`               // folder in the website folder that holds the checkout ("." = the folder itself)
 	Command string `json:"command,omitempty"` // runs after each pull, in Dir, as the website user
+	// Runtimes the command finds first in PATH (the website's PHP, Node.js…), like its terminal.
+	Runtimes Runtimes `json:"runtimes,omitempty"`
 }
 
 var (
@@ -65,6 +67,9 @@ func (g *GitDeploy) Validate() error {
 	}
 	if g.Command != "" && !ValidCommand(g.Command) {
 		return errors.New("the command must be one line of at most 1000 characters")
+	}
+	if err := g.Runtimes.Validate(); err != nil {
+		return err
 	}
 	return nil
 }

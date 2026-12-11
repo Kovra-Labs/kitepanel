@@ -40,3 +40,10 @@ func TestSiteExtrasRejectConfigInjection(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestGitDeployRejectsUnknownRuntimes(t *testing.T) {
+	g := GitDeploy{Site: Site{Domain: "a.example", User: "kpa", Type: "php"}, Repo: "https://github.com/o/r.git", Branch: "main", Dir: ".", Runtimes: Runtimes{"nodejs": "../../bin"}}
+	if err := g.Validate(); err == nil {
+		t.Fatal("accepted a runtime version that is not in the catalog")
+	}
+}
