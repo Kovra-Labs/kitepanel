@@ -7,6 +7,7 @@ export interface User {
   email: string
   role: Role
   totp_enabled: boolean
+  reauth_once?: boolean
   theme: ThemeMode
   disabled: boolean
   created_at: number

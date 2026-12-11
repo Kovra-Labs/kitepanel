@@ -7,7 +7,7 @@ import { useBranding } from '../lib/branding'
 import { useApi, useDocumentTitle } from '../lib/hooks'
 import { dateTime } from '../lib/format'
 import type { SessionInfo } from '../lib/types'
-import { Alert, Badge, Button, Card, CardHeader, Field, Input, PageHeader, useConfirm, useToast } from '../components/ui'
+import { Alert, Badge, Button, Card, CardHeader, Checkbox, Field, Input, PageHeader, useConfirm, useToast } from '../components/ui'
 import { useT } from '../lib/i18n'
 
 /** Shows freshly created recovery codes once, with copy and download. */
@@ -209,6 +209,38 @@ function deviceLabel(ua: string) {
   return [browser, os].filter(Boolean).join(' · ') || ua.slice(0, 40) || '—'
 }
 
+/** How often sensitive actions ask for the password again: every 15 minutes, or once per sign-in. */
+function Confirmation() {
+  const t = useT()
+  const toast = useToast()
+  const { me, refresh } = useAuth()
+  const [busy, setBusy] = useState(false)
+  const once = !!me?.user.reauth_once
+  return (
+    <Card>
+      <CardHeader title={t('Password confirmation')} description={t('Sensitive actions (users, backups, terminal, settings…) ask for your password first.')} />
+      <Checkbox
+        label={t('Ask only once per sign-in')}
+        description={once ? t('Your password is not asked again until you sign out or the session ends.') : t('Off: asked again 15 minutes after the last confirmation. Safer on shared computers.')}
+        checked={once}
+        disabled={busy}
+        onChange={async (e) => {
+          setBusy(true)
+          try {
+            await api.put('/auth/reauth-mode', { once: e.target.checked })
+            await refresh()
+            toast('ok', t('Saved'))
+          } catch (err) {
+            toast('danger', errorMessage(err))
+          } finally {
+            setBusy(false)
+          }
+        }}
+      />
+    </Card>
+  )
+}
+
 function Sessions() {
   const t = useT()
   const toast = useToast()
@@ -370,6 +402,9 @@ export default function Profile() {
         </Card>
         <div className="xl:col-span-2">
           <TwoFactor />
+        </div>
+        <div className="xl:col-span-2">
+          <Confirmation />
         </div>
         {!me.must_setup_2fa && (
           <div className="xl:col-span-2">

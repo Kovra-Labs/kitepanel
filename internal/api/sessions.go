@@ -11,8 +11,8 @@ import (
 	"github.com/kitepanel/kitepanel/internal/store"
 )
 
-// sudoWindow is how long a re-authentication unlocks sensitive actions.
-const sudoWindow = 10 * time.Minute
+// sudoWindow is how long a re-authentication unlocks sensitive actions (unless the user chose once per sign-in).
+const sudoWindow = 15 * time.Minute
 
 // touchEvery throttles last-seen writes.
 const touchEvery = time.Minute
@@ -50,15 +50,26 @@ var setupPaths = map[string]bool{
 	"/api/auth/password": true, "/api/changelog": true, "/api/auth/reauth": true,
 }
 
-// sudoActive reports whether the session re-authenticated recently.
-func sudoActive(ss *store.Session) bool {
-	return ss != nil && time.Since(time.Unix(ss.ReauthAt, 0)) < sudoWindow
+// sudoActive reports whether the session re-authenticated recently, or at all for a user who
+// confirms once per sign-in (signing in counts; the session's own limits still apply).
+func sudoActive(u *store.User, ss *store.Session) bool {
+	return sudoLeft(u, ss) > 0
+}
+
+func sudoLeft(u *store.User, ss *store.Session) time.Duration {
+	if ss == nil || ss.ReauthAt == 0 {
+		return 0
+	}
+	if u != nil && u.ReauthOnce {
+		return time.Until(time.Unix(ss.ExpiresAt, 0))
+	}
+	return sudoWindow - time.Since(time.Unix(ss.ReauthAt, 0))
 }
 
 // requireSudo guards a sensitive action: without a recent re-authentication it answers 403 + reauth.
 func (s *Server) requireSudo(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !sudoActive(sessionFrom(r.Context())) {
+		if !sudoActive(userFrom(r.Context()), sessionFrom(r.Context())) {
 			writeJSON(w, 403, map[string]any{"error": "confirm your identity to continue", "reauth": true})
 			return
 		}
@@ -124,16 +135,39 @@ func (s *Server) reauth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, "auth.reauth", "")
-	writeJSON(w, 200, map[string]any{"ok": true, "expires_in": int(sudoWindow.Seconds())})
+	left := sudoWindow
+	if userFrom(r.Context()).ReauthOnce {
+		left = time.Until(time.Unix(sessionFrom(r.Context()).ExpiresAt, 0))
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "expires_in": int(left.Seconds())})
+}
+
+// setReauthMode lets a user confirm their password once per sign-in instead of every 15 minutes.
+// Changing it needs a fresh confirmation (requireSudo) and is audited.
+func (s *Server) setReauthMode(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Once bool `json:"once"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	u := userFrom(r.Context())
+	if err := s.store.SetUserReauthOnce(r.Context(), u.ID, in.Once); err != nil {
+		internalErr(w, r, err)
+		return
+	}
+	mode := "every 15 minutes"
+	if in.Once {
+		mode = "once per sign-in"
+	}
+	s.audit(r, "auth.reauth_mode", mode)
+	writeJSON(w, 200, map[string]any{"ok": true, "reauth_once": in.Once})
 }
 
 func (s *Server) reauthStatus(w http.ResponseWriter, r *http.Request) {
-	ss := sessionFrom(r.Context())
-	left := 0
-	if sudoActive(ss) {
-		left = int((sudoWindow - time.Since(time.Unix(ss.ReauthAt, 0))).Seconds())
-	}
-	writeJSON(w, 200, map[string]any{"active": left > 0, "expires_in": left, "totp": userFrom(r.Context()).TOTPEnabled})
+	u := userFrom(r.Context())
+	left := max(int(sudoLeft(u, sessionFrom(r.Context())).Seconds()), 0)
+	writeJSON(w, 200, map[string]any{"active": left > 0, "expires_in": left, "totp": u.TOTPEnabled, "once": u.ReauthOnce, "window": int(sudoWindow.Seconds())})
 }
 
 func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {

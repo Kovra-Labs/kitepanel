@@ -554,6 +554,7 @@ func (s *Server) noteLoginFailed(ctx context.Context) {
 }
 
 func (s *Server) noteWAF(n int) {
+	s.wafKick() // the history (and the WAF page) follow live blocks within seconds
 	ctx := context.Background()
 	limit := s.alertRules(ctx).WAFSpike
 	if limit <= 0 || n <= 0 {

@@ -27,7 +27,7 @@ command -v systemctl >/dev/null || die "systemd is required"
 
 say "Installing prerequisites"
 apt-get update -qq
-DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ca-certificates curl tar >/dev/null
+DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ca-certificates curl tar logrotate >/dev/null
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 if [ -n "${KITEPANEL_TARBALL:-}" ]; then

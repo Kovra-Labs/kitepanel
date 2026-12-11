@@ -720,6 +720,10 @@ func (s *Server) onJobDone(ctx context.Context, j *store.Job, res protocol.JobRe
 		}
 	case spec.ActionDBTools:
 		s.dbToolsDone(ctx, res)
+	case spec.ActionLogRetention:
+		if res.OK {
+			s.logRetentionDone(ctx, j)
+		}
 	case spec.ActionFTP:
 		var p struct {
 			ID string `json:"id"`

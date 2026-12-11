@@ -1147,7 +1147,6 @@ const id: Record<string, string> = {
   'Version': 'Versi',
   'Version {version} is available': 'Versi {version} tersedia',
   'Very busy log: totals are approximate.': 'Log sangat ramai: total merupakan perkiraan.',
-  'Very busy logs: request totals are approximate.': 'Log sangat ramai: total request merupakan perkiraan.',
   'Viewer': 'Peninjau',
   'Visit': 'Kunjungi',
   'Visit {origin}/{entry_path} once to unlock the panel in a browser. Keep it secret.': 'Kunjungi {origin}/{entry_path} sekali untuk membuka panel di browser. Rahasiakan.',
@@ -1787,7 +1786,6 @@ const id: Record<string, string> = {
   'Owners and admins': 'Owner dan admin',
   'Everyone': 'Semua pengguna',
   'Confirm it is you': 'Konfirmasi identitas Anda',
-  'This action is sensitive. Confirm your identity; it stays unlocked for 10 minutes.': 'Aksi ini sensitif. Konfirmasi identitas Anda; akses terbuka selama 10 menit.',
   '6-digit code from your app, or a recovery code.': 'Kode 6 digit dari aplikasi, atau kode pemulihan.',
   'confirmation required': 'perlu konfirmasi',
   'confirm your identity to continue': 'konfirmasi identitas Anda untuk melanjutkan',
@@ -2122,6 +2120,25 @@ const id: Record<string, string> = {
   'Duration': 'Durasi',
   // Git deploy history
   'Deploy {domain} from Git ({branch})': 'Deploy {domain} dari Git ({branch})',
+  // WAF history
+  'Keep website logs for {n} days': 'Simpan log website selama {n} hari',
+  'Access, error and WAF logs, one gzip file per day. Older files are deleted at the daily rotation.': 'Log akses, error, dan WAF, satu file gzip per hari. File yang lebih lama dihapus saat rotasi harian.',
+  'How long metric history and the websites\' raw log files are kept. The WAF history is kept for good.': 'Berapa lama riwayat metrik dan file log mentah website disimpan. Riwayat WAF disimpan selamanya.',
+  'Metric history': 'Riwayat metrik',
+  '{n} days': '{n} hari',
+  'One sample per server per minute.': 'Satu sampel per server per menit.',
+  'Website log files': 'File log website',
+  '{n} identical requests in this minute': '{n} request identik dalam menit ini',
+  'Over 10,000 matches: the newest 10,000 are listed. Narrow the time range or filter for older ones.': 'Lebih dari 10.000 hasil: 10.000 terbaru yang ditampilkan. Persempit rentang waktu atau filter untuk melihat yang lebih lama.',
+  'log retention must be 7-366 days': 'retensi log harus 7–366 hari',
+  // Password confirmation
+  'Ask only once per sign-in': 'Minta hanya sekali per login',
+  'Off: asked again 15 minutes after the last confirmation. Safer on shared computers.': 'Nonaktif: diminta lagi 15 menit setelah konfirmasi terakhir. Lebih aman di komputer bersama.',
+  'Password confirmation': 'Konfirmasi password',
+  'Sensitive actions (users, backups, terminal, settings…) ask for your password first.': 'Aksi sensitif (user, backup, terminal, pengaturan…) meminta password Anda terlebih dahulu.',
+  'Your password is not asked again until you sign out or the session ends.': 'Password tidak diminta lagi sampai Anda logout atau sesi berakhir.',
+  'This action is sensitive. Confirm your identity; it stays unlocked for 15 minutes.': 'Aksi ini sensitif. Konfirmasi identitas Anda; akses tetap terbuka selama 15 menit.',
+  'This action is sensitive. Confirm your identity; it stays unlocked until you sign out.': 'Aksi ini sensitif. Konfirmasi identitas Anda; akses tetap terbuka sampai Anda logout.',
 }
 
 export default id

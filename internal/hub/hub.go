@@ -564,7 +564,7 @@ func (h *Hub) DisconnectSession(session string) {
 // Broadcast delivers an event to every client allowed to see it; slow clients drop events.
 // lossy events may be dropped for a slow browser: a newer one follows soon.
 func lossy(typ string) bool {
-	return typ == "job.log" || typ == "metrics" || typ == "waf.live" || typ == "audit.new"
+	return typ == "job.log" || typ == "metrics" || typ == "waf.live" || typ == "waf.updated" || typ == "audit.new"
 }
 
 // slowSend is how long a state event (job.done, …) waits for a slow browser's queue.

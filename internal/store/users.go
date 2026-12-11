@@ -17,17 +17,18 @@ type User struct {
 	TOTPEnabled  bool     `json:"totp_enabled"`
 	Theme        string   `json:"theme"`
 	Disabled     bool     `json:"disabled"`
+	ReauthOnce   bool     `json:"reauth_once"` // confirm the password once per sign-in, not every 15 minutes
 	CreatedAt    int64    `json:"created_at"`
 	LastLoginAt  *int64   `json:"last_login_at"`
 	SiteIDs      []string `json:"site_ids"`
 }
 
-const userCols = `id, username, email, password_hash, role, totp_secret, totp_enabled, theme, disabled, created_at, last_login_at`
+const userCols = `id, username, email, password_hash, role, totp_secret, totp_enabled, theme, disabled, created_at, last_login_at, reauth_once`
 
 func scanUser(row interface{ Scan(...any) error }) (*User, error) {
 	u := &User{}
 	var last sql.NullInt64
-	err := row.Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.Role, &u.TOTPSecret, &u.TOTPEnabled, &u.Theme, &u.Disabled, &u.CreatedAt, &last)
+	err := row.Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.Role, &u.TOTPSecret, &u.TOTPEnabled, &u.Theme, &u.Disabled, &u.CreatedAt, &last, &u.ReauthOnce)
 	if err != nil {
 		return nil, notFound(err)
 	}
@@ -238,6 +239,11 @@ func (s *Store) UserSessionByID(ctx context.Context, userID, id string) (*Sessio
 // TouchSession records activity (callers throttle it).
 func (s *Store) TouchSession(ctx context.Context, tokenHash string) error {
 	_, err := s.DB.ExecContext(ctx, `UPDATE sessions SET last_seen_at=? WHERE token_hash=?`, now(), tokenHash)
+	return err
+}
+
+func (s *Store) SetUserReauthOnce(ctx context.Context, userID string, once bool) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE users SET reauth_once=? WHERE id=?`, once, userID)
 	return err
 }
 

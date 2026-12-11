@@ -58,6 +58,7 @@ type Server struct {
 	clean       cleanTracker
 	updates     updateCache
 	cronDirty   atomic.Bool // a cron change could not reach the agent yet
+	wafHist     wafHistory
 	web         fs.FS
 	// Shutdown is called after a successful self-update so systemd restarts the new binary.
 	Shutdown func()
@@ -115,6 +116,7 @@ func New(o Options) *Server {
 		s.autoGeoIP(ctx)
 		s.addCertNames(ctx)
 		s.moveSiteData(ctx)
+		s.syncLogRetention(ctx, nil)
 	}
 	return s
 }
@@ -152,6 +154,7 @@ func (s *Server) Handler() http.Handler {
 	a("GET /api/ws", s.browserWS)
 	a("GET /api/auth/reauth", s.reauthStatus)
 	a("POST /api/auth/reauth", s.reauth)
+	a("PUT /api/auth/reauth-mode", s.requireSudo(s.setReauthMode))
 	a("GET /api/auth/sessions", s.listSessions)
 	a("DELETE /api/auth/sessions/{id}", s.revokeSession)
 	a("POST /api/auth/sessions/revoke-others", s.revokeOtherSessions)

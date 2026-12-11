@@ -1,61 +1,30 @@
 package agent
 
 import (
+	"bufio"
 	"bytes"
+	"compress/gzip"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"math/rand/v2"
-	"slices"
+	"os"
 	"sort"
-	"strings"
+	"syscall"
 	"time"
 
 	"github.com/kitepanel/kitepanel/internal/protocol"
 	"github.com/kitepanel/kitepanel/internal/spec"
 )
 
-// --- statistics ---
-
-type wafStatsReq struct {
-	Hours int      `json:"hours"`
-	Sites []string `json:"sites"`
-}
-
-type wafBucket struct {
-	T        int64 `json:"t"`
-	Requests int   `json:"requests"`
-	Blocked  int   `json:"blocked"`
-}
+// The panel keeps WAF history in its database: the agent only hands over new log lines.
 
 type wafCount struct {
 	Key     string `json:"key"`
 	Count   int    `json:"count"`
 	Country string `json:"country,omitempty"`
 }
-
-type wafEvent struct {
-	LogEntry
-	Site    string `json:"site"`
-	Country string `json:"country,omitempty"`
-}
-
-type WAFStats struct {
-	Since     int64       `json:"since"`
-	Bucket    int64       `json:"bucket"`
-	Requests  int         `json:"requests"`
-	Blocked   int         `json:"blocked"`
-	Series    []wafBucket `json:"series"`
-	Rules     []wafCount  `json:"rules"`
-	Sites     []wafCount  `json:"sites"`
-	IPs       []wafCount  `json:"ips"`
-	Countries []wafCount  `json:"countries"`
-	Recent    []wafEvent  `json:"recent"`
-	Geo       bool        `json:"geo"`
-	Approx    bool        `json:"approx"`
-	Bans      []WAFBan    `json:"bans"`
-}
-
-const maxCountLines = 2_000_000
 
 func top(m map[string]int, n int, geo bool) []wafCount {
 	out := make([]wafCount, 0, len(m))
@@ -88,313 +57,281 @@ func accessTime(line []byte) int64 {
 	return t.Unix()
 }
 
-func (r *RPC) wafStats(_ context.Context, req protocol.Request) (any, error) {
-	var q wafStatsReq
+// Lines per chunk (vars: tests shrink them). A chunk of events stays well under the 8 MB message limit.
+var ingestWAFLines, ingestAccessLines = 5_000, 200_000
+
+const (
+	ingestMaxFile = 400 // rotated copies looked at (366 days of retention)
+	ingestPathLen = 1024
+	ingestUALen   = 512
+	ingestLineCap = 64 << 10 // longer lines are skipped, not split
+)
+
+var wafIngestRoot = spec.SiteLogRoot // tests point this elsewhere
+
+func (r *RPC) wafIngest(_ context.Context, req protocol.Request) (any, error) {
+	var q protocol.WAFIngestReq
 	if err := params(req, &q); err != nil {
 		return nil, err
 	}
-	if q.Hours != 1 && q.Hours != 24 && q.Hours != 168 && q.Hours != 720 {
-		q.Hours = 24
-	}
-	for _, d := range q.Sites {
-		if !spec.ValidDomain(d) {
-			return nil, userErr("invalid website")
-		}
+	if !spec.ValidDomain(q.Domain) || (q.Kind != "waf" && q.Kind != "access") || q.File < 0 || q.File > ingestMaxFile || q.Skip < 0 || q.Offset < 0 {
+		return nil, userErr("invalid request")
 	}
 	if r.DryRun {
-		return fakeWAFStats(q), nil
+		return fakeIngest(q, time.Now()), nil
 	}
-	return computeWAFStats(q, time.Now()), nil
+	return ingest(q)
 }
 
-func newStats(q wafStatsReq, now time.Time) *WAFStats {
-	st := &WAFStats{Bucket: int64(q.Hours) * 3600 / 24}
-	st.Since = now.Unix() - int64(q.Hours)*3600
-	st.Since -= st.Since % st.Bucket
-	for t := st.Since; t <= now.Unix(); t += st.Bucket {
-		st.Series = append(st.Series, wafBucket{T: t})
+func (r *RPC) wafBansList(_ context.Context, _ protocol.Request) (any, error) {
+	bans := wafBans.list()
+	if r.DryRun && len(bans) == 0 {
+		bans = []WAFBan{{IP: "203.0.113.7", Until: time.Now().Add(37 * time.Minute).Unix(), Hits: 212, Site: "example.com"}}
 	}
-	return st
+	return map[string]any{"bans": bans, "geo": geoDB.load() || r.DryRun}, nil
 }
 
-func (st *WAFStats) slot(t int64) int {
-	i := int((t - st.Since) / st.Bucket)
-	if i < 0 || i >= len(st.Series) {
-		return -1
-	}
-	return i
+// chunk gathers one answer: collapsed events or 5-minute request counts.
+type chunk struct {
+	out   *protocol.WAFIngest
+	kind  string
+	geo   bool
+	index map[string]int
 }
 
-func computeWAFStats(q wafStatsReq, now time.Time) *WAFStats {
-	st := newStats(q, now)
-	st.Geo = geoDB.load()
-	rules, sites, ips, countries := map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}
-	for _, d := range q.Sites {
-		dir := spec.SiteLogRoot + "/" + d
-		lines, recent := 0, 0
-		_, _ = scanBack(dir+"/access.log", 0, func(line []byte, _ int64) bool {
-			if lines++; lines > maxCountLines {
-				st.Approx = true
-				return false
-			}
-			t := accessTime(line)
-			if t < st.Since {
-				return t == 0
-			}
-			if i := st.slot(t); i >= 0 {
-				st.Series[i].Requests++
-				st.Requests++
-			}
-			return true
-		})
-		_, _ = scanBack(dir+"/waf.log", 0, func(line []byte, _ int64) bool {
-			ev := parseWAFLine(line)
-			if ev.Time < st.Since {
-				return ev.Time == 0
-			}
-			i := st.slot(ev.Time)
-			if i < 0 {
-				return true
-			}
-			st.Series[i].Blocked++
-			st.Blocked++
-			rules[ev.Result]++
-			sites[d]++
-			ips[ev.IP]++
-			cc := ""
-			if st.Geo {
-				cc = geoDB.country(ev.IP)
-				if cc != "" {
-					countries[cc]++
-				}
-			}
-			if recent < 50 {
-				recent++
-				st.Recent = append(st.Recent, wafEvent{LogEntry: ev, Site: d, Country: cc})
-			}
-			return true
-		})
+func newChunk(kind string) *chunk {
+	c := &chunk{out: &protocol.WAFIngest{}, kind: kind, geo: geoDB.load(), index: map[string]int{}}
+	if kind == "access" {
+		c.out.Counts = map[int64]int{}
 	}
-	finishStats(st, rules, sites, ips, countries)
-	return st
+	return c
 }
 
-func finishStats(st *WAFStats, rules, sites, ips, countries map[string]int) {
-	st.Rules, st.Sites, st.IPs, st.Countries = top(rules, 20, false), top(sites, 20, false), top(ips, 20, st.Geo), top(countries, 250, false)
-	sort.Slice(st.Recent, func(i, j int) bool { return st.Recent[i].Time > st.Recent[j].Time })
-	if len(st.Recent) > 50 {
-		st.Recent = st.Recent[:50]
-	}
-	if st.Recent == nil {
-		st.Recent = []wafEvent{}
-	}
-	st.Bans = wafBans.list()
-}
-
-// --- event list: filtered and paged on the agent, newest first ---
-
-const (
-	maxEventPage  = 100
-	maxEventsSeek = 10_000 // deepest event a page may reach
-)
-
-type wafEventsReq struct {
-	Hours int      `json:"hours"`
-	Sites []string `json:"sites"`
-	Rule  string   `json:"rule"`
-	Q     string   `json:"q"`
-	Page  int      `json:"page"`
-	Per   int      `json:"per_page"`
-}
-
-type WAFEvents struct {
-	Events []wafEvent `json:"events"`
-	Total  int        `json:"total"`
-	Page   int        `json:"page"`
-	Per    int        `json:"per_page"`
-	Approx bool       `json:"approx"`
-}
-
-func (q *wafEventsReq) normalize() error {
-	if q.Hours != 1 && q.Hours != 24 && q.Hours != 168 && q.Hours != 720 {
-		q.Hours = 24
-	}
-	if q.Per < 1 || q.Per > maxEventPage {
-		q.Per = 50
-	}
-	q.Page = max(q.Page, 1)
-	if (q.Page-1)*q.Per >= maxEventsSeek {
-		q.Page = (maxEventsSeek-1)/q.Per + 1
-	}
-	if len(q.Rule) > 32 || len(q.Q) > 200 {
-		return userErr("filter too long")
-	}
-	q.Q = strings.ToLower(strings.TrimSpace(q.Q))
-	for _, d := range q.Sites {
-		if !spec.ValidDomain(d) {
-			return userErr("invalid website")
+func (c *chunk) add(line []byte) {
+	if c.kind == "access" {
+		if t := accessTime(line); t > 0 {
+			c.out.Counts[t-t%protocol.WAFIngestBucket]++
 		}
+		return
 	}
+	e := parseWAFLine(line)
+	if e.Time == 0 || e.IP == "" {
+		return
+	}
+	path, ua := truncStr(e.Path, ingestPathLen), truncStr(e.UA, ingestUALen)
+	key := fmt.Sprint(e.Time/60, "\x00", e.IP, "\x00", e.Result, "\x00", e.Method, "\x00", path)
+	if i, ok := c.index[key]; ok {
+		c.out.Events[i].Hits++
+		return
+	}
+	ev := protocol.WAFIngestEvent{T: e.Time, IP: e.IP, Rule: e.Result, Method: e.Method, Path: path, Status: e.Status, UA: ua, Hits: 1}
+	if c.geo {
+		ev.Country = geoDB.country(e.IP)
+	}
+	c.index[key] = len(c.out.Events)
+	c.out.Events = append(c.out.Events, ev)
+}
+
+func truncStr(s string, n int) string {
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
+}
+
+func ingest(q protocol.WAFIngestReq) (*protocol.WAFIngest, error) {
+	base := wafIngestRoot + "/" + q.Domain + "/" + q.Kind + ".log"
+	limit := ingestWAFLines
+	if q.Kind == "access" {
+		limit = ingestAccessLines
+	}
+	c := newChunk(q.Kind)
+	if q.File > 0 {
+		return c.out, c.history(base, q, limit)
+	}
+	return c.out, c.follow(base, q, limit)
+}
+
+// follow reads the live file from the panel's position; after a rotation it first finishes
+// the old file (now .1, same inode), then starts the new one.
+func (c *chunk) follow(base string, q protocol.WAFIngestReq, limit int) error {
+	cur, err := os.Stat(base)
+	if err != nil {
+		return nil // no log yet: Exists stays false
+	}
+	c.out.Exists = true
+	ino, off := inodeOf(cur), q.Offset
+	if q.Inode != 0 && q.Inode != ino {
+		if old, err := os.Stat(base + ".1"); err == nil && inodeOf(old) == q.Inode {
+			end, n, eof, err := readNewLines(base+".1", q.Offset, limit, c.add)
+			if err != nil {
+				return err
+			}
+			if !eof {
+				c.out.Inode, c.out.Offset, c.out.More = q.Inode, end, true
+				return nil
+			}
+			limit -= n
+		} else {
+			c.out.Gap = true
+		}
+		off = 0
+	} else if q.Inode == 0 {
+		off = 0
+	}
+	if off > cur.Size() { // truncated in place
+		off, c.out.Gap = 0, true
+	}
+	end, _, eof, err := readNewLines(base, off, max(limit, 1), c.add)
+	if err != nil {
+		return err
+	}
+	c.out.Inode, c.out.Offset, c.out.More = ino, end, !eof
 	return nil
 }
 
-func (q *wafEventsReq) match(e wafEvent) bool {
-	if q.Rule != "" && e.Result != q.Rule {
-		return false
+// history reads one rotated copy for the first import; Inode lets the panel notice a rotation mid-import.
+func (c *chunk) history(base string, q protocol.WAFIngestReq, limit int) error {
+	name := base + ".1"
+	if q.File > 1 {
+		name = fmt.Sprintf("%s.%d.gz", base, q.File)
 	}
-	if q.Q == "" {
-		return true
+	f, err := os.Open(name)
+	if err != nil {
+		return nil
 	}
-	for _, v := range []string{e.IP, e.Path, e.Site, e.UA, e.Country} {
-		if strings.Contains(strings.ToLower(v), q.Q) {
-			return true
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		return nil
+	}
+	c.out.Exists, c.out.Inode = true, inodeOf(fi)
+	if q.Inode != 0 && q.Inode != c.out.Inode {
+		return nil // rotated since the last page: the panel looks one number further
+	}
+	var rd io.Reader = f
+	if q.File > 1 {
+		zr, err := gzip.NewReader(f)
+		if err != nil {
+			return nil
+		}
+		rd = io.LimitReader(zr, 8<<30)
+	}
+	br := bufio.NewReaderSize(rd, ingestLineCap)
+	n := 0
+	for {
+		line, ok, err := nextLine(br)
+		if err != nil {
+			break
+		}
+		if n++; n <= q.Skip {
+			continue
+		}
+		if ok {
+			c.add(line)
+		}
+		if n-q.Skip >= limit {
+			c.out.Lines, c.out.More = n, true
+			return nil
 		}
 	}
-	return false
+	c.out.Lines = n
+	return nil
 }
 
-func (r *RPC) wafEvents(_ context.Context, req protocol.Request) (any, error) {
-	var q wafEventsReq
-	if err := params(req, &q); err != nil {
-		return nil, err
+// readNewLines feeds complete lines from off on; a line still being written is left for next time.
+func readNewLines(name string, off int64, limit int, fn func([]byte)) (end int64, n int, eof bool, err error) {
+	f, err := os.Open(name)
+	if err != nil {
+		return off, 0, true, nil
 	}
-	if err := q.normalize(); err != nil {
-		return nil, err
+	defer f.Close()
+	if _, err := f.Seek(off, io.SeekStart); err != nil {
+		return off, 0, true, err
 	}
-	if r.DryRun {
-		_, evs := fakeWAFData(wafStatsReq{Hours: q.Hours, Sites: q.Sites})
-		return pageWAFEvents(q, evs, false), nil
+	br := bufio.NewReaderSize(f, ingestLineCap)
+	end = off
+	for n < limit {
+		line, ok, size, err := nextLineSized(br)
+		if err != nil {
+			return end, n, true, nil // EOF or a partial last line
+		}
+		end += int64(size)
+		n++
+		if ok {
+			fn(line)
+		}
 	}
-	return computeWAFEvents(q, time.Now()), nil
+	_, err = br.Peek(1)
+	return end, n, err != nil, nil
 }
 
-// computeWAFEvents counts every match but keeps only the newest page*per of each site.
-func computeWAFEvents(q wafEventsReq, now time.Time) *WAFEvents {
-	since := now.Unix() - int64(q.Hours)*3600
-	keep := q.Page * q.Per
-	geo := geoDB.load()
-	var all []wafEvent
-	total, approx := 0, false
-	for _, d := range q.Sites {
-		kept, lines := 0, 0
-		_, _ = scanBack(spec.SiteLogRoot+"/"+d+"/waf.log", 0, func(line []byte, _ int64) bool {
-			if lines++; lines > maxCountLines {
-				approx = true
-				return false
-			}
-			ev := parseWAFLine(line)
-			if ev.Time < since {
-				return ev.Time == 0
-			}
-			e := wafEvent{LogEntry: ev, Site: d}
-			if geo {
-				e.Country = geoDB.country(ev.IP)
-			}
-			if !q.match(e) {
-				return true
-			}
-			total++
-			if kept < keep {
-				kept++
-				all = append(all, e)
-			}
-			return true
-		})
+func nextLine(br *bufio.Reader) ([]byte, bool, error) {
+	l, ok, _, err := nextLineSized(br)
+	return l, ok, err
+}
+
+// nextLineSized returns one newline-terminated line; ok is false for an over-long one (skipped).
+func nextLineSized(br *bufio.Reader) (line []byte, ok bool, size int, err error) {
+	line, err = br.ReadSlice('\n')
+	size = len(line)
+	if errors.Is(err, bufio.ErrBufferFull) {
+		for errors.Is(err, bufio.ErrBufferFull) {
+			var more []byte
+			more, err = br.ReadSlice('\n')
+			size += len(more)
+		}
+		if err != nil {
+			return nil, false, size, err
+		}
+		return nil, false, size, nil
 	}
-	out := pageWAFEvents(q, all, approx)
-	out.Total = max(out.Total, total)
+	if err != nil {
+		return nil, false, size, err // no newline yet
+	}
+	return bytes.TrimRight(line, "\r\n"), true, size, nil
+}
+
+func inodeOf(fi os.FileInfo) uint64 {
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		return st.Ino
+	}
+	return 0
+}
+
+// fakeIngest gives the dry-run UI a month of clearly synthetic history, once per website and log.
+func fakeIngest(q protocol.WAFIngestReq, now time.Time) *protocol.WAFIngest {
+	if q.File > 0 {
+		return &protocol.WAFIngest{} // no rotated copies to import
+	}
+	out := &protocol.WAFIngest{Exists: true, Inode: 1}
+	if q.Inode != 0 {
+		out.Offset = q.Offset
+		return out
+	}
+	rng := rand.New(rand.NewPCG(uint64(len(q.Domain)), 7))
+	start := now.Unix() - 30*86400
+	start -= start % protocol.WAFIngestBucket
+	if q.Kind == "access" {
+		out.Counts = map[int64]int{}
+		for t := start; t <= now.Unix(); t += protocol.WAFIngestBucket {
+			out.Counts[t] = 20 + rng.IntN(40)
+		}
+		return out
+	}
+	rules := []string{"sqli", "xss", "scanner", "scanner", "bad-ua", "cc", "cc", "traversal", "region", "blacklist", "custom"}
+	ccs := []string{"CN", "US", "RU", "DE", "NL", "BR", "IN", "VN", "ID", "FR"}
+	paths := map[string]string{"sqli": "/products?id=1%20UNION%20SELECT%20password%20FROM%20users", "xss": "/search?q=%3Cscript%3Ealert(1)%3C/script%3E",
+		"scanner": "/.env", "bad-ua": "/", "cc": "/api/login", "traversal": "/download?file=../../etc/passwd", "region": "/", "blacklist": "/wp-login.php", "custom": "/xmlrpc.php"}
+	for i := 0; i < 2000; i++ {
+		rule := rules[rng.IntN(len(rules))]
+		p := int(rng.ExpFloat64() * 8)
+		status := 403
+		if rule == "cc" {
+			status = 429
+		}
+		out.Events = append(out.Events, protocol.WAFIngestEvent{T: start + rng.Int64N(now.Unix()-start), IP: fmt.Sprintf("203.0.113.%d", 1+p%250), Country: ccs[p%len(ccs)],
+			Rule: rule, Method: "GET", Path: paths[rule], Status: status, UA: "Mozilla/5.0 (dry-run)", Hits: 1 + rng.IntN(3)})
+	}
 	return out
-}
-
-func pageWAFEvents(q wafEventsReq, evs []wafEvent, approx bool) *WAFEvents {
-	m := evs[:0:0]
-	for _, e := range evs {
-		if q.match(e) {
-			m = append(m, e)
-		}
-	}
-	sort.SliceStable(m, func(i, j int) bool { return m[i].Time > m[j].Time })
-	out := &WAFEvents{Total: len(m), Page: q.Page, Per: q.Per, Approx: approx, Events: []wafEvent{}}
-	if from := (q.Page - 1) * q.Per; from < len(m) {
-		out.Events = m[from:min(from+q.Per, len(m))]
-	}
-	return out
-}
-
-// fakeWAFStats gives the dry-run UI believable, clearly synthetic numbers.
-func fakeWAFStats(q wafStatsReq) *WAFStats {
-	st, _ := fakeWAFData(q)
-	return st
-}
-
-// fakeWAFData also returns every synthetic event, before the stats keep the latest 50.
-func fakeWAFData(q wafStatsReq) (*WAFStats, []wafEvent) {
-	now := time.Now()
-	st := newStats(q, now)
-	st.Geo = true
-	rng := rand.New(rand.NewPCG(uint64(q.Hours), 7))
-	rules, sites, ips, countries := map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}
-	ruleNames := []string{"sqli", "xss", "scanner", "scanner", "bad-ua", "cc", "cc", "traversal", "region", "blacklist", "custom"}
-	ccs := []string{"CN", "US", "RU", "DE", "NL", "BR", "IN", "VN", "ID", "FR", "SG", "KR", "GB", "UA", "IR"}
-	pool := make([]string, 60)
-	poolCC := make([]string, 60)
-	for i := range pool {
-		pool[i] = fmt.Sprintf("%d.%d.%d.%d", 23+rng.IntN(180), rng.IntN(255), rng.IntN(255), 1+rng.IntN(250))
-		poolCC[i] = ccs[min(int(rng.ExpFloat64()*3), len(ccs)-1)]
-	}
-	domains := q.Sites
-	if len(domains) == 0 {
-		domains = []string{"example.com"}
-	}
-	paths := map[string]string{"sqli": "/products?id=1%20UNION%20SELECT%20password%20FROM%20users", "xss": "/search?q=%3Cscript%3Ealert(1)%3C/script%3E", "scanner": "/.env",
-		"bad-ua": "/", "cc": "/api/login", "traversal": "/download?file=../../etc/passwd", "region": "/", "blacklist": "/wp-login.php", "custom": "/xmlrpc.php"}
-	for i := range st.Series {
-		base := 400 + rng.IntN(300) + int(250*float64(i%24)/24)
-		st.Series[i].Requests = base * q.Hours / 24
-		if q.Hours == 1 {
-			st.Series[i].Requests = 20 + rng.IntN(40)
-		}
-		blocked := int(float64(st.Series[i].Requests) * (0.02 + rng.Float64()*0.06))
-		if i == len(st.Series)*2/3 {
-			blocked += st.Series[i].Requests / 3 // a small CC burst
-		}
-		st.Series[i].Blocked = blocked
-		st.Requests += st.Series[i].Requests
-		st.Blocked += blocked
-		for k := 0; k < blocked; k++ {
-			p := int(rng.ExpFloat64() * 10)
-			if p >= len(pool) {
-				p = rng.IntN(len(pool))
-			}
-			rule := ruleNames[rng.IntN(len(ruleNames))]
-			if i == len(st.Series)*2/3 && k%2 == 0 {
-				rule = "cc"
-			}
-			d := domains[rng.IntN(len(domains))]
-			rules[rule]++
-			sites[d]++
-			ips[pool[p]]++
-			countries[poolCC[p]]++
-			t := st.Series[i].T + int64(rng.IntN(int(st.Bucket)))
-			if t > now.Unix() {
-				t = now.Unix()
-			}
-			if len(st.Recent) < 2000 {
-				status := 403
-				if rule == "cc" {
-					status = 429
-				}
-				st.Recent = append(st.Recent, wafEvent{LogEntry: LogEntry{Time: t, IP: pool[p], Method: "GET", Path: paths[rule], Status: status, Result: rule, UA: "Mozilla/5.0 (dry-run)"}, Site: d, Country: poolCC[p]})
-			}
-		}
-	}
-	all := slices.Clone(st.Recent)
-	finishStats(st, rules, sites, ips, countries)
-	for i := range st.IPs {
-		st.IPs[i].Country = poolCC[slices.Index(pool, st.IPs[i].Key)]
-	}
-	if len(st.Bans) == 0 {
-		st.Bans = []WAFBan{{IP: pool[0], Until: now.Add(37 * time.Minute).Unix(), Hits: 212, Site: domains[0]}}
-	}
-	return st, all
 }

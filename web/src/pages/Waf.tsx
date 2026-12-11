@@ -64,6 +64,7 @@ interface Event {
   ua?: string
   site: string
   country?: string
+  hits?: number
 }
 interface Stats {
   since: number
@@ -96,6 +97,8 @@ const ranges = [
   { value: '24', label: '24h' },
   { value: '168', label: '7d' },
   { value: '720', label: '30d' },
+  { value: '2160', label: '90d' },
+  { value: '8760', label: '1y' },
 ] as const
 
 function useJob(onDone: () => void) {
@@ -149,7 +152,7 @@ function RangeBar({
     <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
       <Segmented label={t('Time range')} value={hours} onChange={setHours} options={ranges.map((r) => ({ value: r.value, label: r.label }))} />
       <div className="flex items-center gap-3 text-xs text-muted">
-        {stats.data?.approx && <span>{t('Very busy logs: request totals are approximate.')}</span>}
+        {stats.data?.approx && <span>{t('Over 10,000 matches: the newest 10,000 are listed. Narrow the time range or filter for older ones.')}</span>}
         {updatedAt !== undefined && <LiveStamp at={updatedAt} />}
         <IconButton label={t('Refresh')} onClick={stats.reload}>
           <RefreshCw className={cx('size-4', stats.loading && 'animate-spin')} />
@@ -284,7 +287,20 @@ function Events({ hours, setHours, block }: { hours: string; setHours: (h: strin
   const updatedAt = useWafLive(reload, { enabled: following, ...liveGaps(hours, 2000) })
   const rows = ev.data?.events ?? []
   const cols: Column<Event>[] = [
-    { key: 'time', header: 'Time', cell: (e) => <span className="text-muted tabular-nums">{dateTime(e.time)}</span> },
+    {
+      key: 'time',
+      header: 'Time',
+      cell: (e) => (
+        <span className="text-muted tabular-nums">
+          {dateTime(e.time)}
+          {(e.hits ?? 1) > 1 && (
+            <span className="ml-1.5 rounded bg-surface-2 px-1 text-xs text-fg" title={t('{n} identical requests in this minute', { n: e.hits ?? 1 })}>
+              ×{e.hits}
+            </span>
+          )}
+        </span>
+      ),
+    },
     { key: 'rule', header: 'Rule', cell: (e) => <Badge tone={e.result === 'cc' ? 'warn' : 'danger'}>{tt(ruleLabels[e.result ?? '']) ?? e.result}</Badge> },
     {
       key: 'req',
@@ -350,7 +366,7 @@ function Events({ hours, setHours, block }: { hours: string; setHours: (h: strin
               variant="ghost"
               icon={<Download className="size-3.5" />}
               disabled={!rows.length}
-              onClick={() => downloadCSV('waf-events.csv', ['time', 'rule', 'method', 'path', 'status', 'ip', 'country', 'site', 'user_agent'], rows.map((e) => [new Date(e.time * 1000).toISOString(), e.result, e.method, e.path, e.status, e.ip, e.country, e.site, e.ua]))}
+              onClick={() => downloadCSV('waf-events.csv', ['time', 'hits', 'rule', 'method', 'path', 'status', 'ip', 'country', 'site', 'user_agent'], rows.map((e) => [new Date(e.time * 1000).toISOString(), e.hits ?? 1, e.result, e.method, e.path, e.status, e.ip, e.country, e.site, e.ua]))}
             >
               CSV
             </Button>

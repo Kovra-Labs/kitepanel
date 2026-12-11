@@ -54,7 +54,11 @@ export function ReauthProvider({ children }: { children: ReactNode }) {
         open={open}
         onClose={() => settle(false)}
         title={t('Confirm it is you')}
-        description={t('This action is sensitive. Confirm your identity; it stays unlocked for 10 minutes.')}
+        description={
+          me?.user.reauth_once
+            ? t('This action is sensitive. Confirm your identity; it stays unlocked until you sign out.')
+            : t('This action is sensitive. Confirm your identity; it stays unlocked for 15 minutes.')
+        }
         size="sm"
         footer={
           <>

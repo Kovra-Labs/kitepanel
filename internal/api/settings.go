@@ -34,6 +34,7 @@ var defaultSettings = map[string]string{
 	"app_auto_update":        "off", // off | patch
 	"auto_update_hour":       "3",
 	"metrics_retention_days": "30",
+	"log_retention_days":     "31", // raw website log files (access, error, WAF)
 	// Runtime versions for the server terminal and root cron jobs; "" = the system's own.
 	"runtime_php":    "",
 	"runtime_nodejs": "",
@@ -150,6 +151,8 @@ func validateSetting(k, v string) bool {
 		return intIn(v, 0, 23)
 	case "metrics_retention_days":
 		return intIn(v, 1, 365)
+	case "log_retention_days":
+		return intIn(v, spec.MinLogDays, spec.MaxLogDays)
 	}
 	if kind, ok := strings.CutPrefix(k, "runtime_"); ok {
 		return v == "" || spec.Runtimes{kind: v}.Validate() == nil
@@ -205,6 +208,9 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		keys = append(keys, k)
 	}
 	s.audit(r, "settings.updated", strings.Join(keys, ","))
+	if _, ok := in["log_retention_days"]; ok {
+		s.syncLogRetention(r.Context(), actorID(r))
+	}
 	if slices.ContainsFunc(keys, func(k string) bool { return strings.HasPrefix(k, "runtime_") }) {
 		s.syncCron(r.Context(), actorID(r)) // root cron jobs use the defaults
 	}
@@ -319,6 +325,7 @@ func (s *Server) restartSoon() {
 func (s *Server) StartWorkers(ctx context.Context) {
 	go s.watchUpdates(ctx)
 	go s.runMonitor(ctx)
+	go s.runWAFHistory(ctx)
 	go func() {
 		time.Sleep(10 * time.Second)
 		for {

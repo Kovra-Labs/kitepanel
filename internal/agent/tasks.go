@@ -155,6 +155,12 @@ func (e *Executor) Do(ctx context.Context, job protocol.Job) (json.RawMessage, e
 			return nil, err
 		}
 		return nil, e.AppConfig(ctx, c)
+	case spec.ActionLogRetention:
+		var l spec.LogRetention
+		if err := decode(&l); err != nil {
+			return nil, err
+		}
+		return nil, e.LogRetention(ctx, l)
 	case spec.ActionDBTools:
 		var t spec.DBTools
 		if err := decode(&t); err != nil {

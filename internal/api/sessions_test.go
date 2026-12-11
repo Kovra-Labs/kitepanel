@@ -276,3 +276,40 @@ func TestClientIPUsesRightmostForwardedFor(t *testing.T) {
 		t.Fatalf("got %s", ip)
 	}
 }
+
+func TestReauthOncePerSignIn(t *testing.T) {
+	p := newTestPanel(t, auth.RoleOwner)
+	p.login("")
+	if _, st := p.do("GET", "/api/auth/reauth", nil); st["window"] != float64(15*60) || st["once"] != false {
+		t.Fatalf("default: %v", st)
+	}
+	// Changing the mode is itself sensitive.
+	p.expireSudo()
+	if w, _ := p.do("PUT", "/api/auth/reauth-mode", map[string]bool{"once": true}); w.Code != 403 {
+		t.Fatalf("mode without confirmation: %d", w.Code)
+	}
+	p.do("POST", "/api/auth/reauth", map[string]string{"password": p.pw})
+	if w, _ := p.do("PUT", "/api/auth/reauth-mode", map[string]bool{"once": true}); w.Code != 200 {
+		t.Fatalf("set once: %d", w.Code)
+	}
+	// Long after the 15 minutes, the confirmation still holds for this sign-in.
+	p.expireSudo()
+	if w, _ := p.do("PUT", "/api/settings", map[string]string{"session_hours": "9"}); w.Code != 200 {
+		t.Fatalf("once mode asked again: %d", w.Code)
+	}
+	if _, st := p.do("GET", "/api/auth/reauth", nil); st["active"] != true || st["once"] != true {
+		t.Fatalf("status: %v", st)
+	}
+	// A session that never confirmed (reauth_at 0) is not unlocked by the mode.
+	p.st.DB.Exec(`UPDATE sessions SET reauth_at=0 WHERE token_hash=?`, secure.Hash(p.tok))
+	if w, _ := p.do("PUT", "/api/settings", map[string]string{"session_hours": "10"}); w.Code != 403 {
+		t.Fatalf("unconfirmed session: %d", w.Code)
+	}
+	// Back to every 15 minutes: an old confirmation no longer counts.
+	p.do("POST", "/api/auth/reauth", map[string]string{"password": p.pw})
+	p.do("PUT", "/api/auth/reauth-mode", map[string]bool{"once": false})
+	p.expireSudo()
+	if w, _ := p.do("PUT", "/api/settings", map[string]string{"session_hours": "10"}); w.Code != 403 {
+		t.Fatalf("window mode: %d", w.Code)
+	}
+}

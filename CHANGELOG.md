@@ -9,6 +9,20 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.26.0] - 2026-12-12
+
+### Added
+- WAF history is kept in the panel database for good: blocked requests and traffic no longer disappear when the log files rotate. New 90-day and 1-year ranges, and repeats of the same attack within a minute are shown once with a ×N count. Existing log files, rotated ones included, are imported once on update. The page still updates live.
+- Settings → Monitoring: how long website log files are kept (7 to 366 days, default 31).
+- Profile → Password confirmation: each account can choose to confirm its password once per sign-in for sensitive actions, instead of every 15 minutes.
+
+### Changed
+- A password confirmation for sensitive actions now lasts 15 minutes (was 10).
+
+### Fixed
+- WAF statistics and website logs looked reset every day: after the nightly log rotation nginx could not reopen the logs (permission denied) and kept writing to the rotated file, which was then compressed. nginx now reloads after rotation, so no log lines are lost.
+- Website logs were never rotated on systems without logrotate; it is now installed with the panel and when the log setting is saved.
+
 ## [0.25.2] - 2026-12-12
 
 ### Fixed

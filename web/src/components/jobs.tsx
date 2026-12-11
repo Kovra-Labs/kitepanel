@@ -32,6 +32,8 @@ export function JobStatusBadge({ status }: { status: JobStatus }) {
 const titlePrefixes = ['Update kite-agent to', 'Reset password of FTP account', 'Restore full server backup', 'Publish database tools on port', 'Issue wildcard SSL for', 'Reset password of', 'Create FTP account', 'Delete FTP account', 'Create database', 'Delete database', 'Create website', 'Delete website', 'Update website', 'Issue SSL for', 'Pull images for', 'Run cron job', 'Restart app', 'Start app', 'Stop app', 'Build app', 'Back up', 'Configure', 'Restore', 'Edit', 'Pull']
 function translateTitle(s: string) {
   if (tt(s) !== s) return tt(s)
+  const keep = /^Keep website logs for (\d+) days$/.exec(s)
+  if (keep) return tt('Keep website logs for {n} days', { n: keep[1] })
   const full = /^Full server backup \((\d+) websites, (\d+) databases\)$/.exec(s)
   if (full) return tt('Full server backup ({sites} websites, {dbs} databases)', { sites: full[1], dbs: full[2] })
   const git = /^Deploy (\S+) from Git \((.+)\)$/.exec(s)

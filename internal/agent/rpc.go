@@ -73,8 +73,8 @@ func NewRPC(dryRun bool) *RPC {
 	r.handlers[protocol.ReqDeployKey] = r.deployKey
 	r.handlers[protocol.ReqOffsiteList] = r.offsiteList
 	r.handlers[protocol.ReqBackupUpload] = r.backupUpload
-	r.handlers[protocol.ReqWAFStats] = r.wafStats
-	r.handlers[protocol.ReqWAFEvents] = r.wafEvents
+	r.handlers[protocol.ReqWAFIngest] = r.wafIngest
+	r.handlers[protocol.ReqWAFBans] = r.wafBansList
 	r.handlers[protocol.ReqWAFUnban] = r.wafUnban
 	r.handlers[protocol.ReqWAFGeo] = r.wafGeoInfo
 	r.handlers[protocol.ReqWAFLocate] = r.wafLocate

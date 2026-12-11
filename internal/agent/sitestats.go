@@ -41,6 +41,9 @@ type siteBucket struct {
 
 var siteStatsRoot = spec.SiteLogRoot // tests point this elsewhere
 
+// maxCountLines caps the lines one statistics request reads (the result is then approximate).
+const maxCountLines = 2_000_000
+
 type siteStatsReq struct {
 	Domain string `json:"domain"`
 	Hours  int    `json:"hours"`

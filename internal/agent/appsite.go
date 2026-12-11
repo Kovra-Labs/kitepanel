@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -236,16 +238,24 @@ func sampleApp(s spec.Site) map[string]string {
 	return nil
 }
 
-const logrotateConf = managedHeader + `/var/log/kitepanel/sites/*/access.log /var/log/kitepanel/sites/*/error.log /var/log/kitepanel/sites/*/waf.log {
+var logrotatePath = "/etc/logrotate.d/kitepanel" // tests point this elsewhere
+
+// logrotateConf keeps website logs for days (one file a day; maxage also clears older ones after the setting shrinks).
+// nginx is reloaded, not reopened: workers run as nginx and cannot enter the root-only log folders, so on a
+// reopen they kept writing to the rotated file, and lost every line once it was compressed. A reload makes
+// the master (root) open the new files for fresh workers.
+func logrotateConf(days int) string {
+	return managedHeader + `/var/log/kitepanel/sites/*/access.log /var/log/kitepanel/sites/*/error.log /var/log/kitepanel/sites/*/waf.log {
     daily
-    rotate 14
+    rotate ` + strconv.Itoa(days) + `
+    maxage ` + strconv.Itoa(days) + `
     missingok
     notifempty
     compress
     delaycompress
     sharedscripts
     postrotate
-        nginx -s reopen >/dev/null 2>&1 || true
+        systemctl reload nginx >/dev/null 2>&1 || nginx -s reload >/dev/null 2>&1 || true
     endscript
 }
 
@@ -259,12 +269,63 @@ const logrotateConf = managedHeader + `/var/log/kitepanel/sites/*/access.log /va
     copytruncate
 }
 `
+}
+
+var logrotateDaysRe = regexp.MustCompile(`(?m)^\s*rotate (\d+)$`)
+
+// logDays is the retention in the current file, so a template change keeps the admin's choice.
+func logDays() int {
+	b, _ := os.ReadFile(logrotatePath)
+	if m := logrotateDaysRe.FindSubmatch(b); m != nil {
+		if n, _ := strconv.Atoi(string(m[1])); (spec.LogRetention{Days: n}).Validate() == nil {
+			return n
+		}
+	}
+	return spec.DefaultLogDays
+}
 
 // ensureLogrotate keeps KitePanel logs from filling the disk.
 func (e *Executor) ensureLogrotate() error {
-	const path = "/etc/logrotate.d/kitepanel"
-	if b, err := os.ReadFile(path); err == nil && string(b) == logrotateConf {
-		return nil
+	return e.writeLogrotate(logDays())
+}
+
+func (e *Executor) writeLogrotate(days int) error {
+	_, err := e.updateLogrotate(days)
+	return err
+}
+
+// updateLogrotate writes the file if it differs and reports whether it did.
+func (e *Executor) updateLogrotate(days int) (bool, error) {
+	conf := logrotateConf(days)
+	if b, err := os.ReadFile(logrotatePath); err == nil && string(b) == conf {
+		return false, nil
 	}
-	return e.writeFile(path, []byte(logrotateConf), 0o644)
+	return true, e.writeFile(logrotatePath, []byte(conf), 0o644)
+}
+
+// LogRetention applies the website log retention chosen in Settings.
+func (e *Executor) LogRetention(ctx context.Context, l spec.LogRetention) error {
+	if err := l.Validate(); err != nil {
+		return err
+	}
+	// Minimal images lack logrotate: without it the logs are never rotated and fill the disk.
+	if _, err := exec.LookPath("logrotate"); err != nil && !e.DryRun {
+		e.Log("logrotate is not installed: installing it")
+		if err := e.cmd(ctx, "apt-get", "update"); err != nil {
+			return err
+		}
+		if err := e.cmd(ctx, "apt-get", "install", "-y", "--no-install-recommends", "logrotate"); err != nil {
+			return err
+		}
+	}
+	changed, err := e.updateLogrotate(l.Days)
+	if err != nil {
+		return err
+	}
+	if changed {
+		// Workers left on a rotated file by the old reopen move to the live files now, not at the next rotation.
+		_ = e.cmd(ctx, "systemctl", "reload", "nginx")
+	}
+	e.Log(fmt.Sprintf("website logs are now kept for %d days; older rotated logs are removed at the next daily rotation", l.Days))
+	return nil
 }

@@ -171,8 +171,8 @@ const (
 	ReqOffsiteList     = "offsite.list"
 	ReqBackupUpload    = "backup.upload" // one chunk of an uploaded backup
 
-	ReqWAFStats  = "waf.stats"
-	ReqWAFEvents = "waf.events" // blocked requests, filtered and paged
+	ReqWAFIngest = "waf.ingest" // new lines of a website's WAF or access log, for the panel's history
+	ReqWAFBans   = "waf.bans"   // current automatic bans
 	ReqWAFUnban  = "waf.unban"
 	ReqWAFGeo    = "waf.geo"
 	ReqWAFLocate = "waf.locate" // country of the server, for the attack map
@@ -232,3 +232,43 @@ type WAFLive struct {
 
 // MaxWAFLive caps the events in one batch.
 const MaxWAFLive = 40
+
+// WAFIngestReq asks for the lines after a position in a website's waf.log or access.log.
+// File 0 follows the live file by inode and offset (across one rotation); File n ≥ 1 reads
+// the rotated copy .1 or .n.gz once, Skip lines in, for the first import.
+type WAFIngestReq struct {
+	Domain string `json:"domain"`
+	Kind   string `json:"kind"` // waf | access
+	Inode  uint64 `json:"inode"`
+	Offset int64  `json:"offset"`
+	File   int    `json:"file"`
+	Skip   int    `json:"skip"`
+}
+
+// WAFIngest is one chunk; the panel sends Inode/Offset (or Skip = Lines) back for the next.
+type WAFIngest struct {
+	Exists bool             `json:"exists"`
+	Inode  uint64           `json:"inode"`
+	Offset int64            `json:"offset"`
+	Lines  int              `json:"lines"`
+	More   bool             `json:"more"`
+	Gap    bool             `json:"gap"` // the old position was rotated away: reading restarted at the live file
+	Events []WAFIngestEvent `json:"events,omitempty"`
+	Counts map[int64]int    `json:"counts,omitempty"` // access: requests per 5-minute bucket
+}
+
+// WAFIngestEvent is one blocked request; Hits counts identical ones in the same minute.
+type WAFIngestEvent struct {
+	T       int64  `json:"t"`
+	IP      string `json:"ip"`
+	Country string `json:"country,omitempty"`
+	Rule    string `json:"rule"`
+	Method  string `json:"method,omitempty"`
+	Path    string `json:"path,omitempty"`
+	Status  int    `json:"status,omitempty"`
+	UA      string `json:"ua,omitempty"`
+	Hits    int    `json:"hits"`
+}
+
+// WAFIngestBucket is the series resolution of fresh data, in seconds.
+const WAFIngestBucket = 300
