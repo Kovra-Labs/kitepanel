@@ -171,7 +171,6 @@ const (
 	ReqWAFEvents = "waf.events" // blocked requests, filtered and paged
 	ReqWAFUnban  = "waf.unban"
 	ReqWAFGeo    = "waf.geo"
-	ReqWAFTest   = "waf.test"   // send harmless attack samples to a protected website
 	ReqWAFLocate = "waf.locate" // country of the server, for the attack map
 )
 
@@ -216,7 +215,6 @@ type WAFLiveEvent struct {
 	Method  string `json:"method"`
 	Path    string `json:"path"`
 	Status  int    `json:"status"`
-	Test    bool   `json:"test,omitempty"` // sent by the panel's WAF test
 }
 
 // WAFLive is one batch, sent every 2 seconds while there is something new.

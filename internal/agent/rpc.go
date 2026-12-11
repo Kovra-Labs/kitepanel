@@ -73,7 +73,6 @@ func NewRPC(dryRun bool) *RPC {
 	r.handlers[protocol.ReqWAFEvents] = r.wafEvents
 	r.handlers[protocol.ReqWAFUnban] = r.wafUnban
 	r.handlers[protocol.ReqWAFGeo] = r.wafGeoInfo
-	r.handlers[protocol.ReqWAFTest] = r.wafTest
 	r.handlers[protocol.ReqWAFLocate] = r.wafLocate
 	if !dryRun {
 		startWAFWatcher(context.Background())

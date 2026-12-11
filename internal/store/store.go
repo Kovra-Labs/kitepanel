@@ -24,7 +24,11 @@ var migrations embed.FS
 
 var ErrNotFound = errors.New("not found")
 
-type Store struct{ DB *sql.DB }
+type Store struct {
+	DB *sql.DB
+	// OnAudit, when set, is called after each audit entry is written (live log views).
+	OnAudit func()
+}
 
 func Open(dataDir string) (*Store, error) {
 	dsn := "file:" + filepath.Join(dataDir, "kitepanel.db") +

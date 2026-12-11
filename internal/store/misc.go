@@ -340,8 +340,11 @@ type AuditEntry struct {
 
 func (s *Store) Audit(ctx context.Context, userID *string, username, action, target, ip string) {
 	// Audit failures must never break the request.
-	_, _ = s.DB.ExecContext(ctx, `INSERT INTO audit_logs(id, user_id, username, action, target, ip, created_at) VALUES(?,?,?,?,?,?,?)`,
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO audit_logs(id, user_id, username, action, target, ip, created_at) VALUES(?,?,?,?,?,?,?)`,
 		NewID(), userID, username, action, target, ip, now())
+	if err == nil && s.OnAudit != nil {
+		s.OnAudit()
+	}
 }
 
 // AuditFilter narrows ListAudit; zero values mean "any".

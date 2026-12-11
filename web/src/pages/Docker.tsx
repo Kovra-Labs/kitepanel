@@ -4,10 +4,11 @@ import { Box, Eraser, RefreshCw, ScrollText, Trash2 } from 'lucide-react'
 import { api, errorMessage } from '../lib/api'
 import { useBranding } from '../lib/branding'
 import { useApi, useDocumentTitle } from '../lib/hooks'
+import { jobDone, useLive } from '../lib/live'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import { bytes, ago } from '../lib/format'
 import type { Job } from '../lib/types'
-import { Alert, Badge, Button, Card, CardHeader, Checkbox, ConfirmModal, EmptyState, IconButton, Loading, Modal, PageHeader, Tabs, cx, useToast } from '../components/ui'
+import { Alert, Badge, Button, Card, CardHeader, Checkbox, ConfirmModal, EmptyState, IconButton, LiveStamp, Loading, Modal, PageHeader, Tabs, cx, useToast } from '../components/ui'
 import { DataTable, type Column } from '../components/datatable'
 import { tt, useT } from '../lib/i18n'
 
@@ -135,6 +136,7 @@ function LogsModal({ id, onClose }: { id: string; onClose: () => void }) {
 function Containers() {
   const t = useT()
   const list = useApi<Container[]>('/docker/containers')
+  useLive(list.reload, { every: 5000, on: jobDone('docker.') })
   const act = useAction(list.reload)
   const [logs, setLogs] = useState<string | null>(null)
   const [remove, setRemove] = useState<Container | null>(null)
@@ -200,6 +202,7 @@ function Containers() {
 function Compose() {
   const t = useT()
   const list = useApi<Project[]>('/docker/projects')
+  useLive(list.reload, { every: 10_000, on: jobDone('docker.') })
   const queue = useJobs(list.reload)
   const act = useAction(list.reload)
   const [del, setDel] = useState<Project | null>(null)
@@ -273,6 +276,7 @@ function Compose() {
 function Images() {
   const t = useT()
   const list = useApi<Image[]>('/docker/images')
+  useLive(list.reload, { every: 30_000, on: jobDone('docker.') })
   const queue = useJobs(list.reload)
   const act = useAction(list.reload)
   const [del, setDel] = useState<Image | null>(null)
@@ -347,6 +351,7 @@ function Images() {
 function Volumes() {
   const t = useT()
   const list = useApi<Volume[]>('/docker/volumes')
+  useLive(list.reload, { every: 30_000, on: jobDone('docker.') })
   const act = useAction(list.reload)
   const [del, setDel] = useState<Volume | null>(null)
   const cols: Column<Volume>[] = [
@@ -386,6 +391,7 @@ function Volumes() {
 function Networks() {
   const t = useT()
   const list = useApi<Network[]>('/docker/networks')
+  useLive(list.reload, { every: 30_000, on: jobDone('docker.') })
   const act = useAction(list.reload)
   const [del, setDel] = useState<Network | null>(null)
   const cols: Column<Network>[] = [
@@ -440,6 +446,7 @@ export default function Docker() {
   useDocumentTitle(tr('Docker'), panelName)
   const [params, setParams] = useSearchParams()
   const info = useApi<Info>('/docker/info')
+  const updatedAt = useLive(info.reload, { every: 10_000, on: jobDone('docker.') })
   const tabs: { value: Tab; label: string }[] = [
     { value: 'containers', label: tr('Containers') },
     { value: 'compose', label: tr('Compose') },
@@ -452,7 +459,11 @@ export default function Docker() {
   const i = info.data
   return (
     <>
-      <PageHeader title={tr('Docker')} description={i?.version ? tr('Docker Engine {version}', { version: i.version }) : tr('Containers, Compose projects, images, volumes and networks.')} />
+      <PageHeader
+        title={tr('Docker')}
+        description={i?.version ? tr('Docker Engine {version}', { version: i.version }) : tr('Containers, Compose projects, images, volumes and networks.')}
+        actions={i?.running && <LiveStamp at={updatedAt} />}
+      />
       {info.loading && !i ? (
         <Loading />
       ) : info.error ? (

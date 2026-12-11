@@ -7,10 +7,12 @@ import { useBranding } from '../lib/branding'
 import { useApi, useDocumentTitle } from '../lib/hooks'
 import { bytes, dateTime } from '../lib/format'
 import type { AuditEntry } from '../lib/types'
-import { Alert, Badge, Button, Card, Input, PageHeader, Select, Tabs } from '../components/ui'
+import { Alert, Badge, Button, Card, Checkbox, Input, LiveStamp, PageHeader, Select, Tabs } from '../components/ui'
 import { DataTable, downloadCSV, FilterBar, LoadMore, Pager, type Column } from '../components/datatable'
 import { ApiKeys } from '../components/apikeys'
 import { tt, useT } from '../lib/i18n'
+import { useLive } from '../lib/live'
+import type { RtEvent } from '../lib/realtime'
 
 export interface LogEntry {
   time?: number
@@ -58,6 +60,7 @@ function qs(params: Record<string, string | number | undefined>) {
 function useLogPages(path: string | null) {
   const [entries, setEntries] = useState<LogEntry[]>([])
   const [before, setBefore] = useState(0)
+  const [paged, setPaged] = useState(false) // older pages loaded: live refresh would drop them
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const seq = useRef(0)
@@ -73,6 +76,7 @@ function useLogPages(path: string | null) {
         if (n !== seq.current) return
         setEntries((old) => (more ? [...old, ...r.entries] : r.entries))
         setBefore(r.before)
+        setPaged(more)
       } catch (e) {
         if (n === seq.current) {
           setError(errorMessage(e))
@@ -89,8 +93,16 @@ function useLogPages(path: string | null) {
     setBefore(0)
     load(false)
   }, [load])
-  return { entries, before, loading, error, reload: () => load(false), more: () => load(true, before) }
+  return { entries, before, paged, loading, error, reload: () => load(false), more: () => load(true, before) }
 }
+
+/** Live follow for a log view: on by default, paused by the user or while older pages are open. */
+function useFollow(reload: () => unknown, { blocked = false, every = 5000, on }: { blocked?: boolean; every?: number; on?: (e: RtEvent) => boolean } = {}) {
+  const [live, setLive] = useState(true)
+  const updatedAt = useLive(reload, { enabled: live && !blocked, every, on })
+  return { live, setLive, updatedAt, paused: !live || blocked }
+}
+type Follow = ReturnType<typeof useFollow>
 
 function Time({ t }: { t?: number }) {
   return <span className="text-muted tabular-nums">{t ? dateTime(t) : '-'}</span>
@@ -127,14 +139,34 @@ function useDebounced<T>(v: T, ms = 350) {
   return d
 }
 
-function ResultHeader({ title, count, loading, onRefresh, onExport }: { title: string; count: number; loading: boolean; onRefresh: () => void; onExport?: () => void }) {
+function ResultHeader({
+  title,
+  count,
+  loading,
+  onRefresh,
+  onExport,
+  follow,
+}: {
+  title: string
+  count: number
+  loading: boolean
+  onRefresh: () => void
+  onExport?: () => void
+  follow?: Follow
+}) {
   const t = useT()
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-3">
       <div className="text-[13px] text-muted">
         <span className="font-medium text-fg">{title}</span> {t('· {v1} shown', { v1: count.toLocaleString() })}
       </div>
-      <div className="flex gap-2">
+      <div className="flex flex-wrap items-center gap-3">
+        {follow && (
+          <>
+            <Checkbox label={t('Live')} checked={follow.live} onChange={(e) => follow.setLive(e.target.checked)} />
+            <LiveStamp at={follow.updatedAt} timeOnly />
+          </>
+        )}
         {onExport && (
           <Button size="sm" variant="ghost" icon={<Download className="size-3.5" />} disabled={count === 0} onClick={onExport}>
             CSV
@@ -177,6 +209,7 @@ function PanelLogs() {
   const dq = useDebounced(q)
   useEffect(() => setPage(1), [dq, action, range])
   const res = useApi<{ items: AuditEntry[]; total: number; page: number; per_page: number }>(`/logs/panel?${qs({ q: dq, action, since: since(range), page, limit: 50 })}`)
+  const follow = useFollow(res.reload, { blocked: page !== 1, every: 30_000, on: (e) => e.type === 'audit.new' })
   const items = res.data?.items ?? []
   const cols: Column<AuditEntry>[] = [
     { key: 'time', header: 'Time', cell: (e) => <Time t={e.created_at} /> },
@@ -211,6 +244,7 @@ function PanelLogs() {
         count={items.length}
         loading={res.loading}
         onRefresh={res.reload}
+        follow={follow}
         onExport={() => downloadCSV('panel-log.csv', ['time', 'user', 'action', 'target', 'ip'], items.map((e) => [new Date(e.created_at * 1000).toISOString(), e.username, e.action, e.target, e.ip]))}
       />
       {res.error && <div className="p-4"><Alert>{res.error}</Alert></div>}
@@ -336,6 +370,7 @@ function SiteLogs() {
   const kind = site?.logs.includes(log) ? log : 'access'
   const path = domain ? `/logs/sites/${domain}/${kind}?${qs({ q: dq, ip: dip, status: kind === 'access' ? status : '', method: kind === 'access' ? method : '', since: since(range), limit: 200 })}` : null
   const res = useLogPages(path)
+  const follow = useFollow(res.reload, { blocked: res.paged })
 
   if (sites.loading && !sites.data) return <Card className="p-10 text-center text-muted">{t('Loading…')}</Card>
   if (!sites.data?.length) return <Card className="p-10 text-center text-[13px] text-muted">{t('No websites yet.')}</Card>
@@ -410,6 +445,7 @@ function SiteLogs() {
         count={res.entries.length}
         loading={res.loading}
         onRefresh={res.reload}
+        follow={follow}
         onExport={() =>
           downloadCSV(
             `${domain}-${kind}.csv`,
@@ -431,9 +467,20 @@ function SiteLogs() {
 }
 
 function RawLines({ entries, loading }: { entries: LogEntry[]; loading: boolean }) {
+  const box = useRef<HTMLPreElement>(null)
+  const atEnd = useRef(true)
+  useEffect(() => {
+    if (atEnd.current) box.current?.scrollTo(0, box.current.scrollHeight)
+  }, [entries])
   return (
     <div className="p-4">
-      <pre className="max-h-[560px] min-h-40 overflow-auto rounded-lg bg-term p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all text-term-fg">
+      <pre
+        ref={box}
+        onScroll={(e) => {
+          const el = e.currentTarget
+          atEnd.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 40
+        }}
+        className="max-h-[560px] min-h-40 overflow-auto rounded-lg bg-term p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all text-term-fg">
         {entries.length ? [...entries].reverse().map((e) => (e.time ? `${dateTime(e.time)}  ` : '') + (e.unit ? `${e.unit}: ` : '') + (e.message ?? e.raw ?? '')).join('\n') : loading ? 'Loading…' : 'No lines.'}
       </pre>
     </div>
@@ -449,6 +496,7 @@ function SSHLogs() {
   const [range, setRange] = useState('604800')
   const dip = useDebounced(ip)
   const res = useLogPages(`/logs/ssh?${qs({ status, ip: dip, since: since(range), limit: 300 })}`)
+  const follow = useFollow(res.reload, { blocked: res.paged })
   const stats = useMemo(() => {
     const ok = res.entries.filter((e) => e.result === 'success').length
     const failed = res.entries.length - ok
@@ -526,6 +574,7 @@ function SSHLogs() {
           count={res.entries.length}
           loading={res.loading}
           onRefresh={res.reload}
+          follow={follow}
           onExport={() => downloadCSV('ssh-logins.csv', ['time', 'result', 'user', 'ip', 'method'], res.entries.map((e) => [e.time ? new Date(e.time * 1000).toISOString() : '', e.result, e.user, e.ip, e.auth]))}
         />
         {res.error && <div className="p-4"><Alert>{res.error}</Alert></div>}
@@ -563,6 +612,7 @@ function SourceLogs({ sourcesPath, logPath, header }: { sourcesPath: string | nu
   const current = list.find((s) => s.id === source && s.available) ?? list.find((s) => s.available)
   const isJournal = current && !current.path
   const res = useLogPages(current ? `${logPath(current.id)}?${qs({ q: dq, level: isJournal ? level : '', limit: 300 })}` : null)
+  const follow = useFollow(res.reload, { blocked: res.paged || !current })
   return (
     <Card>
       <div className="border-b border-border p-4">
@@ -596,6 +646,7 @@ function SourceLogs({ sourcesPath, logPath, header }: { sourcesPath: string | nu
             count={res.entries.length}
             loading={res.loading}
             onRefresh={res.reload}
+            follow={follow}
             onExport={() => downloadCSV(`${current.id}.csv`, ['time', 'level', 'source', 'message'], res.entries.map((e) => [e.time ? new Date(e.time * 1000).toISOString() : '', e.level, e.unit, e.message]))}
           />
           {res.error && <div className="p-4"><Alert>{res.error}</Alert></div>}

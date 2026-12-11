@@ -4,9 +4,10 @@ import { CheckCircle2, Info, Plus, Trash2, TriangleAlert } from 'lucide-react'
 import { api, errorMessage } from '../lib/api'
 import { useBranding } from '../lib/branding'
 import { useApi, useDocumentTitle } from '../lib/hooks'
+import { jobDone, useLive } from '../lib/live'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import type { Job } from '../lib/types'
-import { Alert, Badge, Button, Card, CardHeader, Checkbox, ConfirmModal, Field, IconButton, Input, Loading, Modal, PageHeader, Select, Tabs, cx, useToast } from '../components/ui'
+import { Alert, Badge, Button, Card, CardHeader, Checkbox, ConfirmModal, Field, IconButton, Input, LiveStamp, Loading, Modal, PageHeader, Select, Tabs, cx, useToast } from '../components/ui'
 import { DataTable, type Column } from '../components/datatable'
 import { tt, useT } from '../lib/i18n'
 
@@ -511,6 +512,8 @@ export default function Security() {
   const [params, setParams] = useSearchParams()
   const res = useApi<Overview>('/security')
   const run = useSecurityJobs(res.reload)
+  // Banned IPs, firewall and SSH state change on the server by themselves.
+  const updatedAt = useLive(res.reload, { every: 15_000, on: jobDone('security.') })
   const tabs: { value: Tab; label: string }[] = [
     { value: 'overview', label: tr('Overview') },
     { value: 'firewall', label: tr('Firewall') },
@@ -523,7 +526,7 @@ export default function Security() {
   const o = res.data?.status
   return (
     <>
-      <PageHeader title={tr('Security')} description={tr('Firewall, SSH hardening and brute-force protection for this server.')} />
+      <PageHeader title={tr('Security')} description={tr('Firewall, SSH hardening and brute-force protection for this server.')} actions={o && <LiveStamp at={updatedAt} />} />
       <div className="mb-6">
         <Tabs value={tab} onChange={go} tabs={tabs} />
       </div>

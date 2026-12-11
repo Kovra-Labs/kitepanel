@@ -234,10 +234,15 @@ func (s *Server) applyUpdate(w http.ResponseWriter, r *http.Request) {
 	logf := func(line string) {
 		s.hub.Broadcast(hub.Event{Type: "update.log", AdminOnly: true, Data: map[string]string{"line": line}})
 	}
+	// step drives the progress bar: check, agent, download (pct), install, restart.
+	step := func(name string, pct int) {
+		s.hub.Broadcast(hub.Event{Type: "update.step", AdminOnly: true, Data: map[string]any{"step": name, "pct": pct}})
+	}
 	fail := func(code int, msg string) {
 		logf("Error: " + msg)
 		writeErr(w, code, msg)
 	}
+	step("check", 0)
 	logf("Checking the latest release on github.com/" + s.cfg.UpdateRepo)
 	rel, err := s.updater.Latest(ctx, s.settings.Get("update_channel"))
 	if err != nil {
@@ -250,6 +255,7 @@ func (s *Server) applyUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	logf(fmt.Sprintf("Updating KitePanel %s -> %s", s.version, rel.Version))
 	// The agent goes first: if it cannot update, the panel stays on the version that matches it.
+	step("agent", 0)
 	logf("Updating the server agent first")
 	agentManual := false
 	if err := s.updateAgent(ctx, actorID(r), rel.Version); err != nil {
@@ -266,12 +272,13 @@ func (s *Server) applyUpdate(w http.ResponseWriter, r *http.Request) {
 	} else {
 		logf("Server agent is on " + rel.Version)
 	}
-	if err := s.updater.ApplyLog(ctx, rel, logf); err != nil {
+	if err := s.updater.ApplyLog(ctx, rel, logf, step); err != nil {
 		slog.Error("update failed", "err", err)
 		fail(500, "update failed, the current version was kept (see panel log)")
 		return
 	}
 	s.audit(r, "panel.updated", s.version+" -> "+rel.Version)
+	step("restart", 0)
 	logf("Installed " + rel.Version + ": restarting the panel")
 	writeJSON(w, 200, map[string]any{"ok": true, "version": rel.Version, "restarting": true, "agent_manual": agentManual})
 	s.restartSoon()

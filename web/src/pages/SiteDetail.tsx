@@ -7,13 +7,14 @@ import { api, errorMessage } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { useBranding } from '../lib/branding'
 import { useApi, useDocumentTitle, usePollWhile } from '../lib/hooks'
+import { jobDone, useLive } from '../lib/live'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import { bytes, dateTime } from '../lib/format'
 import type { AppStatus, Job, Server, Site } from '../lib/types'
 import { formToBody, isAppType, runsApp, SiteFields, siteToForm, type SiteFormValue } from '../components/siteform'
 import { DeleteSiteModal } from '../components/sitedelete'
 import { JobProgress, JobsTable } from '../components/jobs'
-import { Alert, Badge, Button, Card, CardHeader, Checkbox, CopyField, cx, Field, IconButton, Input, Loading, Modal, Segmented, Select, Tabs, useToast } from '../components/ui'
+import { Alert, Badge, Button, Card, CardHeader, Checkbox, CopyField, cx, Field, IconButton, Input, LiveStamp, Loading, Modal, Segmented, Select, Tabs, useToast } from '../components/ui'
 import { SiteStatus, SSLBadge, siteTypeLabel } from './Websites'
 import { tt, useT } from '../lib/i18n'
 import { TerminalModal } from '../components/terminalview'
@@ -271,6 +272,7 @@ function LogsTab({ site }: { site: Site }) {
   const t = useT()
   const [log, setLog] = useState<'access' | 'error' | 'app'>('access')
   const res = useApi<{ text: string }>(`/sites/${site.id}/log?log=${log}`)
+  const updatedAt = useLive(res.reload, { every: 5000 })
   return (
     <Card>
       <CardHeader
@@ -278,6 +280,7 @@ function LogsTab({ site }: { site: Site }) {
         description={t('Last 300 lines from Nginx.')}
         actions={
           <>
+            <LiveStamp at={updatedAt} />
             <Segmented
               label={t('Log file')}
               value={log}
@@ -311,6 +314,8 @@ function AppTab({ site, onJob }: { site: Site; onJob: (id: string) => void }) {
   const toast = useToast()
   const status = useApi<AppStatus>(`/sites/${site.id}/app`)
   const log = useApi<{ text: string }>(`/sites/${site.id}/log?log=app`)
+  useLive(status.reload, { every: 5000, on: jobDone('site.') })
+  useLive(log.reload, { every: 5000 })
   const [busy, setBusy] = useState('')
   const manage = can('sites.manage')
   const run = async (key: string, fn: () => Promise<Job>) => {
@@ -411,6 +416,8 @@ function ComposeTab({ site, onJob }: { site: Site; onJob: (id: string) => void }
   const toast = useToast()
   const status = useApi<AppStatus>(`/sites/${site.id}/app`)
   const log = useApi<{ text: string }>(`/sites/${site.id}/log?log=app`)
+  useLive(status.reload, { every: 5000, on: jobDone('site.') })
+  useLive(log.reload, { every: 5000 })
   const [busy, setBusy] = useState('')
   const manage = can('sites.manage') && can('docker.manage')
   const run = async (op: string) => {
@@ -548,6 +555,7 @@ function MonitoringTab({ site }: { site: Site }) {
   const tr = useT()
   const [hours, setHours] = useState('24')
   const res = useApi<SiteStats>(`/sites/${site.id}/stats?hours=${hours}`)
+  const updatedAt = useLive(res.reload, { every: Number(hours) > 24 ? 60_000 : 15_000 })
   const st = res.data
   const fmtX = (t: number) => {
     const d = new Date(t * 1000)
@@ -562,6 +570,7 @@ function MonitoringTab({ site }: { site: Site }) {
         <Segmented label={tr('Time range')} value={hours} onChange={setHours} options={ranges} />
         <div className="flex items-center gap-3 text-xs text-muted">
           {st?.approx && <span>{tr('Very busy log: totals are approximate.')}</span>}
+          {st && <LiveStamp at={updatedAt} />}
           <IconButton label={tr('Refresh')} onClick={res.reload}>
             <RefreshCw className={cx('size-4', res.loading && 'animate-spin')} />
           </IconButton>

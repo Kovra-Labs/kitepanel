@@ -153,9 +153,19 @@
   animation: kp-arc-ring 2.4s ease-out infinite;
 }
 
+@keyframes kp-arc-fade {
+  0%,
+  40% { opacity: 1; }
+  100% { opacity: 0; }
+}
+/* Reduced motion: attacks still show, drawn at once and fading out without movement. */
 @media (prefers-reduced-motion: reduce) {
   .kp-arc-line,
-  .kp-arc-ring,
+  .kp-arc-ring {
+    stroke-dashoffset: 0;
+    transform: none;
+    animation: kp-arc-fade 1.8s linear var(--d) both !important;
+  }
   .kp-server-ping {
     display: none;
   }

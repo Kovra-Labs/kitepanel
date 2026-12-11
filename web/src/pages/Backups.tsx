@@ -1,13 +1,13 @@
-import { useCallback, useState } from 'react'
+import { useState } from 'react'
 import { Archive, Boxes, CalendarClock, Database as DbIcon, Download, Globe, History, Pencil, Play, Plus, Server, Trash2, Upload } from 'lucide-react'
 import { api, errorMessage } from '../lib/api'
 import { useBranding } from '../lib/branding'
 import { useApi, useDocumentTitle } from '../lib/hooks'
-import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
+import { jobDone, useLive } from '../lib/live'
 import { ago, bytes, dateTime } from '../lib/format'
 import type { Job } from '../lib/types'
 import { JobProgress } from '../components/jobs'
-import { ActionMenu, Alert, Badge, Button, Card, Checkbox, ConfirmModal, EmptyState, Field, Input, Loading, Modal, PageHeader, Select, Table, Tabs, useToast } from '../components/ui'
+import { ActionMenu, Alert, Badge, Button, Card, Checkbox, ConfirmModal, EmptyState, Field, Input, LiveStamp, Loading, Modal, PageHeader, Select, Table, Tabs, useToast } from '../components/ui'
 import { tt, useT } from '../lib/i18n'
 import { rowProps } from '../components/datatable'
 
@@ -377,7 +377,8 @@ export default function Backups() {
   const [unscheduling, setUnscheduling] = useState<Schedule | null>(null)
   const [jobId, setJobId] = useState<string | null>(null)
   const reload = res.reload
-  useRealtimeEvent(useCallback((e: RtEvent) => e.type === 'job.done' && (e.data as Job).action.startsWith('backup.') && reload(), [reload]))
+  // Scheduled backups finish on their own: follow them.
+  const updatedAt = useLive(reload, { every: 30_000, on: jobDone('backup.') })
 
   if (res.loading && !res.data) return <Loading />
   if (res.error || !res.data) return <Alert>{res.error ?? t('Could not load backups')}</Alert>
@@ -391,7 +392,8 @@ export default function Backups() {
         title={t('Backups')}
         description={t('Full server, website files, databases and panel data. Stored on this server in {root} (root only); download copies to keep them safe elsewhere.', { root: data.root })}
         actions={
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <LiveStamp at={updatedAt} />
             <Button variant="secondary" icon={<Upload className="size-4" />} onClick={() => setUploading(true)}>
               {t('Upload backup')}
             </Button>

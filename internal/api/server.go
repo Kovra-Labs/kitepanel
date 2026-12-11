@@ -87,6 +87,10 @@ func New(o Options) *Server {
 		apiIP:       auth.NewLimiter(20, 15*time.Minute, 15*time.Minute),
 		totpLast:    map[string]int64{},
 	}
+	if o.Store != nil && o.Hub != nil {
+		// A signal only: the audit page fetches what the viewer may see.
+		o.Store.OnAudit = func() { o.Hub.Broadcast(hub.Event{Type: "audit.new", AdminOnly: true}) }
+	}
 	if o.CertFile != "" && o.ReloadTLS != nil {
 		s.selfTLS = &selfTLS{certFile: o.CertFile, keyFile: o.KeyFile, reload: o.ReloadTLS}
 	}
@@ -295,7 +299,6 @@ func (s *Server) Handler() http.Handler {
 	p("POST /api/waf/block", wf, s.wafBlockIP)
 	p("POST /api/waf/unban", wf, s.wafUnban)
 	p("POST /api/waf/geoip", wf, s.wafGeoUpdate)
-	p("POST /api/waf/test", wf, s.wafTest)
 	p("GET /api/waf/live", wf, s.wafLive)
 
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { writeErr(w, 404, "not found") })

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { ArrowUpCircle, Download, Info, ListChecks, PartyPopper, RefreshCw, RotateCcw } from 'lucide-react'
+import { ArrowUpCircle, CheckCircle2, Circle, Download, Info, ListChecks, Loader2, PartyPopper, RefreshCw, RotateCcw, XCircle } from 'lucide-react'
 import { api, errorMessage } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { useApi } from '../lib/hooks'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import { duration } from '../lib/format'
-import { Alert, Button, ConfirmModal, CopyField, Modal, cx, useToast } from './ui'
+import { Alert, Button, ConfirmModal, CopyField, Modal, ProgressBar, cx, useToast } from './ui'
 import { useT } from '../lib/i18n'
 
 // One shared update check for the top-bar button and the banner. The panel caches it and
@@ -265,14 +265,37 @@ function ReleaseNotes({ release }: { release: NonNullable<UpdateInfo['release']>
   )
 }
 
+// Update stages in order, with their share of the progress bar (download moves with its %).
+const STEPS = [
+  { key: 'check', label: 'Check the release', weight: 5 },
+  { key: 'agent', label: 'Update the server agent', weight: 25 },
+  { key: 'download', label: 'Download and verify', weight: 40 },
+  { key: 'install', label: 'Install', weight: 5 },
+  { key: 'restart', label: 'Restart the panel', weight: 25 },
+] as const
+type StepKey = (typeof STEPS)[number]['key'] | 'done'
+const RELOAD_SECONDS = 3
+
+function progressOf(step: StepKey, pct: number) {
+  if (step === 'done') return 100
+  let sum = 0
+  for (const s of STEPS) {
+    if (s.key === step) return sum + (s.key === 'download' ? (s.weight * pct) / 100 : s.weight / 3)
+    sum += s.weight
+  }
+  return sum
+}
+
 /**
- * Runs the update and shows every stage as it happens, like a terminal. The log stays on
- * screen through the restart; the page reloads only when the user chooses to.
+ * Runs the update: a progress bar and the stages on top, every log line below like a
+ * terminal. When the restarted panel answers, the page reloads by itself.
  */
 function UpdateRunner({ onClose }: { onClose: () => void }) {
   const t = useT()
   const [lines, setLines] = useState<string[]>([])
   const [state, setState] = useState<'running' | 'restarting' | 'done' | 'failed'>('running')
+  const [step, setStep] = useState<{ key: StepKey; pct: number }>({ key: 'check', pct: 0 })
+  const [countdown, setCountdown] = useState(RELOAD_SECONDS)
   const agentJob = useRef<string | null>(null)
   const box = useRef<HTMLPreElement>(null)
   const started = useRef(false)
@@ -281,8 +304,9 @@ function UpdateRunner({ onClose }: { onClose: () => void }) {
   useRealtimeEvent(
     useCallback(
       (e: RtEvent) => {
-        const d = (e.data ?? {}) as { line?: string; job_id?: string; id?: string; action?: string }
+        const d = (e.data ?? {}) as { line?: string; job_id?: string; id?: string; action?: string; step?: StepKey; pct?: number }
         if (e.type === 'update.log' && d.line) add('$ ' + d.line)
+        else if (e.type === 'update.step' && d.step) setStep({ key: d.step, pct: d.pct ?? 0 })
         else if (e.type === 'job.created' && d.action === 'agent.update') agentJob.current = d.id ?? null
         else if (e.type === 'job.log' && d.line && d.job_id && d.job_id === agentJob.current) add('  ' + d.line)
       },
@@ -297,6 +321,7 @@ function UpdateRunner({ onClose }: { onClose: () => void }) {
       .post('/system/update')
       .then(() => {
         setState('restarting')
+        setStep({ key: 'restart', pct: 0 })
         add('$ ' + t('Waiting for the panel to come back…'))
         waitForPanel(
           undefined,
@@ -310,6 +335,7 @@ function UpdateRunner({ onClose }: { onClose: () => void }) {
               .then((i) => i.version)
               .catch(() => '')
             add('$ ' + (v ? t('KitePanel {version} is running. Done.', { version: v }) : t('The panel is back. Done.')))
+            setStep({ key: 'done', pct: 100 })
             setState('done')
           },
         )
@@ -321,47 +347,93 @@ function UpdateRunner({ onClose }: { onClose: () => void }) {
       })
   }, [add, t])
 
+  // Done: reload by itself after a short countdown.
+  useEffect(() => {
+    if (state !== 'done') return
+    if (countdown <= 0) {
+      location.reload()
+      return
+    }
+    const id = setTimeout(() => setCountdown((c) => c - 1), 1000)
+    return () => clearTimeout(id)
+  }, [state, countdown])
+
   useEffect(() => {
     box.current?.scrollTo(0, box.current.scrollHeight)
   }, [lines])
 
   const done = state === 'done'
+  const failed = state === 'failed'
+  const current = STEPS.findIndex((s) => s.key === step.key)
+  const value = progressOf(step.key, step.pct)
   return (
     <Modal
       open
       size="lg"
-      keyboard={state === 'failed' || done}
-      onClose={() => (done ? location.reload() : state === 'failed' && onClose())}
-      title={state === 'failed' ? t('Update failed') : done ? t('KitePanel was updated') : state === 'restarting' ? t('Restarting KitePanel…') : t('Updating KitePanel…')}
+      keyboard={failed || done}
+      onClose={() => (done ? location.reload() : failed && onClose())}
+      title={failed ? t('Update failed') : done ? t('KitePanel was updated') : state === 'restarting' ? t('Restarting KitePanel…') : t('Updating KitePanel…')}
       description={
-        state === 'failed' ? t('The current version was kept.') : done ? t('Read the log, then reload the page to use the new version.') : t('Keep this window open until the update finishes.')
+        failed
+          ? t('The current version was kept.')
+          : done
+            ? t('Reloading the page in {n} s…', { n: Math.max(countdown, 0) })
+            : t('Keep this window open until the update finishes.')
       }
       footer={
-        state === 'failed' ? (
+        failed ? (
           <Button variant="secondary" onClick={onClose}>
             {t('Close')}
           </Button>
         ) : (
           done && (
             <Button icon={<RefreshCw className="size-4" />} onClick={() => location.reload()}>
-              {t('Reload page')}
+              {t('Reload now')}
             </Button>
           )
         )
       }
     >
+      <div className="mb-4">
+        <div className="mb-1.5 flex items-baseline justify-between text-[13px]">
+          <span className="font-medium">{failed ? t('Stopped') : done ? t('Done') : t(STEPS[Math.max(current, 0)].label)}</span>
+          <span className="tabular-nums text-muted">{Math.round(value)}%</span>
+        </div>
+        <ProgressBar value={value} label={t('Update progress')} tone={failed ? 'danger' : done ? 'ok' : 'primary'} />
+        <ol className="mt-3 grid grid-cols-1 gap-x-4 gap-y-1.5 text-[13px] sm:grid-flow-col sm:grid-rows-3">
+          {STEPS.map((s, i) => {
+            const isDone = done || i < current
+            const isNow = !done && i === current
+            return (
+              <li key={s.key} className={cx('flex items-center gap-2', isDone ? 'text-fg' : isNow ? (failed ? 'text-danger-text' : 'font-medium text-fg') : 'text-subtle')}>
+                {isDone ? (
+                  <CheckCircle2 className="size-4 shrink-0 text-ok" aria-hidden />
+                ) : isNow && failed ? (
+                  <XCircle className="size-4 shrink-0" aria-hidden />
+                ) : isNow ? (
+                  <Loader2 className="size-4 shrink-0 animate-spin text-primary" aria-hidden />
+                ) : (
+                  <Circle className="size-4 shrink-0" aria-hidden />
+                )}
+                {t(s.label)}
+                {isNow && s.key === 'download' && !failed && <span className="tabular-nums text-muted">{step.pct}%</span>}
+              </li>
+            )
+          })}
+        </ol>
+      </div>
       <pre
         ref={box}
         role="log"
         aria-live="polite"
-        className="h-[45vh] overflow-auto rounded-lg bg-term p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap text-term-fg"
+        className="h-[32vh] overflow-auto rounded-lg bg-term p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap text-term-fg"
       >
         {lines.map((l, i) => (
           <div key={i} className={l.startsWith('Error') ? 'text-[#ff8a8a]' : l.startsWith('$') ? 'text-[#9fe3b4]' : undefined}>
             {l}
           </div>
         ))}
-        {state !== 'failed' && !done && <span className="animate-pulse">▍</span>}
+        {!failed && !done && <span className="animate-pulse">▍</span>}
       </pre>
     </Modal>
   )

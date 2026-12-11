@@ -15,6 +15,7 @@ import {
   type TextareaHTMLAttributes,
 } from 'react'
 import { errorMessage } from '../lib/api'
+import { timeOnly } from '../lib/format'
 import { tn, tt, useT } from '../lib/i18n'
 import { createPortal } from 'react-dom'
 import { AlertTriangle, Check, CheckCircle2, Copy, Info, Loader2, MoreHorizontal, X, XCircle } from 'lucide-react'
@@ -361,6 +362,35 @@ export function Meter({ label, value, detail }: { label: string; value: number; 
       <div className="h-1.5 overflow-hidden rounded-full bg-primary-soft-2" role="meter" aria-label={tt(label)} aria-valuenow={Math.round(v)} aria-valuemin={0} aria-valuemax={100}>
         <div className={cx('h-full rounded-full transition-[width] duration-500', fill)} style={{ width: `${v}%` }} />
       </div>
+    </div>
+  )
+}
+
+/** "● Live · updated 14:31:05": shows a view follows the server by itself. timeOnly drops
+ * the label, for views that already have a Live switch. */
+export function LiveStamp({ at, paused, timeOnly: bare }: { at: number; paused?: boolean; timeOnly?: boolean }) {
+  const t = useT()
+  return (
+    <span className="inline-flex items-center gap-1.5 text-xs whitespace-nowrap text-muted">
+      {!bare && (
+        <>
+          <span className={cx('size-2 rounded-full', paused ? 'bg-subtle' : 'animate-pulse bg-ok')} aria-hidden />
+          <span className="font-medium text-fg">{paused ? t('Paused') : t('Live')}</span>
+          <span aria-hidden>·</span>
+        </>
+      )}
+      <span className="tabular-nums">{t('updated {time}', { time: timeOnly(at) })}</span>
+    </span>
+  )
+}
+
+/** Task progress (0–100): primary while running, green when done, red when it failed. */
+export function ProgressBar({ value, label, tone = 'primary' }: { value: number; label: string; tone?: 'primary' | 'ok' | 'danger' }) {
+  const v = Math.max(0, Math.min(100, value))
+  const fill = { primary: 'bg-primary', ok: 'bg-ok', danger: 'bg-danger' }[tone]
+  return (
+    <div className="h-2 overflow-hidden rounded-full bg-primary-soft-2" role="progressbar" aria-label={label} aria-valuenow={Math.round(v)} aria-valuemin={0} aria-valuemax={100}>
+      <div className={cx('h-full rounded-full transition-[width] duration-500 ease-out', fill)} style={{ width: `${v}%` }} />
     </div>
   )
 }

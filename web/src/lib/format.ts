@@ -50,6 +50,11 @@ export function dateTime(unix: number | null | undefined): string {
   return new Date(unix * 1000).toLocaleString(locale(), { dateStyle: 'medium', timeStyle: 'short' })
 }
 
+/** Time of day with seconds, from a millisecond timestamp. */
+export function timeOnly(ms: number): string {
+  return new Date(ms).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+}
+
 export function clock(unix: number): string {
   return new Date(unix * 1000).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })
 }

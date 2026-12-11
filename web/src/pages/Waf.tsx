@@ -7,13 +7,14 @@ import { useApi, useDocumentTitle } from '../lib/hooks'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import { dateTime } from '../lib/format'
 import type { Job } from '../lib/types'
-import { Alert, Badge, Button, Card, CardHeader, Checkbox, EmptyState, Field, IconButton, Input, Loading, Modal, PageHeader, Segmented, Select, Tabs, Textarea, cx, useConfirm, useToast } from '../components/ui'
+import { Alert, Badge, Button, Card, CardHeader, Checkbox, EmptyState, Field, IconButton, Input, LiveStamp, Loading, Modal, PageHeader, Segmented, Select, Tabs, Textarea, cx, useConfirm, useToast } from '../components/ui'
 import { DataTable, downloadCSV, Pager, type Column } from '../components/datatable'
 import { LineChart } from '../components/charts'
 import { Ranked, StatTile as Tile } from '../components/stats'
 import { countryName, flag } from '../components/worldmap'
-import { LiveAttackMap, WafTest } from '../components/attackmap'
+import { LiveAttackMap } from '../components/attackmap'
 import { ruleLabels } from '../lib/waf'
+import { useWafLive } from '../lib/wafLive'
 import { tt, useT } from '../lib/i18n'
 
 interface Rule {
@@ -129,13 +130,27 @@ function useStats(hours: string) {
   return useApi<Stats>(`/waf/stats?hours=${hours}`)
 }
 
-function RangeBar({ hours, setHours, stats }: { hours: string; setHours: (h: string) => void; stats: { data: { approx: boolean } | null; loading: boolean; reload: () => void } }) {
+// Long ranges read days of logs on the server: refresh them less often.
+const liveGaps = (hours: string, minGap: number) => (Number(hours) > 24 ? { minGap: Math.max(minGap, 15_000), every: 60_000 } : { minGap })
+
+function RangeBar({
+  hours,
+  setHours,
+  stats,
+  updatedAt,
+}: {
+  hours: string
+  setHours: (h: string) => void
+  stats: { data: { approx: boolean } | null; loading: boolean; reload: () => void }
+  updatedAt?: number
+}) {
   const t = useT()
   return (
     <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
       <Segmented label={t('Time range')} value={hours} onChange={setHours} options={ranges.map((r) => ({ value: r.value, label: r.label }))} />
       <div className="flex items-center gap-3 text-xs text-muted">
         {stats.data?.approx && <span>{t('Very busy logs: request totals are approximate.')}</span>}
+        {updatedAt !== undefined && <LiveStamp at={updatedAt} />}
         <IconButton label={t('Refresh')} onClick={stats.reload}>
           <RefreshCw className={cx('size-4', stats.loading && 'animate-spin')} />
         </IconButton>
@@ -147,6 +162,7 @@ function RangeBar({ hours, setHours, stats }: { hours: string; setHours: (h: str
 function Overview({ hours, setHours, block }: { hours: string; setHours: (h: string) => void; block: (ip: string) => void }) {
   const tr = useT()
   const stats = useStats(hours)
+  const updatedAt = useWafLive(stats.reload, liveGaps(hours, 3000))
   const s = stats.data
   const fmtX = (t: number) => {
     const d = new Date(t * 1000)
@@ -157,7 +173,7 @@ function Overview({ hours, setHours, block }: { hours: string; setHours: (h: str
   const rate = s.requests ? (s.blocked / s.requests) * 100 : 0
   return (
     <>
-      <RangeBar hours={hours} setHours={setHours} stats={stats} />
+      <RangeBar hours={hours} setHours={setHours} stats={stats} updatedAt={updatedAt} />
       <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
         <Tile label={tr('Requests')} value={s.requests.toLocaleString()} sub={tt("on protected websites")} />
         <Tile label={tr('Blocked')} value={s.blocked.toLocaleString()} sub={tr('{pct}% of requests', { pct: rate.toFixed(rate < 1 ? 2 : 1) })} />
@@ -206,20 +222,20 @@ function Overview({ hours, setHours, block }: { hours: string; setHours: (h: str
   )
 }
 
-function AttackMap({ hours, setHours, sites, block }: { hours: string; setHours: (h: string) => void; sites: SiteWAF[]; block: (ip: string) => void }) {
+function AttackMap({ hours, setHours, block }: { hours: string; setHours: (h: string) => void; block: (ip: string) => void }) {
   const t = useT()
   const stats = useStats(hours)
+  const updatedAt = useWafLive(stats.reload, { every: 30_000, ...liveGaps(hours, 10_000) })
   const s = stats.data
   const counts = useMemo(() => Object.fromEntries((s?.countries ?? []).map((c) => [c.key, c.count])), [s])
   if (stats.error) return <Alert>{stats.error}</Alert>
   if (!s) return <Loading />
   return (
     <>
-      <RangeBar hours={hours} setHours={setHours} stats={stats} />
+      <RangeBar hours={hours} setHours={setHours} stats={stats} updatedAt={updatedAt} />
       {!s.geo && <div className="mb-4"><Alert tone="info">{t('The country database is being downloaded automatically; attack origins appear once it is ready.')}</Alert></div>}
       <LiveAttackMap counts={counts} block={block} />
-      <div className="mt-6 grid grid-cols-1 items-start gap-6 xl:grid-cols-2">
-        <WafTest sites={sites.filter((x) => x.enabled)} />
+      <div className="mt-6">
         <Card>
           <CardHeader title={t('Top countries')} description={t('In the selected time range')} />
           <Ranked
@@ -245,7 +261,6 @@ function AttackMap({ hours, setHours, sites, block }: { hours: string; setHours:
 }
 
 const perPage = 50
-const livePoll = 5000
 
 function Events({ hours, setHours, block }: { hours: string; setHours: (h: string) => void; block: (ip: string) => void }) {
   const t = useT()
@@ -264,12 +279,9 @@ function Events({ hours, setHours, block }: { hours: string; setHours: (h: strin
   if (q) qs.set('q', q)
   const ev = useApi<EventPage>(`/waf/events?${qs}`)
   const reload = ev.reload
-  // Live: refresh the first page while the tab is visible; older pages stay still.
-  useEffect(() => {
-    if (!live || page !== 1) return
-    const id = setInterval(() => document.visibilityState === 'visible' && reload(), livePoll)
-    return () => clearInterval(id)
-  }, [live, page, reload])
+  // Live: the first page follows new blocks as they are logged; older pages stay still.
+  const following = live && page === 1
+  const updatedAt = useWafLive(reload, { enabled: following, ...liveGaps(hours, 2000) })
   const rows = ev.data?.events ?? []
   const cols: Column<Event>[] = [
     { key: 'time', header: 'Time', cell: (e) => <span className="text-muted tabular-nums">{dateTime(e.time)}</span> },
@@ -332,6 +344,7 @@ function Events({ hours, setHours, block }: { hours: string; setHours: (h: strin
           </div>
           <div className="ml-auto flex items-center gap-3">
             <Checkbox label={t('Live')} checked={live} onChange={(e) => setLive(e.target.checked)} />
+            <LiveStamp at={updatedAt} timeOnly />
             <Button
               size="sm"
               variant="ghost"
@@ -347,7 +360,7 @@ function Events({ hours, setHours, block }: { hours: string; setHours: (h: strin
         {/* The agent pages through the newest 10,000 matches. */}
         {ev.data && <Pager page={page} total={Math.min(ev.data.total, 10_000)} perPage={perPage} onPage={setPage} />}
         <p className="border-t border-border px-5 py-2 text-xs text-muted">
-          {live && page === 1 ? t('Live: new events appear automatically.') : t('Paused: turn on Live to follow new events.')}
+          {following ? t('Live: new events appear automatically.') : t('Paused: turn on Live to follow new events.')}
         </p>
       </Card>
     </>
@@ -456,6 +469,9 @@ function SiteEditor({ site, onClose, save }: { site: SiteWAF; onClose: () => voi
 function Sites({ data, run }: { data: WAFData; run: ReturnType<typeof useJob> }) {
   const t = useT()
   const [edit, setEdit] = useState<SiteWAF | null>(null)
+  const stats = useStats('24')
+  const updatedAt = useWafLive(stats.reload)
+  const blocked = useMemo(() => new Map((stats.data?.sites ?? []).map((c) => [c.key, c.count])), [stats.data])
   const save = (s: SiteWAF) => {
     const { id, domain: _d, ...body } = s
     return run('put', `/waf/sites/${id}`, { ...body, rules: body.rules.filter((r) => r.pattern.trim()) })
@@ -469,6 +485,12 @@ function Sites({ data, run }: { data: WAFData; run: ReturnType<typeof useJob> })
       cell: (s) => <span className="text-muted">{s.enabled ? `${protections.filter((p) => s[p.key]).length}/${protections.length}${s.rules.length ? ` · ${tt('{n} custom', { n: s.rules.length })}` : ''}` : '-'}</span>,
     },
     { key: 'cc', header: 'Rate limit', cell: (s) => <span className="text-muted">{s.enabled && s.cc.enabled ? tt('{rate}/s, burst {burst}', { rate: s.cc.rate, burst: s.cc.burst }) : '-'}</span> },
+    {
+      key: 'blocked',
+      header: 'Blocked (24h)',
+      align: 'right',
+      cell: (s) => <span className="font-medium tabular-nums">{stats.data ? (blocked.get(s.domain) ?? 0).toLocaleString() : '-'}</span>,
+    },
     {
       key: 'actions',
       header: <span className="sr-only">{t('Actions')}</span>,
@@ -487,7 +509,11 @@ function Sites({ data, run }: { data: WAFData; run: ReturnType<typeof useJob> })
   ]
   return (
     <Card>
-      <CardHeader title={t('Websites')} description={t('Turn the WAF on per website. New protections start in the mode you choose; try Log only first on busy sites.')} />
+      <CardHeader
+        title={t('Websites')}
+        description={t('Turn the WAF on per website. New protections start in the mode you choose; try Log only first on busy sites.')}
+        actions={<LiveStamp at={updatedAt} />}
+      />
       {data.sites.length === 0 ? <EmptyState icon={<Globe2 className="size-5" />} title={t('No websites yet')} /> : <DataTable rows={data.sites} columns={cols} rowKey={(s) => s.id} onRowClick={setEdit} />}
       {edit && <SiteEditor site={edit} onClose={() => setEdit(null)} save={save} />}
     </Card>
@@ -505,6 +531,7 @@ function Lists({ data, run, reloadStats }: { data: WAFData; run: ReturnType<type
   const [ab, setAb] = useState<AutoBan>(data.auto_ban)
   const [busy, setBusy] = useState(false)
   const bans = useStats('1')
+  const updatedAt = useWafLive(bans.reload)
   const save = async () => {
     setBusy(true)
     await run('put', '/waf/global', { blacklist: fromLines(black), whitelist: fromLines(white), countries: data.countries, auto_ban: ab })
@@ -542,7 +569,7 @@ function Lists({ data, run, reloadStats }: { data: WAFData; run: ReturnType<type
         </div>
       </Card>
       <Card>
-        <CardHeader title={t('Currently auto-banned')} />
+        <CardHeader title={t('Currently auto-banned')} actions={<LiveStamp at={updatedAt} />} />
         {(bans.data?.bans ?? []).length === 0 ? (
           <p className="px-5 py-8 text-center text-[13px] text-muted">{t('No IPs are banned right now.')}</p>
         ) : (
@@ -593,10 +620,22 @@ function Region({ data, run }: { data: WAFData; run: ReturnType<typeof useJob> }
   }, [data.countries])
   const shown = q ? all.filter((c) => countryName(c).toLowerCase().includes(q.toLowerCase()) || c === q.toUpperCase()) : common.filter((c) => all.includes(c))
   const toggle = (c: string) => setSel((s) => (s.includes(c) ? s.filter((x) => x !== c) : [...s, c]))
+  const stats = useStats('24')
+  const updatedAt = useWafLive(stats.reload)
+  const byRegion = stats.data?.rules.find((r) => r.key === 'region')?.count ?? 0
   return (
     <div className="space-y-6">
       <Card>
-        <CardHeader title={t('Blocked countries')} description={t('Visitors from these countries get 403 on websites with Region blocking turned on.')} />
+        <CardHeader
+          title={t('Blocked countries')}
+          description={t('Visitors from these countries get 403 on websites with Region blocking turned on.')}
+          actions={<LiveStamp at={updatedAt} />}
+        />
+        {stats.data && (
+          <p className="border-b border-border px-5 py-3 text-[13px] text-muted">
+            {t('Blocked by region in the last 24 hours')}: <span className="font-semibold text-fg tabular-nums">{byRegion.toLocaleString()}</span>
+          </p>
+        )}
         <div className="space-y-4 p-5">
           {sel.length > 0 && (
             <div className="flex flex-wrap gap-1.5">
@@ -643,6 +682,16 @@ export default function Waf() {
   const data = useApi<WAFData>('/waf')
   const [statsKey, setStatsKey] = useState(0)
   const run = useJob(data.reload)
+  // Changes by another admin (or an IP blocked from another tab) show up here too.
+  const reloadData = data.reload
+  useRealtimeEvent(
+    useCallback(
+      (e: RtEvent) => {
+        if (e.type === 'job.done' && (e.data as Job).action === 'waf.sync') reloadData()
+      },
+      [reloadData],
+    ),
+  )
   const tabs: { value: Tab; label: string }[] = [
     { value: 'overview', label: tr('Overview') },
     { value: 'map', label: tr('Attack map') },
@@ -697,7 +746,7 @@ export default function Waf() {
             </div>
           )}
           {tab === 'overview' && <Overview hours={hours} setHours={setHours} block={block} />}
-          {tab === 'map' && <AttackMap hours={hours} setHours={setHours} sites={data.data.sites} block={block} />}
+          {tab === 'map' && <AttackMap hours={hours} setHours={setHours} block={block} />}
           {tab === 'events' && <Events hours={hours} setHours={setHours} block={block} />}
           {tab === 'sites' && <Sites data={data.data} run={run} />}
           {tab === 'lists' && <Lists key={JSON.stringify([data.data.blacklist, data.data.whitelist, data.data.auto_ban])} data={data.data} run={run} reloadStats={() => setStatsKey((k) => k + 1)} />}

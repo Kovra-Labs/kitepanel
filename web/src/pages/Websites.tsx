@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { FolderOpen, Globe, Lock, LockOpen, Plus, Search, Settings2, Trash2 } from 'lucide-react'
 import { api, errorMessage } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { useBranding } from '../lib/branding'
 import { useApi, useDocumentTitle, usePollWhile } from '../lib/hooks'
+import { useLive } from '../lib/live'
 import { tt, useT } from '../lib/i18n'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import { dateTime } from '../lib/format'
@@ -15,7 +16,7 @@ import { emptySiteForm, formToBody, isAppType, runtimeInfo, SiteFields, type Sit
 import { JobProgress } from '../components/jobs'
 import { DeleteSiteModal } from '../components/sitedelete'
 import { Sparkline } from '../components/charts'
-import { Alert, Badge, Button, Card, Checkbox, cx, EmptyState, Field, IconButton, Input, Loading, Modal, PageHeader, Select, Table, useToast } from '../components/ui'
+import { Alert, Badge, Button, Card, Checkbox, cx, EmptyState, Field, IconButton, Input, LiveStamp, Loading, Modal, PageHeader, Select, Table, useToast } from '../components/ui'
 import { rowProps } from '../components/datatable'
 
 export function SiteStatus({ site }: { site: Site }) {
@@ -204,11 +205,9 @@ export default function Websites() {
   const toast = useToast()
   const reload = sites.reload
   const traffic = useApi<Record<string, Traffic>>(sites.data?.length ? '/sites/traffic' : null)
-  const reloadTraffic = traffic.reload
-  useEffect(() => {
-    const t = setInterval(reloadTraffic, 60_000)
-    return () => clearInterval(t)
-  }, [reloadTraffic])
+  // Traffic follows the access logs; the list catches status, SSL and other admins' changes.
+  const updatedAt = useLive(traffic.reload, { enabled: !!sites.data?.length, every: 15_000 })
+  useLive(reload, { every: 30_000 })
   useRealtimeEvent(useCallback((e: RtEvent) => e.type === 'job.done' && (e.data as Job).site_id && reload(), [reload]))
   usePollWhile(!!sites.data?.some((s) => s.status === 'pending' || s.status === 'deleting'), reload)
 
@@ -229,11 +228,14 @@ export default function Websites() {
         title={t('Websites')}
         description={t('Every website gets its own Linux user, PHP-FPM pool and folder under /www/wwwroot.')}
         actions={
-          create && (
+          <div className="flex flex-wrap items-center gap-3">
+            {list.length > 0 && <LiveStamp at={updatedAt} />}
+            {create && (
             <Button icon={<Plus className="size-4" />} disabled={!hasNginx} title={hasNginx ? undefined : t('Install Nginx first')} onClick={() => setCreating(true)}>
               {t('Add website')}
             </Button>
-          )
+            )}
+          </div>
         }
       />
       {server.data && !hasNginx && (

@@ -334,42 +334,6 @@ func (s *Server) wafUnban(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// wafTestBusy allows one WAF test at a time.
-var wafTestBusy sync.Mutex
-
-// wafTest sends harmless attack samples from the server to one protected website.
-func (s *Server) wafTest(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		SiteID string `json:"site_id"`
-	}
-	if !readJSON(w, r, &in) {
-		return
-	}
-	site, err := s.store.SiteByID(r.Context(), in.SiteID)
-	if err != nil {
-		writeErr(w, 404, "website not found")
-		return
-	}
-	set, err := s.loadWAF(r.Context())
-	if err != nil {
-		internalErr(w, r, err)
-		return
-	}
-	if !set.Sites[site.ID].Enabled {
-		writeErr(w, 400, "the WAF is off on this website")
-		return
-	}
-	if !wafTestBusy.TryLock() {
-		writeErr(w, 429, "a WAF test is already running")
-		return
-	}
-	defer wafTestBusy.Unlock()
-	if data, ok := s.fileCall(w, r, protocol.ReqWAFTest, map[string]any{"site": site.Domain}); ok {
-		s.audit(r, "waf.test", site.Domain)
-		writeRaw(w, data)
-	}
-}
-
 // wafLive tells the attack map where the server is: the country of the address the
 // panel was opened with, else of the server's own public address.
 func (s *Server) wafLive(w http.ResponseWriter, r *http.Request) {

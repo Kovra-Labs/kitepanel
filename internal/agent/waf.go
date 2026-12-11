@@ -891,7 +891,7 @@ func (w *wafBanner) list() []WAFBan {
 func (w *wafBanner) whitelisted(ip string) bool {
 	a, err := netip.ParseAddr(ip)
 	if err != nil || a.Unmap().IsLoopback() {
-		return true // never ban this server itself (WAF test, local tools)
+		return true // never ban this server itself (health checks, local tools)
 	}
 	in := func(p netip.Prefix) bool { return p.Contains(a.Unmap()) }
 	return slices.ContainsFunc(w.white, in) || slices.ContainsFunc(w.bots, in)

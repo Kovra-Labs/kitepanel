@@ -9,6 +9,19 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.23.1] - 2026-12-11
+
+### Changed
+- Every WAF tab is live: Overview, Attack map, Events, Websites (new "Blocked (24h)" column), Block & allow (auto-bans) and Region (new count of region blocks) update by themselves as attacks are logged, with a "Live · updated" time. Changes made by another admin show up without reloading.
+- Monitoring pages are live as well, with a "Live · updated" time, and refresh nothing while the browser tab is hidden: Logs (panel activity the moment it is recorded, website, SSH, system and software logs, with a Live switch that also pauses while older lines are open), Security, Docker, Backups, Websites (traffic every 15 seconds instead of every minute), a website's Logs, App and Monitoring tabs, and the Dashboard counts. Cron and Databases follow changes made elsewhere.
+- Panel updates show a progress bar and their stages (check, server agent, download with percentage, install, restart), and the page reloads by itself 3 seconds after the new version answers. This applies from the next update on: the dialog belongs to the version being replaced.
+
+### Removed
+- The WAF test on the Attack map tab. Its requests came from the server itself, so they could not be shown on the map.
+
+### Fixed
+- With "reduce motion" turned on in the system (on Windows: Animation effects off), the attack map drew nothing. Attacks now still appear as arcs that fade out without moving.
+
 ## [0.23.0] - 2026-12-11
 
 ### Added

@@ -137,17 +137,20 @@ func Compare(a, b string) int { return compare(a, b) }
 
 // Apply downloads, verifies and swaps the binary. The caller restarts the process afterwards.
 func (u *Updater) Apply(ctx context.Context, r *Release) error {
-	return u.ApplyLog(ctx, r, func(string) {})
+	return u.ApplyLog(ctx, r, func(string) {}, func(string, int) {})
 }
 
-// ApplyLog is Apply reporting each stage to log.
-func (u *Updater) ApplyLog(ctx context.Context, r *Release, log func(string)) error {
+// ApplyLog is Apply reporting each stage to log, and to step as "download" (with the
+// percentage downloaded) then "install".
+func (u *Updater) ApplyLog(ctx context.Context, r *Release, log func(string), step func(name string, pct int)) error {
 	log(fmt.Sprintf("Downloading kitepanel_linux_%s.tar.gz (v%s) and verifying its signature", runtime.GOARCH, r.Version))
-	bin, err := u.verified(ctx, r)
+	step("download", 0)
+	bin, err := u.verified(ctx, r, func(pct int) { step("download", pct) })
 	if err != nil {
 		return err
 	}
 	log("Signature verified: installing the new binary (the current one is kept for roll back)")
+	step("install", 0)
 	return u.swap(bin)
 }
 
@@ -161,7 +164,7 @@ func (u *Updater) Reinstall(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	bin, err := u.verified(ctx, r)
+	bin, err := u.verified(ctx, r, nil)
 	if err != nil {
 		return false, err
 	}
@@ -208,7 +211,7 @@ func (u *Updater) byTag(ctx context.Context, tag string) (*Release, error) {
 }
 
 // verified downloads a release and returns its panel binary once the signature checks out.
-func (u *Updater) verified(ctx context.Context, r *Release) ([]byte, error) {
+func (u *Updater) verified(ctx context.Context, r *Release, progress func(pct int)) ([]byte, error) {
 	if !u.Signed() {
 		return nil, ErrUnsigned
 	}
@@ -216,11 +219,11 @@ func (u *Updater) verified(ctx context.Context, r *Release) ([]byte, error) {
 	if err != nil || len(pub) != ed25519.PublicKeySize {
 		return nil, errors.New("invalid embedded public key")
 	}
-	tarball, err := u.fetch(ctx, r.assetURL, 200<<20)
+	tarball, err := u.fetch(ctx, r.assetURL, 200<<20, progress)
 	if err != nil {
 		return nil, err
 	}
-	sigB64, err := u.fetch(ctx, r.sigURL, 4096)
+	sigB64, err := u.fetch(ctx, r.sigURL, 4096, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -256,7 +259,9 @@ func (u *Updater) Rollback() error {
 	return os.Rename(bak, u.BinPath)
 }
 
-func (u *Updater) fetch(ctx context.Context, url string, max int64) ([]byte, error) {
+// fetch downloads url (at most max bytes), reporting whole percentages to progress when
+// the size is known.
+func (u *Updater) fetch(ctx context.Context, url string, max int64, progress func(pct int)) ([]byte, error) {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	req.Header.Set("User-Agent", "KitePanel")
 	res, err := u.client.Do(req)
@@ -267,11 +272,33 @@ func (u *Updater) fetch(ctx context.Context, url string, max int64) ([]byte, err
 	if res.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("download: HTTP %d", res.StatusCode)
 	}
-	b, err := io.ReadAll(io.LimitReader(res.Body, max+1))
+	var body io.Reader = io.LimitReader(res.Body, max+1)
+	if progress != nil && res.ContentLength > 0 {
+		body = &progressReader{r: body, total: res.ContentLength, report: progress, last: -1}
+	}
+	b, err := io.ReadAll(body)
 	if int64(len(b)) > max {
 		return nil, errors.New("download too large")
 	}
 	return b, err
+}
+
+type progressReader struct {
+	r      io.Reader
+	n      int64
+	total  int64
+	last   int
+	report func(int)
+}
+
+func (p *progressReader) Read(b []byte) (int, error) {
+	n, err := p.r.Read(b)
+	p.n += int64(n)
+	if pct := int(min(p.n*100/p.total, 100)); pct != p.last {
+		p.last = pct
+		p.report(pct)
+	}
+	return n, err
 }
 
 func extract(tgz []byte, name string) ([]byte, error) {

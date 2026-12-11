@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Ban, FlaskConical } from 'lucide-react'
-import { api, errorMessage } from '../lib/api'
+import { Ban } from 'lucide-react'
 import { useApi } from '../lib/hooks'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import { ruleColor, ruleGroups, ruleLabels } from '../lib/waf'
 import { tt, useT } from '../lib/i18n'
-import { Alert, Badge, Button, Card, CardHeader, Checkbox, IconButton, Select, cx, useToast } from './ui'
+import { Card, CardHeader, Checkbox, IconButton, cx } from './ui'
 import { WorldMap, countryName, countryPoint, flag } from './worldmap'
 
 // Live attack map: the agent streams what the WAF logs every 2 seconds ("waf.live"),
@@ -20,7 +19,6 @@ interface LiveEvent {
   method: string
   path: string
   status: number
-  test?: boolean
 }
 
 interface FeedItem extends LiveEvent {
@@ -39,7 +37,8 @@ const MAX_ARCS = 60 // drawn at once; the rest only count
 const ARC_MS = 1800
 const BATCH_MS = 2000 // the agent's send interval: arcs of a batch spread over it
 
-const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+// The server never bans itself, so its own requests get no block button.
+const isLoopback = (ip: string) => ip.startsWith('127.') || ip === '::1'
 
 function arcPath(a: [number, number], b: [number, number]) {
   const [x1, y1] = a
@@ -85,12 +84,12 @@ export function LiveAttackMap({ counts, block }: { counts: Record<string, number
         for (const ev of evs) if (ev.country) y[ev.country] = (y[ev.country] ?? 0) + 1
         return y
       })
-      if (reducedMotion() || document.hidden || !evs.length) return
+      if (document.hidden || !evs.length) return
       const step = BATCH_MS / evs.length
       const fresh: Arc[] = evs.map((ev, i) => ({
         id: ++seq.current,
-        from: ev.country && !ev.test ? countryPoint(ev.country) : null,
-        color: ev.test ? 'var(--kp-primary)' : ruleColor(ev.rule),
+        from: ev.country ? countryPoint(ev.country) : null,
+        color: ruleColor(ev.rule),
         delay: Math.round(i * step),
       }))
       setArcs((a) => [...a, ...fresh].slice(-MAX_ARCS))
@@ -157,10 +156,6 @@ export function LiveAttackMap({ counts, block }: { counts: Record<string, number
                 {t(g.label)}
               </li>
             ))}
-            <li className="flex items-center gap-1.5">
-              <span className="h-0.5 w-4 rounded-full bg-primary" aria-hidden />
-              {t('WAF test')}
-            </li>
           </ul>
           <WorldMap counts={merged} overlay={overlay} />
           {where.data && !server && (
@@ -180,11 +175,10 @@ export function LiveAttackMap({ counts, block }: { counts: Record<string, number
             <ul className="min-h-0 flex-1 divide-y divide-border overflow-y-auto">
               {feed.map((e) => (
                 <li key={e.id} className="flex items-start gap-3 px-5 py-2.5">
-                  <span className="mt-1.5 size-2 shrink-0 rounded-full" style={{ background: e.test ? 'var(--kp-primary)' : ruleColor(e.rule) }} aria-hidden />
+                  <span className="mt-1.5 size-2 shrink-0 rounded-full" style={{ background: ruleColor(e.rule) }} aria-hidden />
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5 text-[13px] font-medium">
                       {tt(ruleLabels[e.rule]) ?? e.rule}
-                      {e.test && <Badge tone="primary">{t('Test')}</Badge>}
                     </div>
                     <div className="truncate font-mono text-xs text-muted" title={`${e.method} ${e.path}`}>
                       {e.method} {e.path}
@@ -196,7 +190,7 @@ export function LiveAttackMap({ counts, block }: { counts: Record<string, number
                   </div>
                   <div className="flex shrink-0 flex-col items-end gap-1">
                     <span className="text-xs text-subtle tabular-nums">{time(e.t)}</span>
-                    {!e.test && (
+                    {!isLoopback(e.ip) && (
                       <IconButton label={t('Block {ip}', { ip: e.ip })} className="size-6" onClick={() => block(e.ip)}>
                         <Ban className="size-3.5" />
                       </IconButton>
@@ -209,110 +203,5 @@ export function LiveAttackMap({ counts, block }: { counts: Record<string, number
         </Card>
       </div>
     </div>
-  )
-}
-
-/* ---------- WAF test ---------- */
-
-interface Probe {
-  rule: string
-  method: string
-  path: string
-  enabled: boolean
-  status: number
-  logged: string
-  error?: string
-}
-
-interface TestResult {
-  site: string
-  mode: 'block' | 'log'
-  scheme: string
-  allowlisted: boolean
-  probes: Probe[]
-}
-
-type Tone = 'neutral' | 'primary' | 'ok' | 'warn' | 'danger'
-
-function verdict(p: Probe, mode: string): { tone: Tone; label: string } {
-  if (p.error || !p.status) return { tone: 'neutral', label: 'No answer' }
-  if (!p.rule) return p.logged ? { tone: 'warn', label: 'Flagged: possible false positive' } : { tone: 'ok', label: 'Let through' }
-  if (!p.enabled) return { tone: 'neutral', label: 'Off for this website' }
-  if (p.logged && mode === 'log') return { tone: 'primary', label: 'Detected (log only)' }
-  if (p.logged) return { tone: 'ok', label: 'Blocked' }
-  return { tone: 'danger', label: 'Got through' }
-}
-
-export function WafTest({ sites }: { sites: { id: string; domain: string }[] }) {
-  const t = useT()
-  const toast = useToast()
-  const [site, setSite] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [res, setRes] = useState<TestResult | null>(null)
-  const chosen = sites.some((s) => s.id === site) ? site : (sites[0]?.id ?? '')
-
-  const run = async () => {
-    setBusy(true)
-    setRes(null)
-    try {
-      setRes(await api.post<TestResult>('/waf/test', { site_id: chosen }))
-    } catch (e) {
-      toast('danger', errorMessage(e))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const attacks = res?.probes.filter((p) => p.rule && p.enabled) ?? []
-  const stopped = attacks.filter((p) => p.logged).length
-  return (
-    <Card>
-      <CardHeader title={t('Test the WAF')} description={t('Sends a normal request and 5 harmless attack samples from your server to a website, then checks what the WAF caught.')} />
-      <div className="space-y-4 p-5">
-        {sites.length === 0 ? (
-          <p className="text-[13px] text-muted">{t('Turn on the WAF for a website first.')}</p>
-        ) : (
-          <div className="flex flex-wrap items-center gap-2">
-            <Select aria-label={t('Website')} className="w-full sm:w-64" value={chosen} onChange={(e) => setSite(e.target.value)}>
-              {sites.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.domain}
-                </option>
-              ))}
-            </Select>
-            <Button loading={busy} onClick={run} icon={<FlaskConical className="size-4" />}>
-              {t('Run test')}
-            </Button>
-          </div>
-        )}
-        {res && (
-          <>
-            {res.allowlisted && <Alert tone="warn">{t('127.0.0.1 is on the allow list, so the WAF lets these test requests through.')}</Alert>}
-            <p className="text-[13px]">
-              <span className="font-semibold">{t('{stopped} of {total} attacks caught', { stopped, total: attacks.length })}</span>
-              <span className="text-muted"> · {t('sent over {scheme} to 127.0.0.1', { scheme: res.scheme.toUpperCase() })}</span>
-            </p>
-            <ul className="divide-y divide-border rounded-lg border border-border">
-              {res.probes.map((p, i) => {
-                const v = verdict(p, res.mode)
-                return (
-                  <li key={i} className="flex items-center gap-3 px-3 py-2">
-                    <div className="min-w-0 flex-1">
-                      <div className="text-[13px] font-medium">{p.rule ? (tt(ruleLabels[p.rule]) ?? p.rule) : t('Normal request')}</div>
-                      <div className="truncate font-mono text-xs text-muted" title={p.path}>
-                        {p.method} {p.path}
-                      </div>
-                    </div>
-                    <span className="font-mono text-xs text-subtle tabular-nums">{p.status || '—'}</span>
-                    <Badge tone={v.tone}>{t(v.label)}</Badge>
-                  </li>
-                )
-              })}
-            </ul>
-            <p className="text-xs text-muted">{t('The samples appear on the map and in Events as coming from 127.0.0.1. Your server is never banned for them.')}</p>
-          </>
-        )}
-      </div>
-    </Card>
   )
 }

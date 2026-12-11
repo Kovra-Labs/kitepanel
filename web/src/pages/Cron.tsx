@@ -4,6 +4,7 @@ import { api, errorMessage } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { useBranding } from '../lib/branding'
 import { useApi, useDocumentTitle } from '../lib/hooks'
+import { jobDone, useLive } from '../lib/live'
 import type { Cron, Job, Site } from '../lib/types'
 import { JobProgress } from '../components/jobs'
 import { Alert, Badge, Button, Card, Checkbox, ConfirmModal, EmptyState, Field, IconButton, Input, Loading, Modal, PageHeader, Select, Table, useToast } from '../components/ui'
@@ -119,6 +120,7 @@ export default function CronPage() {
   const toast = useToast()
   const crons = useApi<Cron[]>('/crons')
   const sites = useApi<Site[]>('/sites')
+  useLive(crons.reload, { every: 60_000, on: jobDone('cron.', 'site.delete') })
   const [editing, setEditing] = useState<Cron | 'new' | null>(null)
   const [deleting, setDeleting] = useState<Cron | null>(null)
   const [jobId, setJobId] = useState<string | null>(null)

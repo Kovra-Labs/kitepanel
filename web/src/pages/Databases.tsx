@@ -5,6 +5,7 @@ import { api, errorMessage } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { useBranding } from '../lib/branding'
 import { useApi, useDocumentTitle } from '../lib/hooks'
+import { useLive } from '../lib/live'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import { ago } from '../lib/format'
 import type { Database, Job, Site } from '../lib/types'
@@ -249,6 +250,7 @@ export default function Databases() {
   const reloadTools = tools.reload
   useRealtimeEvent(useCallback((e: RtEvent) => (e.type === 'server.apps' || (e.type === 'job.done' && (e.data as Job).action === 'dbtools.sync')) && reloadTools(), [reloadTools]))
   useRealtimeEvent(useCallback((e: RtEvent) => e.type === 'job.done' && (e.data as Job).action.startsWith('db.') && reload(), [reload]))
+  useLive(reload, { every: 60_000 }) // databases made outside this tab or by another admin
 
   if (list.loading && !list.data) return <Loading />
   if (list.error || !list.data) return <Alert>{list.error ?? tr('Could not load databases')}</Alert>

@@ -6,6 +6,7 @@ import { useAuth } from '../lib/auth'
 import { useBranding } from '../lib/branding'
 import { useT } from '../lib/i18n'
 import { useApi, useDocumentTitle } from '../lib/hooks'
+import { jobDone, useLive } from '../lib/live'
 import { useRealtime, useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import type { Catalog, Cron, Database, InstalledApp, Server, Site } from '../lib/types'
 import { Monitoring } from '../components/monitoring'
@@ -189,6 +190,10 @@ export default function Dashboard() {
   const crons = useApi<Cron[]>('/crons')
   const reload = server.reload
   useRealtimeEvent(useCallback((e: RtEvent) => (e.type === 'server.apps' || e.type === 'server.online') && reload(), [reload]))
+  // CPU, memory and disk come live over the socket; the counts follow tasks and other admins.
+  const reloadCounts = () => Promise.all([sites.reload(), dbs.reload(), crons.reload()])
+  useLive(reloadCounts, { every: 60_000, on: jobDone('site.', 'db.', 'cron.') })
+  useLive(reload, { every: 60_000 })
 
   if (server.loading && !server.data) return <Loading />
   if (server.error) return <Alert>{server.error}</Alert>
