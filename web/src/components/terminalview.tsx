@@ -4,7 +4,8 @@ import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import { FolderOpen, RotateCcw, ShieldAlert } from 'lucide-react'
 import { Badge, Button, cx, Modal, useConfirm } from './ui'
-import { useT } from '../lib/i18n'
+import { tt, useT } from '../lib/i18n'
+import { ensureSudo } from '../lib/api'
 
 export type TermState = 'connecting' | 'open' | 'closed'
 
@@ -53,21 +54,35 @@ export function TerminalView({ query, session = 0, onState, className }: { query
     setState('connecting')
 
     const proto = location.protocol === 'https:' ? 'wss' : 'ws'
-    const ws = new WebSocket(`${proto}://${location.host}/api/terminal${query ? `?${query}` : ''}`)
-    ws.binaryType = 'arraybuffer'
+    let ws: WebSocket | null = null
+    let dead = false
     const enc = new TextEncoder()
-    const sendSize = () => ws.readyState === WebSocket.OPEN && ws.send(`${term.cols},${term.rows}`)
-    ws.onopen = () => {
-      setState('open')
-      sendSize()
-      term.focus()
-    }
-    ws.onmessage = (m) => term.write(new Uint8Array(m.data as ArrayBuffer))
-    ws.onclose = (e) => {
-      setState('closed')
-      term.write(`\r\n\x1b[33m[session closed${e.reason ? `: ${e.reason}` : ''}]\x1b[0m\r\n`)
-    }
-    const input = term.onData((d) => ws.readyState === WebSocket.OPEN && ws.send(enc.encode(d)))
+    const sendSize = () => ws?.readyState === WebSocket.OPEN && ws.send(`${term.cols},${term.rows}`)
+    // A root shell needs a recently confirmed session (sudo mode).
+    ensureSudo()
+      .catch(() => false)
+      .then((ok) => {
+        if (dead) return
+        if (!ok) {
+          setState('closed')
+          term.write(`\r\n\x1b[33m[${tt('confirmation required')}]\x1b[0m\r\n`)
+          return
+        }
+        const sock = new WebSocket(`${proto}://${location.host}/api/terminal${query ? `?${query}` : ''}`)
+        ws = sock
+        sock.binaryType = 'arraybuffer'
+        sock.onopen = () => {
+          setState('open')
+          sendSize()
+          term.focus()
+        }
+        sock.onmessage = (m) => term.write(new Uint8Array(m.data as ArrayBuffer))
+        sock.onclose = (e) => {
+          setState('closed')
+          term.write(`\r\n\x1b[33m[session closed${e.reason ? `: ${e.reason}` : ''}]\x1b[0m\r\n`)
+        }
+      })
+    const input = term.onData((d) => ws?.readyState === WebSocket.OPEN && ws.send(enc.encode(d)))
     const resize = term.onResize(sendSize)
     const ro = new ResizeObserver(() => {
       try {
@@ -81,7 +96,8 @@ export function TerminalView({ query, session = 0, onState, className }: { query
       ro.disconnect()
       input.dispose()
       resize.dispose()
-      ws.close()
+      dead = true
+      ws?.close()
       term.dispose()
     }
   }, [session, query])

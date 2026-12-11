@@ -24,19 +24,19 @@ import (
 // Website archives are created as root (read-only) but always extracted and swapped in as
 // the website's own user, so a crafted archive or a symlink race cannot touch other files.
 
+// backupRoot is spec.BackupRoot; tests point it at a temporary folder.
+var backupRoot = spec.BackupRoot
+
 // backupBase is /www/backup, or inside the files sandbox in development.
 func (e *Executor) backupBase() string {
-	if e.DryRun && fsSandbox != "" {
-		return filepath.Join(fsSandbox, spec.BackupRoot)
-	}
-	return spec.BackupRoot
+	return backupBaseRPC(e.DryRun)
 }
 
 func backupBaseRPC(dry bool) string {
 	if dry && fsSandbox != "" {
 		return filepath.Join(fsSandbox, spec.BackupRoot)
 	}
-	return spec.BackupRoot
+	return backupRoot
 }
 
 func backupExt(b spec.BackupJob) string {
@@ -102,7 +102,10 @@ func (e *Executor) Backup(ctx context.Context, b spec.BackupJob) (json.RawMessag
 	if b.Keep > 0 {
 		e.pruneBackups(dir, b.Name(), b.Keep)
 	}
-	out, _ := json.Marshal(map[string]any{"file": name, "size": size})
+	if err := e.uploadOffsite(ctx, b.Remote, b.Kind, b.Name(), final); err != nil {
+		return nil, offsiteErr(err)
+	}
+	out, _ := json.Marshal(map[string]any{"file": name, "size": size, "offsite": b.Remote != nil})
 	return out, nil
 }
 

@@ -231,3 +231,11 @@ func TestBackupFilesAndFormats(t *testing.T) {
 		t.Error("format on a database accepted")
 	}
 }
+
+func TestEveryDNSProviderHasAPlugin(t *testing.T) {
+	for id := range DNSProviders {
+		if p, ok := DNSPlugins[id]; !ok || p.TokenKey == "" || p.Propagation < 10 {
+			t.Errorf("%s: no certbot plugin settings", id)
+		}
+	}
+}

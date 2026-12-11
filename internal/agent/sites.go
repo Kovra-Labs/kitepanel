@@ -333,6 +333,9 @@ func (e *Executor) applyVhost(ctx context.Context, s spec.Site, p SitePaths, wit
 	if err := e.ensureDocRoot(ctx, s, p); err != nil {
 		return err
 	}
+	if err := e.applyHtpasswd(s); err != nil {
+		return err
+	}
 	conf := SiteVhost(s, p, withSSL)
 	return e.withRollback(ctx, vhostPath(s.Domain), []byte(conf), 0o644, []string{"nginx", "-t"}, []string{"systemctl", "reload", "nginx"})
 }
@@ -415,7 +418,8 @@ func (e *Executor) dnsChallenge(ctx context.Context, s spec.Site) ([]string, err
 			return nil, fmt.Errorf("could not install %s", pkg)
 		}
 	}
-	key := map[string]string{"cloudflare": "dns_cloudflare_api_token", "digitalocean": "dns_digitalocean_token"}[prov]
+	plug := spec.DNSPlugins[prov]
+	key := plug.TokenKey
 	cred := dnsCredDir + "/" + s.Domain + ".ini"
 	e.Log("write " + cred + " (API token, 0600)")
 	if !e.DryRun {
@@ -429,7 +433,7 @@ func (e *Executor) dnsChallenge(ctx context.Context, s spec.Site) ([]string, err
 			return nil, err
 		}
 	}
-	return []string{"--dns-" + prov, "--dns-" + prov + "-credentials", cred, "--dns-" + prov + "-propagation-seconds", "30"}, nil
+	return []string{"--dns-" + prov, "--dns-" + prov + "-credentials", cred, "--dns-" + prov + "-propagation-seconds", strconv.Itoa(plug.Propagation)}, nil
 }
 
 func (e *Executor) issueCert(ctx context.Context, s spec.Site, p SitePaths) error {
@@ -476,6 +480,8 @@ func (e *Executor) SiteDelete(ctx context.Context, d spec.SiteDelete) error {
 	// A stale WAF file would be included by a future site with this name.
 	_ = e.removeFile(wafSiteConf(s.Domain))
 	_ = e.removeErrorPages(filepath.Dir(p.Errors), s.Domain)
+	_ = e.removeFile(htpasswdPath(s.Domain))
+	e.removeDeployKey(s.Domain)
 	if err := e.removeFile(vhostPath(s.Domain)); err != nil {
 		return err
 	}

@@ -125,9 +125,9 @@ export default function Settings() {
       <Section
         title={t('Security')}
         description={t('Hide the panel and limit who can reach it. Agents are not affected by these rules.')}
-        onSave={save('security', ['entry_path', 'ip_whitelist', 'session_hours'])}
+        onSave={save('security', ['entry_path', 'ip_whitelist', 'session_hours', 'session_idle_minutes', 'require_2fa'])}
         saving={saving === 'security'}
-        dirty={dirty(['entry_path', 'ip_whitelist', 'session_hours'])}
+        dirty={dirty(['entry_path', 'ip_whitelist', 'session_hours', 'session_idle_minutes', 'require_2fa'])}
       >
         <Field label={t('Security entrance')} htmlFor="s-entry" hint={form.entry_path ? t('Visit {origin}/{entry_path} once to unlock the panel in a browser. Keep it secret.', { origin: location.origin, entry_path: form.entry_path }) : t('Optional secret path (6–32 letters, digits, - or _). Without it, the login page is public.')}>
           <div className="flex gap-2">
@@ -153,6 +153,25 @@ export default function Settings() {
             ))}
           </Select>
         </Field>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <Field label={t('Sign out when idle')} htmlFor="s-idle" hint={t('Ends a session after this long without any request.')}>
+            <Select id="s-idle" value={form.session_idle_minutes} onChange={(e) => set('session_idle_minutes', e.target.value)}>
+              <option value="0">{t('Never')}</option>
+              {['15', '30', '60', '120', '240', '480'].map((m) => (
+                <option key={m} value={m}>
+                  {Number(m) < 60 ? t('{m} minutes', { m }) : t('{h} hours', { h: Number(m) / 60 })}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label={t('Require two-factor authentication')} htmlFor="s-2fa" hint={t('Users in scope must set up 2FA before they can use the panel. Turn it on for your own account first.')}>
+            <Select id="s-2fa" value={form.require_2fa} onChange={(e) => set('require_2fa', e.target.value)}>
+              <option value="off">{t('Not required')}</option>
+              <option value="admins">{t('Owners and admins')}</option>
+              <option value="all">{t('Everyone')}</option>
+            </Select>
+          </Field>
+        </div>
       </Section>
 
       <Section

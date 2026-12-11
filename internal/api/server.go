@@ -8,9 +8,11 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -45,6 +47,10 @@ type Server struct {
 	captchas    *auth.Captchas
 	enrollIP    *auth.Limiter
 	apiIP       *auth.Limiter // failed API key attempts
+	reauthUser  *auth.Limiter // wrong current password / 2FA code while signed in
+	hookIP      *auth.Limiter // wrong Git webhook addresses
+	mon         *monitor
+	monOnce     sync.Once
 	settings    *settingsCache
 	totpMu      sync.Mutex
 	totpLast    map[string]int64
@@ -85,7 +91,10 @@ func New(o Options) *Server {
 		captchas:    auth.NewCaptchas(),
 		enrollIP:    auth.NewLimiter(10, 15*time.Minute, 15*time.Minute),
 		apiIP:       auth.NewLimiter(20, 15*time.Minute, 15*time.Minute),
+		reauthUser:  auth.NewLimiter(5, 15*time.Minute, 15*time.Minute),
+		hookIP:      auth.NewLimiter(10, 15*time.Minute, 15*time.Minute),
 		totpLast:    map[string]int64{},
+		mon:         newMonitor(),
 	}
 	if o.Store != nil && o.Hub != nil {
 		// A signal only: the audit page fetches what the viewer may see.
@@ -96,6 +105,7 @@ func New(o Options) *Server {
 	}
 	s.settings = newSettingsCache(o.Store)
 	o.Hub.OnJobDone = s.onJobDone
+	o.Hub.OnWAFLive = s.noteWAF
 	o.Hub.OnConnect = func(ctx context.Context, _ string) {
 		if crons, err := s.store.ListCrons(ctx, nil); err == nil && (len(crons) > 0 || s.cronDirty.Load()) {
 			s.syncCron(ctx, nil)
@@ -119,6 +129,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/auth/captcha", s.newCaptcha)
 	mux.HandleFunc("POST /api/auth/2fa/verify", s.verify2FA)
 	mux.HandleFunc("POST /api/auth/logout", s.logout)
+	// Git webhooks authenticate by their secret address.
+	mux.HandleFunc("POST /api/hooks/git/{id}/{token}", s.gitHook)
 
 	// Agent channel (authenticated by enrollment token / agent secret, not by session)
 	mux.HandleFunc("POST /api/agent/enroll", s.agentEnroll)
@@ -138,6 +150,12 @@ func (s *Server) Handler() http.Handler {
 	a("POST /api/auth/2fa/enable", s.enable2FA)
 	a("POST /api/auth/2fa/disable", s.disable2FA)
 	a("GET /api/ws", s.browserWS)
+	a("GET /api/auth/reauth", s.reauthStatus)
+	a("POST /api/auth/reauth", s.reauth)
+	a("GET /api/auth/sessions", s.listSessions)
+	a("DELETE /api/auth/sessions/{id}", s.revokeSession)
+	a("POST /api/auth/sessions/revoke-others", s.revokeOtherSessions)
+	a("POST /api/auth/2fa/recovery-codes", s.newRecoveryCodes)
 
 	a("GET /api/server", s.getLocal)
 	a("GET /api/server/metrics", s.localMetrics)
@@ -149,6 +167,14 @@ func (s *Server) Handler() http.Handler {
 	p("POST /api/sites/{id}/ssl", auth.PermSitesManage, s.issueSSL)
 	a("GET /api/sites/{id}/error-pages", s.getErrorPages)
 	p("PUT /api/sites/{id}/error-pages", auth.PermSitesManage, s.putErrorPages)
+	a("GET /api/sites/{id}/extras", s.getExtras)
+	a("GET /api/sites/{id}/git", s.getGit)
+	p("PUT /api/sites/{id}/git", auth.PermSitesManage, s.putGit)
+	p("GET /api/sites/{id}/git/key", auth.PermSitesManage, s.gitKey)
+	p("POST /api/sites/{id}/git/deploy", auth.PermSitesManage, s.gitDeploy)
+	p("POST /api/sites/{id}/git/webhook", auth.PermSitesManage, s.newGitHook)
+	p("DELETE /api/sites/{id}/git/webhook", auth.PermSitesManage, s.deleteGitHook)
+	p("PUT /api/sites/{id}/extras", auth.PermSitesManage, s.putExtras)
 	// nginx runs as root and opens the files a config names: only roles with a root shell edit it.
 	p("GET /api/sites/{id}/nginx", auth.PermTerminal, s.getNginx)
 	p("PUT /api/sites/{id}/nginx", auth.PermTerminal, s.putNginx)
@@ -166,12 +192,18 @@ func (s *Server) Handler() http.Handler {
 	p("POST /api/clean", auth.PermClean, s.runClean)
 	p("GET /api/backups", auth.PermBackups, s.listBackups)
 	p("POST /api/backups", auth.PermBackups, s.runBackup)
-	p("POST /api/backups/restore", auth.PermBackups, s.restoreBackup)
+	p("POST /api/backups/restore", auth.PermBackups, s.requireSudo(s.restoreBackup))
 	p("POST /api/backups/upload", auth.PermBackups, s.uploadBackup)
 	p("POST /api/backups/delete", auth.PermBackups, s.deleteBackup)
-	p("GET /api/backups/panel/{file}", auth.PermBackups, s.downloadPanelBackup)
+	p("GET /api/backups/panel/{file}", auth.PermBackups, s.requireSudo(s.downloadPanelBackup))
 	p("PUT /api/backups/schedules", auth.PermBackups, s.saveSchedule)
 	p("DELETE /api/backups/schedules/{id}", auth.PermBackups, s.deleteSchedule)
+	p("GET /api/backups/offsite", auth.PermBackups, s.getOffsite)
+	p("PUT /api/backups/offsite", auth.PermBackups, s.requireSudo(s.putOffsite))
+	p("DELETE /api/backups/offsite", auth.PermBackups, s.requireSudo(s.deleteOffsite))
+	p("POST /api/backups/offsite/test", auth.PermBackups, s.testOffsite)
+	p("GET /api/backups/offsite/files", auth.PermBackups, s.listOffsite)
+	p("POST /api/backups/offsite/fetch", auth.PermBackups, s.fetchOffsite)
 	a("GET /api/dns-accounts", s.listDNS)
 	p("POST /api/dns-accounts", auth.PermAppsManage, s.createDNS)
 	p("DELETE /api/dns-accounts/{id}", auth.PermAppsManage, s.deleteDNS)
@@ -184,7 +216,7 @@ func (s *Server) Handler() http.Handler {
 	a("GET /api/dbtools", s.getDBTools)
 	p("POST /api/dbtools", auth.PermAppsManage, s.setupDBTools)
 	p("POST /api/databases", auth.PermSitesManage, s.createDatabase)
-	p("GET /api/databases/{id}/password", auth.PermSitesManage, s.showDatabasePassword)
+	p("GET /api/databases/{id}/password", auth.PermSitesManage, s.requireSudo(s.showDatabasePassword))
 	p("POST /api/databases/{id}/password", auth.PermSitesManage, s.databasePassword)
 	p("DELETE /api/databases/{id}", auth.PermSitesManage, s.deleteDatabase)
 
@@ -194,12 +226,14 @@ func (s *Server) Handler() http.Handler {
 	p("DELETE /api/crons/{id}", auth.PermSitesManage, s.deleteCron)
 	p("POST /api/crons/{id}/run", auth.PermSitesManage, s.runCron)
 
-	p("GET /api/terminal", auth.PermTerminal, s.terminalWS)
+	p("GET /api/terminal", auth.PermTerminal, s.requireSudo(s.terminalWS))
 
 	a("GET /api/apps", s.listApps)
 	p("POST /api/apps/refresh", auth.PermAppsManage, s.refreshVersions)
 	p("POST /api/apps/action", auth.PermAppsManage, s.runAppAction)
 	p("POST /api/apps/service", auth.PermAppsManage, s.appService)
+	p("GET /api/apps/{app}/{version}/options", auth.PermAppsManage, s.getAppOptions)
+	p("PUT /api/apps/{app}/{version}/options", auth.PermAppsManage, s.putAppOptions)
 	p("GET /api/apps/{app}/availability", auth.PermAppsManage, s.appAvailability)
 	p("GET /api/apps/{app}/{version}/config", auth.PermAppsManage, s.getAppConfig)
 	p("PUT /api/apps/{app}/{version}/config", auth.PermAppsManage, s.putAppConfig)
@@ -212,13 +246,13 @@ func (s *Server) Handler() http.Handler {
 	p("POST /api/jobs/{id}/control", auth.PermAppsManage, s.controlJob)
 
 	p("GET /api/users", auth.PermUsersManage, s.listUsers)
-	p("POST /api/users", auth.PermUsersManage, s.createUser)
-	p("PUT /api/users/{id}", auth.PermUsersManage, s.updateUser)
-	p("DELETE /api/users/{id}", auth.PermUsersManage, s.deleteUser)
-	p("POST /api/users/{id}/password", auth.PermUsersManage, s.resetUserPassword)
+	p("POST /api/users", auth.PermUsersManage, s.requireSudo(s.createUser))
+	p("PUT /api/users/{id}", auth.PermUsersManage, s.requireSudo(s.updateUser))
+	p("DELETE /api/users/{id}", auth.PermUsersManage, s.requireSudo(s.deleteUser))
+	p("POST /api/users/{id}/password", auth.PermUsersManage, s.requireSudo(s.resetUserPassword))
 
 	p("GET /api/settings", auth.PermSettingsManage, s.getSettings)
-	p("PUT /api/settings", auth.PermSettingsManage, s.putSettings)
+	p("PUT /api/settings", auth.PermSettingsManage, s.requireSudo(s.putSettings))
 	p("GET /api/audit", auth.PermAuditView, s.listAudit)
 	a("GET /api/system/info", s.systemInfo)
 	p("GET /api/system/update", auth.PermPanelUpdate, s.checkUpdate)
@@ -245,7 +279,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/me", s.requireAPIKey(http.HandlerFunc(s.apiMe)))
 	p("GET /api/apikeys", auth.PermAPIKeys, s.listAPIKeys)
 	p("GET /api/apikeys/pin", auth.PermAPIKeys, s.apiKeyPin)
-	p("POST /api/apikeys", auth.PermAPIKeys, s.createAPIKey)
+	p("POST /api/apikeys", auth.PermAPIKeys, s.requireSudo(s.createAPIKey))
 	p("DELETE /api/apikeys/{id}", auth.PermAPIKeys, s.deleteAPIKey)
 
 	p("GET /api/files/scopes", auth.PermFiles, s.fileSites)
@@ -289,6 +323,26 @@ func (s *Server) Handler() http.Handler {
 	p("PUT /api/security/ssh", sec, s.sshSave)
 	p("PUT /api/security/fail2ban/sshd", sec, s.jailSave)
 	p("POST /api/security/fail2ban/{jail}/{op}", sec, s.jailBan)
+
+	// Monitoring: alerts, notification channels, uptime checks and processes.
+	a("GET /api/monitor/summary", s.monitorSummary)
+	a("GET /api/alerts", s.listAlerts)
+	p("POST /api/alerts/{id}/resolve", auth.PermAuditView, s.resolveAlert)
+	p("GET /api/alerts/rules", auth.PermSettingsManage, s.getAlertRules)
+	p("PUT /api/alerts/rules", auth.PermSettingsManage, s.putAlertRules)
+	p("GET /api/notify/channels", auth.PermSettingsManage, s.listChannels)
+	p("POST /api/notify/channels", auth.PermSettingsManage, s.requireSudo(s.saveChannel))
+	p("PUT /api/notify/channels/{id}", auth.PermSettingsManage, s.requireSudo(s.saveChannel))
+	p("DELETE /api/notify/channels/{id}", auth.PermSettingsManage, s.deleteChannel)
+	p("POST /api/notify/channels/{id}/test", auth.PermSettingsManage, s.testChannel)
+	a("GET /api/uptime", s.listUptime)
+	p("POST /api/uptime", auth.PermSitesManage, s.saveUptime)
+	p("PUT /api/uptime/{id}", auth.PermSitesManage, s.saveUptime)
+	p("DELETE /api/uptime/{id}", auth.PermSitesManage, s.deleteUptime)
+	p("POST /api/uptime/{id}/run", auth.PermSitesManage, s.runUptimeNow)
+	a("GET /api/uptime/{id}/history", s.uptimeHistory)
+	p("GET /api/system/processes", auth.PermLogsServer, s.listProcesses)
+	p("POST /api/system/processes/{pid}/kill", auth.PermTerminal, s.requireSudo(s.killProcess))
 
 	wf := auth.PermWAF
 	p("GET /api/waf", wf, s.getWAF)
@@ -347,7 +401,7 @@ func (s *Server) entryGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		entry := s.settings.Get("entry_path")
 		// Agents and API keys authenticate on their own; the API answers 404 to bad keys while hidden.
-		if entry == "" || strings.HasPrefix(r.URL.Path, "/api/agent/") || strings.HasPrefix(r.URL.Path, "/api/v1/") || r.URL.Path == "/api/health" {
+		if entry == "" || strings.HasPrefix(r.URL.Path, "/api/agent/") || strings.HasPrefix(r.URL.Path, "/api/hooks/") || strings.HasPrefix(r.URL.Path, "/api/v1/") || r.URL.Path == "/api/health" {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -370,7 +424,7 @@ func (s *Server) ipGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		list := s.settings.Get("ip_whitelist")
 		// API keys carry their own IP allow-list.
-		if list == "" || strings.HasPrefix(r.URL.Path, "/api/agent/") || strings.HasPrefix(r.URL.Path, "/api/v1/") {
+		if list == "" || strings.HasPrefix(r.URL.Path, "/api/agent/") || strings.HasPrefix(r.URL.Path, "/api/v1/") || strings.HasPrefix(r.URL.Path, "/api/hooks/") {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -404,9 +458,10 @@ func ipAllowed(ip, list string) bool {
 
 func (s *Server) clientIP(r *http.Request) string {
 	if s.cfg.TrustProxy {
+		// The trusted proxy appends the address it saw: the rightmost entry. Earlier ones are client-supplied.
 		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			first, _, _ := strings.Cut(xff, ",")
-			if ip := net.ParseIP(strings.TrimSpace(first)); ip != nil {
+			parts := strings.Split(xff, ",")
+			if ip := net.ParseIP(strings.TrimSpace(parts[len(parts)-1])); ip != nil {
 				return ip.String()
 			}
 		}
@@ -439,6 +494,9 @@ func (s *Server) spa() http.Handler {
 		} else {
 			w.Header().Set("Cache-Control", "no-cache")
 		}
+		if serveCompressed(w, r, s.web, p) {
+			return
+		}
 		r2 := r.Clone(r.Context())
 		r2.URL.Path = "/" + p
 		if p == "index.html" {
@@ -446,6 +504,55 @@ func (s *Server) spa() http.Handler {
 		}
 		files.ServeHTTP(w, r2)
 	})
+}
+
+// serveCompressed sends the .br or .gz copy made at build time when the browser accepts it.
+func serveCompressed(w http.ResponseWriter, r *http.Request, fsys fs.FS, p string) bool {
+	w.Header().Add("Vary", "Accept-Encoding")
+	for _, enc := range []struct{ name, ext string }{{"br", ".br"}, {"gzip", ".gz"}} {
+		if !acceptsEncoding(r.Header.Get("Accept-Encoding"), enc.name) {
+			continue
+		}
+		f, err := fsys.Open(p + enc.ext)
+		if err != nil {
+			continue
+		}
+		defer f.Close()
+		rs, ok := f.(io.ReadSeeker)
+		st, err := f.Stat()
+		if !ok || err != nil {
+			continue
+		}
+		ct := mime.TypeByExtension(path.Ext(p))
+		if ct == "" {
+			ct = "application/octet-stream"
+		}
+		w.Header().Set("Content-Type", ct)
+		w.Header().Set("Content-Encoding", enc.name)
+		// Ranges would apply to the compressed bytes; send the whole file instead.
+		r2 := r.Clone(r.Context())
+		r2.Header.Del("Range")
+		http.ServeContent(w, r2, p, st.ModTime(), rs)
+		return true
+	}
+	return false
+}
+
+// acceptsEncoding reports whether an Accept-Encoding header allows enc (q=0 refuses it).
+func acceptsEncoding(header, enc string) bool {
+	for part := range strings.SplitSeq(header, ",") {
+		name, params, _ := strings.Cut(strings.TrimSpace(part), ";")
+		if !strings.EqualFold(strings.TrimSpace(name), enc) {
+			continue
+		}
+		k, v, _ := strings.Cut(strings.TrimSpace(params), "=")
+		if strings.TrimSpace(k) != "q" {
+			return true
+		}
+		q, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+		return err == nil && q > 0
+	}
+	return false
 }
 
 // --- helpers ---

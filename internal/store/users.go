@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"strings"
 )
 
@@ -116,8 +117,13 @@ func (s *Store) SetPassword(ctx context.Context, id string, hash string) error {
 	return err
 }
 
+// SetTOTP stores the 2FA seed; turning 2FA off also drops the recovery codes.
 func (s *Store) SetTOTP(ctx context.Context, id string, sealed string, enabled bool) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE users SET totp_secret=?, totp_enabled=? WHERE id=?`, sealed, enabled, id)
+	q := `UPDATE users SET totp_secret=?, totp_enabled=? WHERE id=?`
+	if !enabled {
+		q = `UPDATE users SET totp_secret=?, totp_enabled=?, recovery_codes='[]' WHERE id=?`
+	}
+	_, err := s.DB.ExecContext(ctx, q, sealed, enabled, id)
 	return err
 }
 
@@ -169,26 +175,83 @@ func (s *Store) UserSiteIDs(ctx context.Context, userID string) ([]string, error
 // Sessions
 
 type Session struct {
-	UserID     string
-	CSRF       string
-	MFAPending bool
-	ExpiresAt  int64
+	ID          string `json:"id"`
+	UserID      string `json:"-"`
+	CSRF        string `json:"-"`
+	MFAPending  bool   `json:"-"`
+	MFAAttempts int    `json:"-"`
+	IP          string `json:"ip"`
+	UserAgent   string `json:"user_agent"`
+	CreatedAt   int64  `json:"created_at"`
+	LastSeenAt  int64  `json:"last_seen_at"`
+	ReauthAt    int64  `json:"-"`
+	ExpiresAt   int64  `json:"expires_at"`
+	Current     bool   `json:"current"`
+	Hash        string `json:"-"`
 }
 
-func (s *Store) CreateSession(ctx context.Context, tokenHash string, ss Session, ip, ua string) error {
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO sessions(token_hash, user_id, csrf, mfa_pending, ip, user_agent, created_at, expires_at) VALUES(?,?,?,?,?,?,?,?)`,
-		tokenHash, ss.UserID, ss.CSRF, ss.MFAPending, ip, ua, now(), ss.ExpiresAt)
-	return err
-}
+const sessionCols = `token_hash, id, user_id, csrf, mfa_pending, mfa_attempts, ip, user_agent, created_at, last_seen_at, reauth_at, expires_at`
 
-func (s *Store) SessionByHash(ctx context.Context, tokenHash string) (*Session, error) {
+func scanSession(row interface{ Scan(...any) error }) (*Session, error) {
 	ss := &Session{}
-	err := s.DB.QueryRowContext(ctx, `SELECT user_id, csrf, mfa_pending, expires_at FROM sessions WHERE token_hash=? AND expires_at>?`, tokenHash, now()).
-		Scan(&ss.UserID, &ss.CSRF, &ss.MFAPending, &ss.ExpiresAt)
+	err := row.Scan(&ss.Hash, &ss.ID, &ss.UserID, &ss.CSRF, &ss.MFAPending, &ss.MFAAttempts, &ss.IP, &ss.UserAgent, &ss.CreatedAt, &ss.LastSeenAt, &ss.ReauthAt, &ss.ExpiresAt)
 	if err != nil {
 		return nil, notFound(err)
 	}
 	return ss, nil
+}
+
+func (s *Store) CreateSession(ctx context.Context, tokenHash string, ss Session, ip, ua string) error {
+	t := now()
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO sessions(token_hash, id, user_id, csrf, mfa_pending, ip, user_agent, created_at, last_seen_at, reauth_at, expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+		tokenHash, NewID(), ss.UserID, ss.CSRF, ss.MFAPending, ip, ua, t, t, ss.ReauthAt, ss.ExpiresAt)
+	return err
+}
+
+func (s *Store) SessionByHash(ctx context.Context, tokenHash string) (*Session, error) {
+	return scanSession(s.DB.QueryRowContext(ctx, `SELECT `+sessionCols+` FROM sessions WHERE token_hash=? AND expires_at>?`, tokenHash, now()))
+}
+
+// ListUserSessions returns a user's signed-in sessions, newest activity first.
+func (s *Store) ListUserSessions(ctx context.Context, userID string) ([]*Session, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+sessionCols+` FROM sessions WHERE user_id=? AND mfa_pending=0 AND expires_at>? ORDER BY last_seen_at DESC`, userID, now())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []*Session{}
+	for rows.Next() {
+		ss, err := scanSession(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, ss)
+	}
+	return out, rows.Err()
+}
+
+// UserSessionByID finds one of a user's sessions by its public id.
+func (s *Store) UserSessionByID(ctx context.Context, userID, id string) (*Session, error) {
+	return scanSession(s.DB.QueryRowContext(ctx, `SELECT `+sessionCols+` FROM sessions WHERE user_id=? AND id=? AND id<>''`, userID, id))
+}
+
+// TouchSession records activity (callers throttle it).
+func (s *Store) TouchSession(ctx context.Context, tokenHash string) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE sessions SET last_seen_at=? WHERE token_hash=?`, now(), tokenHash)
+	return err
+}
+
+// SetSessionReauth marks the moment the user last confirmed their identity.
+func (s *Store) SetSessionReauth(ctx context.Context, tokenHash string) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE sessions SET reauth_at=? WHERE token_hash=?`, now(), tokenHash)
+	return err
+}
+
+// AddMFAAttempt counts a wrong 2FA code and returns the new count.
+func (s *Store) AddMFAAttempt(ctx context.Context, tokenHash string) (int, error) {
+	var n int
+	err := s.DB.QueryRowContext(ctx, `UPDATE sessions SET mfa_attempts=mfa_attempts+1 WHERE token_hash=? RETURNING mfa_attempts`, tokenHash).Scan(&n)
+	return n, err
 }
 
 func (s *Store) DeleteSession(ctx context.Context, tokenHash string) error {
@@ -205,4 +268,39 @@ func (s *Store) DeleteUserSessions(ctx context.Context, userID string, keepHash 
 func (s *Store) PurgeExpiredSessions(ctx context.Context) error {
 	_, err := s.DB.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at<=?`, now())
 	return err
+}
+
+// PurgeIdleSessions removes sessions without activity for longer than idle seconds.
+func (s *Store) PurgeIdleSessions(ctx context.Context, idle int64) error {
+	_, err := s.DB.ExecContext(ctx, `DELETE FROM sessions WHERE mfa_pending=0 AND last_seen_at<?`, now()-idle)
+	return err
+}
+
+// Recovery codes (2FA): stored as a JSON array of SHA-256 hashes.
+
+func (s *Store) SetRecoveryCodes(ctx context.Context, userID string, hashes []string) error {
+	if hashes == nil {
+		hashes = []string{}
+	}
+	b, _ := json.Marshal(hashes)
+	_, err := s.DB.ExecContext(ctx, `UPDATE users SET recovery_codes=? WHERE id=?`, string(b), userID)
+	return err
+}
+
+func (s *Store) RecoveryCodesLeft(ctx context.Context, userID string) (int, error) {
+	var n int
+	err := s.DB.QueryRowContext(ctx, `SELECT COALESCE(json_array_length(recovery_codes),0) FROM users WHERE id=?`, userID).Scan(&n)
+	return n, notFound(err)
+}
+
+// UseRecoveryCode removes a matching code hash atomically; false when it is not one of the user's codes.
+func (s *Store) UseRecoveryCode(ctx context.Context, userID, hash string) (bool, error) {
+	res, err := s.DB.ExecContext(ctx, `UPDATE users SET recovery_codes=(
+		SELECT COALESCE(json_group_array(e.value), '[]') FROM json_each(users.recovery_codes) e WHERE e.value<>?)
+		WHERE id=? AND EXISTS (SELECT 1 FROM json_each(users.recovery_codes) e WHERE e.value=?)`, hash, userID, hash)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n == 1, nil
 }

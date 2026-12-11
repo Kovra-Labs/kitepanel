@@ -1,12 +1,65 @@
 import { useEffect, useState } from 'react'
 import { renderSVG } from 'uqr'
-import { ShieldCheck, ShieldOff } from 'lucide-react'
+import { Copy, Download, KeyRound, LogOut, MonitorSmartphone, ShieldCheck, ShieldOff } from 'lucide-react'
 import { api, errorMessage } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { useBranding } from '../lib/branding'
-import { useDocumentTitle } from '../lib/hooks'
-import { Alert, Badge, Button, Card, CardHeader, Field, Input, PageHeader, useToast } from '../components/ui'
+import { useApi, useDocumentTitle } from '../lib/hooks'
+import { dateTime } from '../lib/format'
+import type { SessionInfo } from '../lib/types'
+import { Alert, Badge, Button, Card, CardHeader, Field, Input, PageHeader, useConfirm, useToast } from '../components/ui'
 import { useT } from '../lib/i18n'
+
+/** Shows freshly created recovery codes once, with copy and download. */
+function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void }) {
+  const t = useT()
+  const text = codes.join('\n')
+  return (
+    <div className="space-y-3">
+      <Alert tone="warn">{t('Save these recovery codes now. Each code signs you in once if you lose your authenticator. They are not shown again.')}</Alert>
+      <ul className="grid grid-cols-2 gap-2 rounded-lg border border-border bg-surface-2 p-3 font-mono text-sm sm:grid-cols-5">
+        {codes.map((c) => (
+          <li key={c}>{c}</li>
+        ))}
+      </ul>
+      <div className="flex flex-wrap gap-2">
+        <CopyButton text={text} />
+        <Button
+          variant="secondary"
+          icon={<Download className="size-4" />}
+          onClick={() => {
+            const a = document.createElement('a')
+            a.href = URL.createObjectURL(new Blob([text + '\n'], { type: 'text/plain' }))
+            a.download = 'kitepanel-recovery-codes.txt'
+            a.click()
+            URL.revokeObjectURL(a.href)
+          }}
+        >
+          {t('Download')}
+        </Button>
+        <Button onClick={onDone}>{t('I saved them')}</Button>
+      </div>
+    </div>
+  )
+}
+
+function CopyButton({ text }: { text: string }) {
+  const t = useT()
+  const [done, setDone] = useState(false)
+  return (
+    <Button
+      variant="secondary"
+      icon={<Copy className="size-4" />}
+      onClick={async () => {
+        await navigator.clipboard?.writeText(text).catch(() => undefined)
+        setDone(true)
+        setTimeout(() => setDone(false), 1500)
+      }}
+    >
+      {done ? t('Copied') : t('Copy')}
+    </Button>
+  )
+}
 
 function TwoFactor() {
   const t = useT()
@@ -15,6 +68,9 @@ function TwoFactor() {
   const [setup, setSetup] = useState<{ secret: string; url: string } | null>(null)
   const [code, setCode] = useState('')
   const [password, setPassword] = useState('')
+  const [confirmCode, setConfirmCode] = useState('')
+  const [mode, setMode] = useState<'' | 'disable' | 'codes'>('')
+  const [codes, setCodes] = useState<string[] | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const enabled = me?.user.totp_enabled
@@ -31,6 +87,12 @@ function TwoFactor() {
       setBusy(false)
     }
   }
+  const resetForm = () => {
+    setMode('')
+    setPassword('')
+    setConfirmCode('')
+    setError('')
+  }
 
   return (
     <Card>
@@ -41,28 +103,61 @@ function TwoFactor() {
       />
       <div className="space-y-4 p-5">
         {error && <Alert>{error}</Alert>}
-        {enabled ? (
-          <form
-            className="flex flex-wrap items-end gap-2"
-            onSubmit={(e) => {
-              e.preventDefault()
-              run(async () => {
-                await api.post('/auth/2fa/disable', { password })
-                setPassword('')
-                await refresh()
-                toast('ok', t('Two-factor authentication disabled'))
-              })
-            }}
-          >
-            <div className="min-w-56 flex-1">
-              <Field label={t('Confirm with your password')} htmlFor="tfa-pass">
-                <Input id="tfa-pass" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
-              </Field>
+        {codes ? (
+          <RecoveryCodes codes={codes} onDone={() => setCodes(null)} />
+        ) : enabled ? (
+          <>
+            <div className="flex flex-wrap items-center gap-3 text-sm">
+              <KeyRound className="size-4 text-muted" aria-hidden />
+              <span>{t('{n} unused recovery codes', { n: me?.recovery_codes_left ?? 0 })}</span>
+              {(me?.recovery_codes_left ?? 0) < 3 && <Badge tone="warn">{t('Create new codes')}</Badge>}
             </div>
-            <Button type="submit" variant="danger" loading={busy} disabled={!password}>
-              {t('Disable 2FA')}
-            </Button>
-          </form>
+            {mode ? (
+              <form
+                className="flex flex-wrap items-end gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  run(async () => {
+                    if (mode === 'disable') {
+                      await api.post('/auth/2fa/disable', { password, code: confirmCode })
+                      toast('ok', t('Two-factor authentication disabled'))
+                    } else {
+                      const r = await api.post<{ recovery_codes: string[] }>('/auth/2fa/recovery-codes', { password, code: confirmCode })
+                      setCodes(r.recovery_codes)
+                    }
+                    resetForm()
+                    await refresh()
+                  })
+                }}
+              >
+                <div className="min-w-48 flex-1">
+                  <Field label={t('Password')} htmlFor="tfa-pass">
+                    <Input id="tfa-pass" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+                  </Field>
+                </div>
+                <div className="w-48">
+                  <Field label={t('Two-factor code')} htmlFor="tfa-confirm">
+                    <Input id="tfa-confirm" autoComplete="one-time-code" maxLength={11} className="font-mono tracking-widest" value={confirmCode} onChange={(e) => setConfirmCode(e.target.value.trim())} />
+                  </Field>
+                </div>
+                <Button type="submit" variant={mode === 'disable' ? 'danger' : 'primary'} loading={busy} disabled={!password || !confirmCode}>
+                  {mode === 'disable' ? t('Disable 2FA') : t('Create new codes')}
+                </Button>
+                <Button variant="ghost" onClick={resetForm}>
+                  {t('Cancel')}
+                </Button>
+              </form>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                <Button variant="secondary" onClick={() => setMode('codes')}>
+                  {t('Create new recovery codes')}
+                </Button>
+                <Button variant="danger" onClick={() => setMode('disable')}>
+                  {t('Disable 2FA')}
+                </Button>
+              </div>
+            )}
+          </>
         ) : setup ? (
           <div className="grid grid-cols-1 items-start gap-6 sm:grid-cols-[180px_1fr]">
             {/* QR rendered locally as SVG; the secret never leaves the browser/panel. */}
@@ -72,9 +167,10 @@ function TwoFactor() {
               onSubmit={(e) => {
                 e.preventDefault()
                 run(async () => {
-                  await api.post('/auth/2fa/enable', { code })
+                  const r = await api.post<{ recovery_codes: string[] }>('/auth/2fa/enable', { code })
                   setSetup(null)
                   setCode('')
+                  setCodes(r.recovery_codes)
                   await refresh()
                   toast('ok', t('Two-factor authentication enabled'))
                 })
@@ -106,6 +202,83 @@ function TwoFactor() {
   )
 }
 
+/** Short "Firefox on Linux"-style label from a user agent. */
+function deviceLabel(ua: string) {
+  const browser = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : /curl\//.test(ua) ? 'curl' : ''
+  const os = /Windows/.test(ua) ? 'Windows' : /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Mac OS X/.test(ua) ? 'macOS' : /Linux/.test(ua) ? 'Linux' : ''
+  return [browser, os].filter(Boolean).join(' · ') || ua.slice(0, 40) || '—'
+}
+
+function Sessions() {
+  const t = useT()
+  const toast = useToast()
+  const confirm = useConfirm()
+  const { data, reload } = useApi<SessionInfo[]>('/auth/sessions')
+  const others = (data ?? []).filter((x) => !x.current).length
+  return (
+    <Card>
+      <CardHeader
+        title={t('Active sessions')}
+        description={t('Browsers signed in to your account. Sign out any you do not recognise.')}
+        actions={
+          others > 0 && (
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<LogOut className="size-4" />}
+              onClick={async () => {
+                if (!(await confirm({ title: t('Sign out all other sessions?'), confirmLabel: t('Sign out'), danger: true }))) return
+                try {
+                  await api.post('/auth/sessions/revoke-others')
+                  toast('ok', t('Other sessions signed out'))
+                  reload()
+                } catch (e) {
+                  toast('danger', errorMessage(e))
+                }
+              }}
+            >
+              {t('Sign out others')}
+            </Button>
+          )
+        }
+      />
+      <ul className="divide-y divide-border">
+        {(data ?? []).map((x) => (
+          <li key={x.id} className="flex flex-wrap items-center gap-3 px-5 py-3 text-sm">
+            <MonitorSmartphone className="size-4 shrink-0 text-muted" aria-hidden />
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2 font-medium">
+                <span className="truncate" title={x.user_agent}>{deviceLabel(x.user_agent)}</span>
+                {x.current && <Badge tone="ok">{t('This browser')}</Badge>}
+              </div>
+              <div className="text-[13px] text-muted">
+                <span className="font-mono">{x.ip || '—'}</span> · {t('Signed in {when}', { when: dateTime(x.created_at) })} · {t('Last active {when}', { when: dateTime(x.last_seen_at) })}
+              </div>
+            </div>
+            {!x.current && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={async () => {
+                  try {
+                    await api.del(`/auth/sessions/${encodeURIComponent(x.id)}`)
+                    toast('ok', t('Session signed out'))
+                    reload()
+                  } catch (e) {
+                    toast('danger', errorMessage(e))
+                  }
+                }}
+              >
+                {t('Sign out')}
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </Card>
+  )
+}
+
 export default function Profile() {
   const t = useT()
   const { me, refresh } = useAuth()
@@ -122,6 +295,11 @@ export default function Profile() {
   return (
     <>
       <PageHeader title={t('Profile & security')} description={t('Signed in as {username} ({role}).', { username: me.user.username, role: t(me.user.role) })} />
+      {me.must_setup_2fa && (
+        <div className="mb-6">
+          <Alert tone="warn">{t('Your administrator requires two-factor authentication. Set it up below to continue using the panel.')}</Alert>
+        </div>
+      )}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
         <Card>
           <CardHeader title={t('Account')} />
@@ -193,6 +371,11 @@ export default function Profile() {
         <div className="xl:col-span-2">
           <TwoFactor />
         </div>
+        {!me.must_setup_2fa && (
+          <div className="xl:col-span-2">
+            <Sessions />
+          </div>
+        )}
       </div>
     </>
   )

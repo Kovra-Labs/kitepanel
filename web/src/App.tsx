@@ -4,6 +4,7 @@ import { AuthProvider, useAuth } from './lib/auth'
 import { BrandingProvider } from './lib/branding'
 import { I18nProvider } from './lib/i18n'
 import { ConfirmProvider, Loading, ToastProvider } from './components/ui'
+import { ReauthProvider } from './components/reauth'
 import { AppLayout } from './layout/AppLayout'
 import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
@@ -26,6 +27,7 @@ const Files = lazy(() => import('./pages/Files'))
 const Docker = lazy(() => import('./pages/Docker'))
 const Security = lazy(() => import('./pages/Security'))
 const Waf = lazy(() => import('./pages/Waf'))
+const Monitoring = lazy(() => import('./pages/Monitoring'))
 const NotFound = lazy(() => import('./pages/NotFound'))
 
 function RequireAuth({ children }: { children: ReactNode }) {
@@ -33,6 +35,8 @@ function RequireAuth({ children }: { children: ReactNode }) {
   const loc = useLocation()
   if (loading) return <Loading />
   if (!me) return <Navigate to="/login" replace state={{ from: loc.pathname }} />
+  // "Require 2FA" policy: everything else stays locked until it is set up.
+  if (me.must_setup_2fa && loc.pathname !== '/profile') return <Navigate to="/profile" replace />
   return children
 }
 
@@ -49,6 +53,7 @@ export default function App() {
         <AuthProvider>
           <ToastProvider>
           <ConfirmProvider>
+          <ReauthProvider>
             <Suspense fallback={<Loading />}>
               <Routes>
                 <Route path="/login" element={<Login />} />
@@ -69,6 +74,7 @@ export default function App() {
                   <Route path="terminal" element={<RequirePerm perm="terminal"><Terminal /></RequirePerm>} />
                   <Route path="apps" element={<AppStore />} />
                   <Route path="jobs" element={<Jobs />} />
+                  <Route path="monitoring" element={<Monitoring />} />
                   <Route path="profile" element={<Profile />} />
                   <Route path="users" element={<RequirePerm perm="users.manage"><Users /></RequirePerm>} />
                   <Route path="settings" element={<RequirePerm perm="settings.manage"><Settings /></RequirePerm>} />
@@ -82,6 +88,7 @@ export default function App() {
                 </Route>
               </Routes>
             </Suspense>
+          </ReauthProvider>
           </ConfirmProvider>
           </ToastProvider>
         </AuthProvider>

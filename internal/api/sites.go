@@ -121,7 +121,7 @@ func siteSpec(x *store.Site) spec.Site {
 	return spec.Site{ID: x.ID, Domain: x.Domain, Aliases: x.Aliases, Type: x.Type, Preset: x.Preset, PHPVersion: x.PHPVersion,
 		ProxyURL: x.ProxyURL, SSL: x.SSL, ForceHTTPS: x.ForceHTTPS, Enabled: x.Enabled, UploadMB: x.UploadMB,
 		RuntimeVersion: x.RuntimeVersion, AppPort: x.AppPort, AppCommand: x.AppCommand, AppBuild: x.AppBuild, Env: x.Env, Wildcard: x.Wildcard, User: x.SysUser,
-		ErrorPages: x.ErrorPages, ErrorHTML: x.ErrorHTML, DocRoot: x.DocRoot, NginxConf: x.NginxConf, Flat: x.Flat, DockerAccess: x.DockerAccess}
+		ErrorPages: x.ErrorPages, ErrorHTML: x.ErrorHTML, DocRoot: x.DocRoot, NginxConf: x.NginxConf, Flat: x.Flat, DockerAccess: x.DockerAccess, Extras: siteExtras(x)}
 }
 
 // App environment variables may hold secrets, so they are encrypted at rest.
@@ -652,6 +652,9 @@ func (s *Server) onJobDone(ctx context.Context, j *store.Job, res protocol.JobRe
 		if crons, err := s.store.ListCrons(ctx, nil); err == nil && len(crons) > 0 {
 			s.syncCron(ctx, nil)
 		}
+	}
+	if !res.OK && (j.Action == spec.ActionBackup || j.Action == spec.ActionFullBackup) {
+		s.noteBackupFailed(ctx, backupLabel(j), res.Error)
 	}
 	switch j.Action {
 	case spec.ActionSiteApply:

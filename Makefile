@@ -26,7 +26,7 @@ agent:
 test:
 	go vet ./...
 	go test ./...
-	cd web && npx tsc -b
+	cd web && npx tsc -b && npm test
 
 # Development: controller on https://localhost:7800, Vite on http://localhost:5173
 dev-panel:

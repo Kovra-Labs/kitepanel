@@ -46,15 +46,19 @@ type agentConn struct {
 
 // Client is one browser WebSocket.
 type Client struct {
-	UserID string
-	All    bool            // admin: sees every website and server-level event
-	Sites  map[string]bool // when !All
-	Send   chan []byte
-	Close  context.CancelFunc
+	UserID  string
+	Session string          // session token hash: revoking the session closes the socket
+	All     bool            // admin: sees every website and server-level event
+	Sites   map[string]bool // when !All
+	Send    chan []byte
+	Close   context.CancelFunc
+	Silent  bool // registered only to be closed on revoke (terminal): gets no events
 }
 
 func (c *Client) sees(ev Event) bool {
 	switch {
+	case c.Silent:
+		return false
 	case c.All:
 		return true
 	case ev.AdminOnly:
@@ -93,6 +97,8 @@ type Hub struct {
 	terms   map[string]*TermSink
 	// OnJobDone runs after an agent reports a job result (used to update sites, databases…).
 	OnJobDone func(ctx context.Context, j *store.Job, res protocol.JobResult)
+	// OnWAFLive receives the number of requests the WAF just blocked (attack spike alerts).
+	OnWAFLive func(n int)
 	// OnConnect runs when an agent says hello (used to re-sync cron after downtime).
 	OnConnect func(ctx context.Context, serverID string)
 }
@@ -376,6 +382,9 @@ func (h *Hub) handleAgent(ctx context.Context, a *agentConn, ip string, env prot
 		}
 		if b, ok := cleanWAFLive(l); ok {
 			h.Broadcast(Event{Type: "waf.live", Data: b, AdminOnly: true})
+			if h.OnWAFLive != nil {
+				go h.OnWAFLive(len(b.Events) + b.Dropped)
+			}
 		}
 	case protocol.TypeJobLog:
 		var l protocol.JobLog
@@ -525,6 +534,28 @@ func (h *Hub) DisconnectUser(userID string) {
 	defer h.mu.RUnlock()
 	for c := range h.clients {
 		if c.UserID == userID {
+			c.Close()
+		}
+	}
+}
+
+// DisconnectSessions closes a user's sockets except those of session keep ("" closes all).
+func (h *Hub) DisconnectSessions(userID, keep string) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for c := range h.clients {
+		if c.UserID == userID && (keep == "" || c.Session != keep) {
+			c.Close()
+		}
+	}
+}
+
+// DisconnectSession closes every socket opened with one session.
+func (h *Hub) DisconnectSession(session string) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for c := range h.clients {
+		if session != "" && c.Session == session {
 			c.Close()
 		}
 	}

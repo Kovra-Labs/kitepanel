@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router'
-import { ArrowLeft, ExternalLink, FolderOpen, Hammer, Lock, Play, RefreshCw, RotateCw, Square, SquareTerminal, Trash2 } from 'lucide-react'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
+import { ExternalLink, FolderOpen, Hammer, Lock, Play, RefreshCw, RotateCw, Square, SquareTerminal, Trash2 } from 'lucide-react'
 import { LineChart } from '../components/charts'
 import { Ranked, StatTile, type Count } from '../components/stats'
 import { api, errorMessage } from '../lib/api'
@@ -14,13 +14,15 @@ import type { AppStatus, Job, Server, Site } from '../lib/types'
 import { formToBody, isAppType, runsApp, SiteFields, siteToForm, type SiteFormValue } from '../components/siteform'
 import { DeleteSiteModal } from '../components/sitedelete'
 import { JobProgress, JobsTable } from '../components/jobs'
-import { Alert, Badge, Button, Card, CardHeader, Checkbox, CopyField, cx, Field, IconButton, Input, LiveStamp, Loading, Modal, Segmented, Select, Tabs, useToast } from '../components/ui'
+import { Alert, Badge, Breadcrumbs, Button, Card, CardHeader, Checkbox, CopyField, cx, Field, IconButton, Input, LiveStamp, Loading, Modal, Segmented, Select, Tabs, useToast } from '../components/ui'
 import { SiteStatus, SSLBadge, siteTypeLabel } from './Websites'
 import { tt, useT } from '../lib/i18n'
 import { TerminalModal } from '../components/terminalview'
 import { ErrorPagesTab, NginxTab } from '../components/sitenginx'
+import { ExtrasTab } from '../components/siteextras'
+import { GitTab } from '../components/gitdeploy'
 
-type Tab = 'settings' | 'monitoring' | 'app' | 'ssl' | 'errors' | 'nginx' | 'logs' | 'activity' | 'danger'
+type Tab = 'settings' | 'monitoring' | 'app' | 'ssl' | 'extras' | 'git' | 'errors' | 'nginx' | 'logs' | 'activity' | 'danger'
 
 function SettingsTab({ site, server, onJob }: { site: Site; server?: Server; onJob: (id: string) => void }) {
   const t = useT()
@@ -98,6 +100,9 @@ function AddDNSAccount({ providers, onClose, onAdded }: { providers: Record<stri
   const help: Record<string, string> = {
     cloudflare: tt('Cloudflare → My Profile → API Tokens → Create Token → "Edit zone DNS" template, limited to this zone.'),
     digitalocean: tt('DigitalOcean → API → Generate New Token with write scope for Domains.'),
+    linode: tt('Linode Cloud Manager → API Tokens → Create a Personal Access Token with Domains: Read/Write.'),
+    dnsimple: tt('DNSimple → Account → Access Tokens → New access token.'),
+    nsone: tt('NS1 portal → Account settings → API Keys → Add key with DNS zone management.'),
   }
   const submit = async () => {
     setBusy(true)
@@ -633,7 +638,9 @@ export default function SiteDetail() {
   const { can } = useAuth()
   const site = useApi<Site>(`/sites/${id}`)
   const server = useApi<Server>('/server')
-  const [tab, setTab] = useState<Tab>('settings')
+  // The open tab lives in the URL so a reload or a shared link opens the same tab.
+  const [params, setParams] = useSearchParams()
+  const setTab = (v: Tab) => setParams(v === 'settings' ? {} : { tab: v }, { replace: true })
   const [jobId, setJobId] = useState<string | null>(null)
   const [term, setTerm] = useState(false)
   useDocumentTitle(site.data?.domain ?? t('Website'), panelName)
@@ -646,12 +653,24 @@ export default function SiteDetail() {
   if (site.error || !site.data) return <Alert>{site.error ?? t('Website not found')}</Alert>
   const s = site.data
   const url = `${s.ssl ? 'https' : 'http'}://${s.domain}`
+  const tabs: { value: Tab; label: string }[] = [
+    { value: 'settings', label: t('Settings') },
+    { value: 'monitoring', label: t('Monitoring') },
+    ...(runsApp(s.type) ? [{ value: 'app' as Tab, label: t('App') }] : []),
+    { value: 'ssl', label: 'SSL' },
+    { value: 'extras', label: s.type === 'php' ? t('Access & PHP') : t('Access & redirects') },
+    ...(s.type !== 'compose' ? [{ value: 'git' as Tab, label: 'Git' }] : []),
+    { value: 'errors', label: t('Error pages') },
+    ...(can('terminal') ? [{ value: 'nginx' as Tab, label: 'Nginx' }] : []),
+    { value: 'logs', label: t('Logs') },
+    { value: 'activity', label: t('Activity') },
+    ...(can('sites.create') ? [{ value: 'danger' as Tab, label: t('Delete') }] : []),
+  ]
+  const tab = tabs.find((x) => x.value === params.get('tab'))?.value ?? 'settings'
 
   return (
     <>
-      <Link to="/websites" className="mb-4 inline-flex items-center gap-1.5 text-[13px] text-muted hover:text-fg">
-        <ArrowLeft className="size-4" aria-hidden /> {t('Websites')}
-      </Link>
+      <Breadcrumbs items={[{ label: t('Websites'), to: '/websites' }, { label: s.domain }]} />
       <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-3">
@@ -697,17 +716,7 @@ export default function SiteDetail() {
         <Tabs
           value={tab}
           onChange={setTab}
-          tabs={[
-            { value: 'settings', label: t('Settings') },
-            { value: 'monitoring', label: t('Monitoring') },
-            ...(runsApp(s.type) ? [{ value: 'app' as const, label: t('App') }] : []),
-            { value: 'ssl', label: 'SSL' },
-            { value: 'errors', label: t('Error pages') },
-            ...(can('terminal') ? [{ value: 'nginx' as const, label: 'Nginx' }] : []),
-            { value: 'logs', label: t('Logs') },
-            { value: 'activity', label: t('Activity') },
-            ...(can('sites.create') ? [{ value: 'danger' as const, label: t('Delete') }] : []),
-          ]}
+          tabs={tabs}
         />
       </div>
       {tab === 'settings' && s.nginx_custom && (
@@ -719,6 +728,8 @@ export default function SiteDetail() {
       {tab === 'monitoring' && <MonitoringTab site={s} />}
       {tab === 'app' && (s.type === 'compose' ? <ComposeTab site={s} onJob={setJobId} /> : <AppTab site={s} onJob={setJobId} />)}
       {tab === 'ssl' && <SSLTab site={s} server={server.data ?? undefined} onJob={setJobId} />}
+      {tab === 'extras' && <ExtrasTab site={s} onJob={setJobId} canEdit={can('sites.manage')} />}
+      {tab === 'git' && <GitTab site={s} onJob={setJobId} canEdit={can('sites.manage')} />}
       {tab === 'errors' && <ErrorPagesTab site={s} onJob={setJobId} canEdit={can('sites.manage')} />}
       {tab === 'nginx' && <NginxTab site={s} onJob={setJobId} />}
       {tab === 'logs' && <LogsTab site={s} />}

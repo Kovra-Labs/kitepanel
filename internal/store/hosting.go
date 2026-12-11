@@ -41,10 +41,12 @@ type Site struct {
 	NginxCustom    bool              `json:"nginx_custom"`
 	Flat           bool              `json:"flat"`          // files in the website folder itself, panel data in /www/sitedata
 	DockerAccess   bool              `json:"docker_access"` // the site user is in the docker group
+	Extras         string            `json:"-"`             // JSON spec.SiteExtras, served by its own endpoint
+	Git            string            `json:"-"`             // JSON Git deploy settings
 	CreatedAt      int64             `json:"created_at"`
 }
 
-const siteCols = `id, domain, aliases, type, preset, php_version, proxy_url, runtime_version, app_port, app_command, app_build, app_env, ssl, force_https, enabled, upload_mb, note, status, ssl_expires_at, created_at, wildcard, ssl_dns, sys_user, error_pages, error_html, doc_root, nginx_conf, flat, docker_access`
+const siteCols = `id, domain, aliases, type, preset, php_version, proxy_url, runtime_version, app_port, app_command, app_build, app_env, ssl, force_https, enabled, upload_mb, note, status, ssl_expires_at, created_at, wildcard, ssl_dns, sys_user, error_pages, error_html, doc_root, nginx_conf, flat, docker_access, extras, git`
 
 func scanSite(row interface{ Scan(...any) error }) (*Site, error) {
 	x := &Site{}
@@ -53,7 +55,7 @@ func scanSite(row interface{ Scan(...any) error }) (*Site, error) {
 	var errHTML string
 	err := row.Scan(&x.ID, &x.Domain, &aliases, &x.Type, &x.Preset, &x.PHPVersion, &x.ProxyURL,
 		&x.RuntimeVersion, &x.AppPort, &x.AppCommand, &x.AppBuild, &x.AppEnvSealed, &x.SSL, &x.ForceHTTPS, &x.Enabled,
-		&x.UploadMB, &x.Note, &x.Status, &exp, &x.CreatedAt, &x.Wildcard, &x.SSLDNS, &x.SysUser, &x.ErrorPages, &errHTML, &x.DocRoot, &x.NginxConf, &x.Flat, &x.DockerAccess)
+		&x.UploadMB, &x.Note, &x.Status, &exp, &x.CreatedAt, &x.Wildcard, &x.SSLDNS, &x.SysUser, &x.ErrorPages, &errHTML, &x.DocRoot, &x.NginxConf, &x.Flat, &x.DockerAccess, &x.Extras, &x.Git)
 	if err != nil {
 		return nil, notFound(err)
 	}
@@ -172,6 +174,16 @@ func (s *Store) UpdateSite(ctx context.Context, x *Site) error {
 }
 
 // SetSiteErrorPages stores the error page mode and custom pages and marks the site pending.
+func (s *Store) SetSiteGit(ctx context.Context, id, git string) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE sites SET git=? WHERE id=?`, git, id)
+	return err
+}
+
+func (s *Store) SetSiteExtras(ctx context.Context, id, extras string) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE sites SET extras=?, status='pending' WHERE id=?`, extras, id)
+	return err
+}
+
 func (s *Store) SetSiteErrorPages(ctx context.Context, id, mode string, pages map[string]string) error {
 	b := []byte("")
 	if len(pages) > 0 {

@@ -3,7 +3,8 @@ import { KeyRound, Pencil, Plus, ShieldCheck, Trash2, Users as UsersIcon } from 
 import { api, errorMessage } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { useBranding } from '../lib/branding'
-import { useApi, useDocumentTitle } from '../lib/hooks'
+import { useApi, useDocumentTitle, useTouched } from '../lib/hooks'
+import { emailError, panelPasswordError, panelUserError } from '../lib/validate'
 import { ago } from '../lib/format'
 import type { Role, Site, User } from '../lib/types'
 import {
@@ -46,6 +47,8 @@ function UserForm({ user, sites, onClose, onSaved }: { user: User | 'new'; sites
   const { me } = useAuth()
   const isNew = user === 'new'
   const [form, setForm] = useState({ username: '', email: '', password: '', role: 'developer' as Role, disabled: false, site_ids: [] as string[] })
+  const touched = useTouched()
+  const errs = { username: panelUserError(form.username), email: emailError(form.email), password: isNew ? panelPasswordError(form.password) : '' }
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   useEffect(() => {
@@ -87,7 +90,7 @@ function UserForm({ user, sites, onClose, onSaved }: { user: User | 'new'; sites
           <Button variant="secondary" onClick={onClose}>
             {t('Cancel')}
           </Button>
-          <Button loading={busy} onClick={save} disabled={isNew && (!form.username || !form.password)}>
+          <Button loading={busy} onClick={save} disabled={(isNew && (!form.username || !form.password || !!errs.username || !!errs.password)) || !!errs.email}>
             {t('Save')}
           </Button>
         </>
@@ -96,16 +99,16 @@ function UserForm({ user, sites, onClose, onSaved }: { user: User | 'new'; sites
       <div className="space-y-4">
         {error && <Alert>{error}</Alert>}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <Field label={t('Username')} htmlFor="u-name">
-            <Input id="u-name" disabled={!isNew} autoComplete="off" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} />
+          <Field label={t('Username')} htmlFor="u-name" error={isNew ? touched.show('username', errs.username) : ''}>
+            <Input id="u-name" disabled={!isNew} onBlur={touched.blur('username')} autoComplete="off" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} />
           </Field>
-          <Field label={t('Email (optional)')} htmlFor="u-email">
-            <Input id="u-email" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+          <Field label={t('Email (optional)')} htmlFor="u-email" error={touched.show('email', errs.email)}>
+            <Input id="u-email" type="email" onBlur={touched.blur('email')} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
           </Field>
         </div>
         {isNew && (
-          <Field label={t('Initial password')} htmlFor="u-pass" hint={t('Share it securely; the user can change it under Profile. Min. 10 characters with letters and digits.')}>
-            <Input id="u-pass" autoComplete="new-password" className="font-mono" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+          <Field label={t('Initial password')} htmlFor="u-pass" error={touched.show('password', errs.password)} hint={t('Share it securely; the user can change it under Profile. Min. 10 characters with letters and digits.')}>
+            <Input id="u-pass" onBlur={touched.blur('password')} autoComplete="new-password" className="font-mono" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
           </Field>
         )}
         <Field label={t('Role')} htmlFor="u-role" hint={tt(roleInfo[form.role].desc)}>

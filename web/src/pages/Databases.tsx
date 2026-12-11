@@ -4,7 +4,8 @@ import { Check, Copy, Database as DbIcon, ExternalLink, Eye, EyeOff, KeyRound, P
 import { api, errorMessage } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { useBranding } from '../lib/branding'
-import { useApi, useDocumentTitle } from '../lib/hooks'
+import { useApi, useDocumentTitle, useTouched } from '../lib/hooks'
+import { dbNameError, systemPasswordError } from '../lib/validate'
 import { useLive } from '../lib/live'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import { ago } from '../lib/format'
@@ -124,6 +125,8 @@ function CreateDb({
   const admin = can('sites.create')
   const first = (Object.keys(engines) as Database['engine'][]).find((e) => engines[e]) ?? 'mysql'
   const [f, setF] = useState({ engine: first, name: '', username: '', password: '', site_id: admin ? '' : String(sites[0]?.id ?? ''), note: '' })
+  const touched = useTouched()
+  const errs = { name: dbNameError(f.name), username: dbNameError(f.username), password: systemPasswordError(f.password) }
   const [userTouched, setUserTouched] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -160,7 +163,7 @@ function CreateDb({
           <Button variant="secondary" onClick={onClose}>
             {t('Cancel')}
           </Button>
-          <Button loading={busy} disabled={!f.name || !f.username || !engines[f.engine] || nameTaken || userTaken} onClick={submit}>
+          <Button loading={busy} disabled={!f.name || !f.username || !engines[f.engine] || nameTaken || userTaken || Object.values(errs).some(Boolean)} onClick={submit}>
             {t('Create')}
           </Button>
         </>
@@ -182,6 +185,7 @@ function CreateDb({
           <Field
             label={t('Database name')}
             htmlFor="db-name"
+            error={touched.show('name', errs.name)}
             hint={
               <>
                 {nameTaken ? <span className="text-danger-text">{t('This name is already used.')}</span> : t('Lowercase letters, digits and _')}{' '}
@@ -193,15 +197,17 @@ function CreateDb({
           >
             <Input
               id="db-name"
+              onBlur={touched.blur('name')}
               value={f.name}
               autoComplete="off"
               spellCheck={false}
               onChange={(e) => setF({ ...f, name: ident(e.target.value), username: userTouched ? f.username : ident(e.target.value) })}
             />
           </Field>
-          <Field label={t('Username')} htmlFor="db-user" hint={userTaken ? <span className="text-danger-text">{t('This user is already used.')}</span> : undefined}>
+          <Field label={t('Username')} htmlFor="db-user" error={touched.show('username', errs.username)} hint={userTaken ? <span className="text-danger-text">{t('This user is already used.')}</span> : undefined}>
             <Input
               id="db-user"
+              onBlur={touched.blur('username')}
               value={f.username}
               autoComplete="off"
               spellCheck={false}
@@ -212,8 +218,8 @@ function CreateDb({
             />
           </Field>
         </div>
-        <Field label={t('Password')} htmlFor="db-pass" hint={t('Leave empty to generate a strong one (shown after creation).')}>
-          <Input id="db-pass" type="password" value={f.password} autoComplete="new-password" onChange={(e) => setF({ ...f, password: e.target.value })} />
+        <Field label={t('Password')} htmlFor="db-pass" error={touched.show('password', errs.password)} hint={t('Leave empty to generate a strong one (shown after creation).')}>
+          <Input id="db-pass" type="password" onBlur={touched.blur('password')} value={f.password} autoComplete="new-password" onChange={(e) => setF({ ...f, password: e.target.value })} />
         </Field>
         <Field label={t('Website')} htmlFor="db-site" hint={admin ? t('Links the database so that the website’s developers can manage it.') : undefined}>
           <Select id="db-site" value={f.site_id} onChange={(e) => setF({ ...f, site_id: e.target.value })}>

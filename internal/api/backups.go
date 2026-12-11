@@ -146,6 +146,7 @@ func (s *Server) startBackup(ctx context.Context, userID *string, kind string, i
 		return nil, err
 	}
 	b.Keep = keep
+	b.Remote = s.offsiteRemote(ctx)
 	if kind == "site" && format == "zip" {
 		b.Format = format
 	}
@@ -367,7 +368,8 @@ func (s *Server) startFullBackup(ctx context.Context, userID *string, keep int) 
 	if err != nil {
 		return nil, err
 	}
-	j := spec.FullBackupJob{Sites: []spec.FullSite{}, Databases: []spec.FullDB{}, PanelFile: filepath.Join(dir, panelName), Keep: keep}
+	j := spec.FullBackupJob{Sites: []spec.FullSite{}, Databases: []spec.FullDB{}, PanelFile: filepath.Join(dir, panelName), Keep: keep,
+		Remote: s.offsiteRemote(ctx)}
 	sites, err := s.store.ListSites(ctx, nil)
 	if err != nil {
 		return nil, err

@@ -347,6 +347,13 @@ func (s *Store) Audit(ctx context.Context, userID *string, username, action, tar
 	}
 }
 
+// SeenLoginIP reports whether a user signed in from ip before.
+func (s *Store) SeenLoginIP(ctx context.Context, userID, ip string) (bool, error) {
+	var n int
+	err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM (SELECT 1 FROM audit_logs WHERE user_id=? AND action='auth.login' AND ip=? LIMIT 1)`, userID, ip).Scan(&n)
+	return n > 0, err
+}
+
 // AuditFilter narrows ListAudit; zero values mean "any".
 type AuditFilter struct {
 	Query  string // matches username, action, target or IP

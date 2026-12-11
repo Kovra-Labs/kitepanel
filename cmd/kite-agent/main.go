@@ -11,9 +11,11 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 
 	"github.com/kitepanel/kitepanel/internal/agent"
+	"github.com/kitepanel/kitepanel/internal/offsite"
 )
 
 // Version is set at build time with -ldflags "-X main.Version=x.y.z";
@@ -30,7 +32,7 @@ func init() {
 func main() {
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
 	if len(os.Args) < 2 {
-		fmt.Fprintf(os.Stderr, "KitePanel agent %s\n\nUsage:\n  kite-agent enroll --url URL --token TOKEN [--fingerprint sha256:..]\n  kite-agent run [--dry-run]\n  kite-agent version\n", Version)
+		fmt.Fprintf(os.Stderr, "KitePanel agent %s\n\nUsage:\n  kite-agent enroll --url URL --token TOKEN [--fingerprint sha256:..]\n  kite-agent run [--dry-run]\n  kite-agent decrypt-backup IN.kpenc OUT\n  kite-agent version\n", Version)
 		os.Exit(2)
 	}
 	defConfig := envOr("KITE_AGENT_CONFIG", "/etc/kite-agent/agent.json")
@@ -88,11 +90,45 @@ func main() {
 		if err := agent.Unzip(os.Stdin, fi.Size(), os.Args[2]); err != nil {
 			fatal(err.Error())
 		}
+	case "decrypt-backup": // off-site copies can be read without the panel, e.g. after losing the server
+		if len(os.Args) != 4 {
+			fatal("usage: kite-agent decrypt-backup IN.kpenc OUT (passphrase from KP_BACKUP_PASSPHRASE or stdin)")
+		}
+		if err := decryptBackup(os.Args[2], os.Args[3]); err != nil {
+			fatal(err.Error())
+		}
 	case "version":
 		fmt.Println(Version)
 	default:
 		fatal("unknown command " + os.Args[1])
 	}
+}
+
+func decryptBackup(in, out string) error {
+	pass := os.Getenv("KP_BACKUP_PASSPHRASE")
+	if pass == "" {
+		fmt.Fprint(os.Stderr, "Passphrase: ")
+		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+		pass = strings.TrimRight(line, "\r\n")
+	}
+	src, err := os.Open(in)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	if _, err := os.Stat(out); err == nil {
+		return fmt.Errorf("%s already exists", out)
+	}
+	dst, err := os.OpenFile(out, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if err := offsite.Decrypt(dst, src, pass); err != nil {
+		dst.Close()
+		os.Remove(out)
+		return err
+	}
+	return dst.Close()
 }
 
 func envOr(k, d string) string {

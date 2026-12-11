@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { Archive, Boxes, CalendarClock, Database as DbIcon, Download, Globe, History, Pencil, Play, Plus, Server, Trash2, Upload } from 'lucide-react'
-import { api, errorMessage } from '../lib/api'
+import { api, ensureSudo, errorMessage } from '../lib/api'
 import { useBranding } from '../lib/branding'
 import { useApi, useDocumentTitle } from '../lib/hooks'
+import { OffsiteTab } from '../components/offsite'
 import { jobDone, useLive } from '../lib/live'
 import { ago, bytes, dateTime } from '../lib/format'
 import type { Job } from '../lib/types'
@@ -365,7 +366,7 @@ export default function Backups() {
   useDocumentTitle(t('Backups'), panelName)
   const toast = useToast()
   const res = useApi<BackupData>('/backups')
-  const [tab, setTab] = useState<'backups' | 'schedules'>('backups')
+  const [tab, setTab] = useState<'backups' | 'schedules' | 'offsite'>('backups')
   const [filter, setFilter] = useState<'all' | Kind>('all')
   const [running, setRunning] = useState(false)
   const [uploading, setUploading] = useState(false)
@@ -418,11 +419,14 @@ export default function Backups() {
           tabs={[
             { value: 'backups', label: t('Backups ({length})', { length: data.backups.length }) },
             { value: 'schedules', label: t('Schedules ({length})', { length: data.schedules.length }) },
+            { value: 'offsite', label: t('Off-site storage') },
           ]}
         />
       </div>
 
-      {tab === 'backups' ? (
+      {tab === 'offsite' ? (
+        <OffsiteTab onJob={setJobId} />
+      ) : tab === 'backups' ? (
         <Card>
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-3">
             <div className="flex flex-wrap gap-1.5" role="group" aria-label={t('Filter by type')}>
@@ -474,7 +478,15 @@ export default function Backups() {
                       <td>
                         <ActionMenu
                           items={[
-                            { label: t('Download'), icon: <Download />, onClick: () => window.open(downloadURL(b), '_self') },
+                            {
+                              label: t('Download'),
+                              icon: <Download />,
+                              // Panel backups hold the encryption key: they need a confirmed session.
+                              onClick: async () => {
+                                if (b.kind === 'panel' && !(await ensureSudo().catch(() => false))) return
+                                window.open(downloadURL(b), '_self')
+                              },
+                            },
                             { label: t('Restore'), icon: <History />, hidden: b.kind === 'panel' || gone, onClick: () => (b.kind === 'full' ? setFullRestore(b) : (setInto(''), setRestoring(b))) },
                             { label: t('Delete'), icon: <Trash2 />, danger: true, onClick: () => setDeleting(b) },
                           ]}

@@ -13,6 +13,8 @@ export class ApiError extends Error {
 
 let csrfToken = ''
 let onUnauthorized: (() => void) | null = null
+let onReauth: (() => Promise<boolean>) | null = null
+let onSetup2FA: (() => void) | null = null
 
 export function setCsrf(token: string) {
   csrfToken = token
@@ -22,7 +24,22 @@ export function setUnauthorizedHandler(fn: () => void) {
   onUnauthorized = fn
 }
 
-async function request<T>(method: string, path: string, body?: unknown, raw?: Blob): Promise<T> {
+/** Asks the user to confirm their identity; resolves false when they cancel. */
+export function setReauthHandler(fn: (() => Promise<boolean>) | null) {
+  onReauth = fn
+}
+
+export function setSetup2FAHandler(fn: (() => void) | null) {
+  onSetup2FA = fn
+}
+
+/** Makes sure a sensitive action (terminal, downloads) runs in a recently confirmed session. */
+export async function ensureSudo(): Promise<boolean> {
+  const st = await request<{ active: boolean }>('GET', '/auth/reauth')
+  return st.active || (onReauth ? onReauth() : false)
+}
+
+async function request<T>(method: string, path: string, body?: unknown, raw?: Blob, retried = false): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   if (raw) headers['Content-Type'] = 'application/octet-stream'
@@ -41,6 +58,9 @@ async function request<T>(method: string, path: string, body?: unknown, raw?: Bl
   const data = res.headers.get('content-type')?.includes('application/json') ? await res.json() : null
   if (!res.ok) {
     if (res.status === 401 && !path.startsWith('/auth/')) onUnauthorized?.()
+    // Sensitive action: confirm identity once, then repeat the request.
+    if (res.status === 403 && data?.reauth && !retried && onReauth && (await onReauth())) return request<T>(method, path, body, raw, true)
+    if (res.status === 403 && data?.setup_2fa) onSetup2FA?.()
     throw new ApiError(res.status, data?.error ?? `Request failed (${res.status})`, data)
   }
   return data as T

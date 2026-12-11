@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
@@ -361,5 +362,43 @@ func (s *Server) putAppFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, "app.file_edit", app.ID+" "+in.Version+" "+in.Path)
+	writeJSON(w, 202, job)
+}
+
+// getAppOptions lists the optional packages (PHP extensions) of an installed version.
+func (s *Server) getAppOptions(w http.ResponseWriter, r *http.Request) {
+	app, ok := s.installedApp(w, r, r.PathValue("app"), r.PathValue("version"))
+	if !ok {
+		return
+	}
+	if data, ok := s.fileCall(w, r, protocol.ReqAppOptions, map[string]any{"app": app.ID, "version": r.PathValue("version")}); ok {
+		writeRaw(w, data)
+	}
+}
+
+func (s *Server) putAppOptions(w http.ResponseWriter, r *http.Request) {
+	var in spec.AppOptions
+	if !readJSON(w, r, &in) {
+		return
+	}
+	in.App, in.Version = r.PathValue("app"), r.PathValue("version")
+	if err := in.Validate(); err != nil {
+		writeErr(w, 422, err.Error())
+		return
+	}
+	app, ok := s.installedApp(w, r, in.App, in.Version)
+	if !ok {
+		return
+	}
+	if err := app.Validate(in.Version, append(slices.Clone(in.Install), in.Remove...)); err != nil {
+		writeErr(w, 422, err.Error())
+		return
+	}
+	job, err := s.queueJob(r.Context(), actorID(r), nil, spec.ActionAppOptions, "Change "+app.Name+" "+in.Version+" extensions", "", in)
+	if err != nil {
+		jobErr(w, r, err)
+		return
+	}
+	s.audit(r, "app.options", fmt.Sprintf("%s %s +%v -%v", app.ID, in.Version, in.Install, in.Remove))
 	writeJSON(w, 202, job)
 }

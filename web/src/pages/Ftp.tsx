@@ -4,7 +4,8 @@ import { FolderUp, KeyRound, Plus, Trash2 } from 'lucide-react'
 import { api, errorMessage } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { useBranding } from '../lib/branding'
-import { useApi, useDocumentTitle } from '../lib/hooks'
+import { useApi, useDocumentTitle, useTouched } from '../lib/hooks'
+import { ftpUserError, systemPasswordError } from '../lib/validate'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import { ago } from '../lib/format'
 import type { Job, Site } from '../lib/types'
@@ -61,6 +62,8 @@ function CreateAccount({ sites, pureftpd, onClose, onCreated }: { sites: Site[];
   const t = useT()
   const toast = useToast()
   const [f, setF] = useState({ site_id: sites[0]?.id ?? '', username: '', password: '', sftp: true, ftp: false, note: '' })
+  const touched = useTouched()
+  const errs = { username: ftpUserError(f.username), password: systemPasswordError(f.password) }
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const submit = async () => {
@@ -87,7 +90,7 @@ function CreateAccount({ sites, pureftpd, onClose, onCreated }: { sites: Site[];
           <Button variant="secondary" onClick={onClose}>
             {t('Cancel')}
           </Button>
-          <Button loading={busy} disabled={!f.site_id || f.username.length < 3 || (!f.sftp && !f.ftp)} onClick={submit}>
+          <Button loading={busy} disabled={!f.site_id || f.username.length < 3 || (!f.sftp && !f.ftp) || Object.values(errs).some(Boolean)} onClick={submit}>
             {t('Create')}
           </Button>
         </>
@@ -104,11 +107,11 @@ function CreateAccount({ sites, pureftpd, onClose, onCreated }: { sites: Site[];
             ))}
           </Select>
         </Field>
-        <Field label={t('Username')} htmlFor="ftp-user" hint={t('3-32 lowercase letters, digits or _; must start with a letter.')}>
-          <Input id="ftp-user" autoComplete="off" maxLength={32} className="font-mono" value={f.username} onChange={(e) => setF({ ...f, username: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '') })} />
+        <Field label={t('Username')} htmlFor="ftp-user" error={touched.show('username', errs.username)} hint={t('3-32 lowercase letters, digits or _; must start with a letter.')}>
+          <Input id="ftp-user" onBlur={touched.blur('username')} autoComplete="off" maxLength={32} className="font-mono" value={f.username} onChange={(e) => setF({ ...f, username: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '') })} />
         </Field>
-        <Field label={t('Password')} htmlFor="ftp-pass" hint={t('Leave empty to generate a strong one.')}>
-          <Input id="ftp-pass" type="password" autoComplete="new-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} />
+        <Field label={t('Password')} htmlFor="ftp-pass" error={touched.show('password', errs.password)} hint={t('Leave empty to generate a strong one.')}>
+          <Input id="ftp-pass" onBlur={touched.blur('password')} type="password" autoComplete="new-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} />
         </Field>
         <fieldset className="space-y-2">
           <legend className="mb-1 text-[13px] font-medium">{t('Protocols')}</legend>

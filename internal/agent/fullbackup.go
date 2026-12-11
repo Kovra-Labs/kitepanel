@@ -226,7 +226,10 @@ func (e *Executor) FullBackup(ctx context.Context, j spec.FullBackupJob) (json.R
 	if j.Keep > 0 {
 		e.pruneBackups(dir, spec.FullBackupName, j.Keep)
 	}
-	out, _ := json.Marshal(map[string]any{"file": name, "size": size, "warnings": m.Warnings})
+	if err := e.uploadOffsite(ctx, j.Remote, "full", spec.FullBackupName, final); err != nil {
+		return nil, offsiteErr(err)
+	}
+	out, _ := json.Marshal(map[string]any{"file": name, "size": size, "warnings": m.Warnings, "offsite": j.Remote != nil})
 	return out, nil
 }
 

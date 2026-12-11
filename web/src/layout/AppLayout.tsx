@@ -4,35 +4,10 @@ import { CleanMenu } from '../components/cleanup'
 import { DownloadsMenu } from '../components/downloads'
 import { useEffect, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router'
-import {
-  Activity,
-  Archive,
-  FolderUp,
-  ChevronsLeft,
-  Clock,
-  Database,
-  Globe,
-  Languages,
-  ChevronsRight,
-  LayoutDashboard,
-  LogOut,
-  Menu,
-  Monitor,
-  Moon,
-  Package,
-  ScrollText,
-  Settings,
-  SquareTerminal,
-  Sun,
-  UserCircle,
-  Users,
-  X,
-  FolderOpen,
-  Container,
-  ShieldCheck,
-  ShieldHalf,
-} from 'lucide-react'
+import { ChevronsLeft, ChevronsRight, Languages, LogOut, Menu, Monitor, Moon, Sun, UserCircle, X } from 'lucide-react'
 import { useAuth } from '../lib/auth'
+import { navGroups } from './nav'
+import { CommandPalette } from '../components/commandpalette'
 import { languages, useI18n, useT } from '../lib/i18n'
 import { useApi } from '../lib/hooks'
 import { useBranding } from '../lib/branding'
@@ -46,41 +21,6 @@ export function Logo({ className }: { className?: string }) {
   const t = useT()
   return <span className={cx('kp-logo inline-block shrink-0', className)} role="img" aria-label={t('KitePanel logo')} />
 }
-
-type NavItem = { to: string; label: string; icon: typeof Globe; end?: boolean; perm?: string }
-
-const navGroups: { label?: string; items: NavItem[] }[] = [
-  {
-    items: [
-      { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
-      { to: '/websites', label: 'Websites', icon: Globe },
-      { to: '/databases', label: 'Databases', icon: Database },
-      { to: '/ftp', label: 'FTP', icon: FolderUp },
-      { to: '/cron', label: 'Cron', icon: Clock },
-      { to: '/files', label: 'Files', icon: FolderOpen, perm: 'files' },
-    ],
-  },
-  {
-    label: 'Server',
-    items: [
-      { to: '/apps', label: 'App Store', icon: Package },
-      { to: '/backups', label: 'Backups', icon: Archive, perm: 'backups.manage' },
-      { to: '/docker', label: 'Docker', icon: Container, perm: 'docker.manage' },
-      { to: '/waf', label: 'WAF', icon: ShieldHalf, perm: 'waf.manage' },
-      { to: '/security', label: 'Security', icon: ShieldCheck, perm: 'security.manage' },
-      { to: '/terminal', label: 'Terminal', icon: SquareTerminal, perm: 'terminal' },
-      { to: '/jobs', label: 'Activity', icon: Activity },
-      { to: '/logs', label: 'Logs', icon: ScrollText },
-    ],
-  },
-  {
-    label: 'Panel',
-    items: [
-      { to: '/users', label: 'Users', icon: Users, perm: 'users.manage' },
-      { to: '/settings', label: 'Settings', icon: Settings, perm: 'settings.manage' },
-    ],
-  },
-]
 
 function Sidebar({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: () => void }) {
   const { can } = useAuth()
@@ -201,6 +141,10 @@ function UserMenu() {
           >
             <UserCircle className="size-4 text-muted" /> {t('Profile & security')}
           </button>
+          <div className="flex items-center justify-between gap-2 px-3 py-1.5 sm:hidden">
+            <span className="text-[13px]">{t('Theme')}</span>
+            <ThemeMenu />
+          </div>
           <div className="my-1 border-t border-border" role="none" />
           <div className="flex items-center gap-2 px-3 pt-1 pb-0.5 text-[11px] font-semibold tracking-wide text-subtle uppercase" role="none">
             <Languages className="size-3.5" aria-hidden /> {t('Language')}
@@ -307,7 +251,7 @@ export function AppLayout() {
         </div>
       )}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center gap-3 border-b border-border bg-surface/85 px-4 backdrop-blur lg:px-6">
+        <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center gap-1.5 border-b border-border bg-surface/85 px-3 backdrop-blur sm:gap-3 sm:px-4 lg:px-6">
           <div className="lg:hidden">
             <IconButton label={t('Open menu')} onClick={() => setMobile(true)}>
               <Menu className="size-5" />
@@ -318,13 +262,16 @@ export function AppLayout() {
               {collapsed ? <ChevronsRight className="size-5" /> : <ChevronsLeft className="size-5" />}
             </IconButton>
           </div>
+          <CommandPalette />
           <div className="flex-1" />
           <LiveIndicator />
           <UpdateMenu />
           <DownloadsMenu />
           <RepairMenu />
           <CleanMenu />
-          <ThemeMenu />
+          <div className="hidden sm:block">
+            <ThemeMenu />
+          </div>
           <UserMenu />
         </header>
         <main id="main" className="relative flex flex-1 flex-col overflow-y-auto">

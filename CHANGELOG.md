@@ -9,6 +9,45 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.24.0] - 2026-12-11
+
+### Added
+- Monitoring page with alerts: CPU, memory, disk and load above a threshold for a chosen time, stopped services, an offline server agent, certificates close to expiry, failed backups, sign-ins from a new IP, repeated failed sign-ins, WAF attack spikes and new KitePanel versions. Alerts resolve themselves when the problem goes away; repeats are throttled.
+- Notifications by email (SMTP), Telegram and webhook, with a test button. Secrets are stored encrypted and never shown again.
+- Uptime checks per website (status code and optional keyword, every 1 to 60 minutes) with 24-hour history, and a health card on the Dashboard.
+- Process list (CPU, memory, user, command line with secrets masked) with stop and kill for processes that are safe to stop.
+- Sessions on the Profile page: see where you are signed in and sign out one device or all others.
+- Two-factor recovery codes, shown once, each usable once. Owners can require two-factor authentication for admins or for everyone, and set an idle time after which sessions end.
+- Identity confirmation (password and 2FA code) before sensitive actions when the last one is older than 10 minutes.
+- Website "Access & redirects" tab (with PHP settings for PHP websites): redirects (301/302/307/308, optionally with everything below a path), password protection for the whole website or one folder, maintenance mode with allowed IP addresses, and PHP memory limit, execution time, input vars, workers, blocking shell functions, showing errors and OPcache.
+- Git deploy tab: pull a website from a Git repository over https, or over ssh with a deploy key made for that website; run a command after each pull (for example composer install); deploy on every push with a webhook. App websites restart after a deploy.
+- Off-site backups: copy every new website, database and full server backup to S3-compatible storage (Amazon S3, Cloudflare R2, Backblaze B2, Wasabi, MinIO), encrypted with your passphrase, keep the newest copies, list them and download one back to the server to restore it. `kite-agent decrypt-backup` decrypts a copy without the panel.
+- PHP extensions can be added or removed after PHP is installed (App Store → Manage → Extensions).
+- Wildcard certificates through Linode, DNSimple and NS1 DNS.
+- Quick search (Ctrl+K, ⌘K or /): jump to any page or website from the keyboard.
+- Breadcrumbs on website pages, and the open website tab is kept in the address, so reloading or sharing the link opens the same tab.
+- Forms check websites, aliases, database and FTP names, passwords, usernames and email addresses while you fill them in, before anything is sent.
+
+### Changed
+- README and SECURITY now say correctly that database passwords are stored encrypted so they can be shown again (the case since 0.8.0).
+- The logo is bundled with the app instead of served from the public folder.
+- Dependencies updated (golang.org/x/crypto 0.61.0, golang.org/x/sys 0.51.0, Vite, React Router, CodeMirror, Lucide).
+- The panel sends its scripts and styles compressed with Brotli or gzip, prepared when the panel is built: the main script is about 120 KB instead of 450 KB.
+- Lists that open something on click (websites, users, cron jobs, files, jobs and others) work with the keyboard: Tab to a row, Enter to open it, arrow keys to move.
+- Sections show grey placeholder lines while loading instead of a spinner, so the page does not jump.
+- Large source files are split by topic, and new tests cover the encryption helpers, configuration, protocol and the web app (Vitest). Each change is checked automatically on GitHub (tests with the race detector, vulnerability scans with govulncheck and npm audit), and Dependabot proposes dependency updates.
+
+### Fixed
+- After a session expired, the login page in Indonesian did not explain that you need to sign in again.
+- On phones the account button was pushed past the edge of the top bar. The theme switch now sits in the account menu on small screens.
+- On phones and tablets the website list scrolled sideways inside its table. It is now a list of cards there, like the other lists.
+
+### Security
+- The panel's systemd unit is hardened further: no capabilities except binding low ports, hidden processes of other users, no writable and executable memory, system call and address family filters.
+- Signing out, changing the password or ending a session now also closes that session's live connections and open terminals.
+- Wrong two-factor codes end a half-finished sign-in after 5 tries, and changing the password is rate limited.
+- The client IP behind a reverse proxy is taken from the last X-Forwarded-For entry, so it cannot be spoofed by the visitor.
+
 ## [0.23.1] - 2026-12-11
 
 ### Changed

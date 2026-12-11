@@ -24,7 +24,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setCsrf(m.csrf)
       setMe(m)
       applyThemeMode(m.user.theme)
-      realtime.start()
+      if (m.must_setup_2fa) realtime.stop()
+      else realtime.start()
       return m
     } catch {
       setMe(null)

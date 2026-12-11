@@ -63,6 +63,7 @@ func RenderVhost(s spec.Site, p SitePaths, withSSL bool) string {
 	b.WriteString(managedHeader)
 	fmt.Fprintf(&b, "# Site %s: %s (%s)\n", s.ID, s.Domain, s.Type)
 	names := strings.Join(s.Names(), " ")
+	extrasMaps(&b, s)
 
 	acme := fmt.Sprintf("    location ^~ /.well-known/acme-challenge/ {\n        root %s;\n        default_type text/plain;\n    }\n", p.ACME)
 
@@ -100,6 +101,7 @@ func siteBody(b *strings.Builder, s spec.Site, p SitePaths, acme string) {
 	fmt.Fprintf(b, "    client_max_body_size %dm;\n", s.UploadMB)
 	b.WriteString(acme)
 	pages := errorPages(b, s, p)
+	extrasServer(b, s, p, pages)
 	if !s.Enabled {
 		if pages {
 			b.WriteString("    location / {\n        return 503;\n    }\n")
@@ -108,6 +110,7 @@ func siteBody(b *strings.Builder, s spec.Site, p SitePaths, acme string) {
 		}
 		return
 	}
+	redirects(b, s)
 	b.WriteString("    location ~ /\\.(?!well-known) {\n        deny all;\n    }\n")
 	switch s.Type {
 	case "proxy", "node", "python", "go", "compose":
@@ -142,9 +145,9 @@ func siteBody(b *strings.Builder, s spec.Site, p SitePaths, acme string) {
         include fastcgi_params;
         fastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name;
         fastcgi_param DOCUMENT_ROOT $realpath_root;
-        fastcgi_read_timeout 300s;
+        fastcgi_read_timeout %ds;
     }
-`, p.FPMSock)
+`, p.FPMSock, fastcgiTimeout(s))
 	}
 }
 
@@ -167,7 +170,7 @@ listen.owner = %[4]s
 listen.group = %[4]s
 listen.mode = 0660
 pm = ondemand
-pm.max_children = 10
+pm.max_children = %[9]d
 pm.process_idle_timeout = 30s
 pm.max_requests = 500
 chdir = /
@@ -179,7 +182,7 @@ php_admin_value[upload_max_filesize] = %[6]dM
 php_admin_value[post_max_size] = %[6]dM
 php_admin_value[error_log] = %[7]s/logs/php-error.log
 php_admin_flag[log_errors] = on
-`, s.Domain, user, p.FPMSock, nginxUser, p.Base, s.UploadMB, p.Data, extraBasedir(p))
+`, s.Domain, user, p.FPMSock, nginxUser, p.Base, s.UploadMB, p.Data, extraBasedir(p), phpMaxChildren(s)) + phpOverrides(s)
 }
 
 // PlaceholderPage is the page a new app website's sample app serves.

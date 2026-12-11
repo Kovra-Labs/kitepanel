@@ -46,3 +46,12 @@ export function usePollWhile(busy: boolean, reload: () => void, ms = 4000) {
     return () => clearInterval(id)
   }, [busy, reload, ms])
 }
+
+/** Shows a field's error only once the user has left the field, not while typing. */
+export function useTouched() {
+  const [left, setLeft] = useState<ReadonlySet<string>>(new Set())
+  return {
+    show: (key: string, error: string) => (left.has(key) ? error : ''),
+    blur: (key: string) => () => setLeft((s) => (s.has(key) ? s : new Set(s).add(key))),
+  }
+}

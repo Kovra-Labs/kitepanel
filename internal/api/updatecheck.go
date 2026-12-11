@@ -40,6 +40,7 @@ func (s *Server) latestRelease(ctx context.Context, force bool) (*updater.Releas
 	if err == nil && s.updater.Newer(rel.Version) && c.announced != rel.Version {
 		c.announced = rel.Version
 		s.hub.Broadcast(hub.Event{Type: "update.available", AdminOnly: true, Data: s.updateInfo(rel)})
+		go s.noteUpdate(context.WithoutCancel(ctx), rel.Version)
 	}
 	return rel, err
 }

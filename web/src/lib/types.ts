@@ -18,6 +18,19 @@ export interface Me {
   user: User
   permissions: string[]
   csrf: string
+  must_setup_2fa: boolean
+  recovery_codes_left: number
+  session_id: string
+}
+
+export interface SessionInfo {
+  id: string
+  ip: string
+  user_agent: string
+  created_at: number
+  last_seen_at: number
+  expires_at: number
+  current: boolean
 }
 
 export interface Metrics {
@@ -219,4 +232,118 @@ export interface AppStatus {
   /** Compose websites: their containers. */
   running?: number
   containers?: { Name: string; Service: string; State: string; Status: string; Image: string }[]
+}
+
+export type AlertLevel = 'info' | 'warning' | 'critical'
+
+export interface PanelAlert {
+  id: string
+  rule: string
+  key: string
+  level: AlertLevel
+  title: string
+  message: string
+  site_id: string | null
+  status: 'firing' | 'resolved' | 'event'
+  created_at: number
+  resolved_at: number | null
+}
+
+export interface UptimeCheck {
+  id: string
+  site_id: string
+  domain: string
+  path: string
+  https: boolean
+  expect_status: number
+  keyword: string
+  interval_sec: number
+  enabled: boolean
+  up: boolean | null
+  last_code: number
+  last_ms: number
+  last_error: string
+  last_checked_at: number | null
+  created_at: number
+  uptime_24h: number | null
+}
+
+export interface UptimePoint {
+  ts: number
+  up: boolean
+  code: number
+  ms: number
+}
+
+export type ChannelKind = 'email' | 'telegram' | 'webhook'
+
+export interface NotifyChannel {
+  id: string
+  name: string
+  kind: ChannelKind
+  enabled: boolean
+  last_error: string
+  last_sent_at: number | null
+  created_at: number
+  config: Record<string, string | number | boolean>
+}
+
+export interface Threshold {
+  on: boolean
+  value: number
+  minutes: number
+}
+
+export interface AlertRules {
+  cpu: Threshold
+  memory: Threshold
+  disk: Threshold
+  load: Threshold
+  service: boolean
+  agent: boolean
+  ssl_days: number
+  uptime: boolean
+  backup: boolean
+  login_new_ip: boolean
+  login_failed: number
+  waf_spike: number
+  update: boolean
+  repeat: number
+}
+
+export interface ProcInfo {
+  pid: number
+  ppid: number
+  user: string
+  name: string
+  command: string
+  state: string
+  cpu: number
+  mem_rss: number
+  mem_pct: number
+  threads: number
+  start: number
+  kernel: boolean
+}
+
+export interface MonitorSummary {
+  alerts: PanelAlert[]
+  alerts_total: number
+  certs: { site_id: string; domain: string; expires_at: number }[]
+  uptime: { up: number; down: number; total: number }
+}
+
+export interface SiteExtras {
+  redirects: { from: string; to: string; code: number; prefix: boolean }[]
+  protect: { enabled: boolean; path: string; users: { name: string; password?: string }[] }
+  maintenance: { enabled: boolean; allow_ips: string[] }
+  php: {
+    memory_mb: number
+    max_execution: number
+    max_input_vars: number
+    display_errors: boolean
+    disable_exec: boolean
+    max_children: number
+    opcache_disable: boolean
+  }
 }

@@ -18,6 +18,7 @@ export default function Login() {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
+  const [useRecovery, setUseRecovery] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [captcha, setCaptcha] = useState<{ id: string; image: string } | null>(null)
@@ -56,7 +57,8 @@ export default function Login() {
       setError(errorMessage(err))
       if (step === 'password' && err instanceof ApiError && err.data?.captcha) await loadCaptcha()
       else if (step === 'password') setCaptcha(null)
-      if (step === 'mfa' && String(errorMessage(err)).includes('log in again')) setStep('password')
+      // Too many wrong codes end the sign-in (checked on the untranslated message).
+      if (step === 'mfa' && err instanceof ApiError && err.message === 'session expired, log in again') setStep('password')
     } finally {
       setBusy(false)
     }
@@ -102,22 +104,50 @@ export default function Login() {
               )}
             </>
           ) : (
-            <Field label={t('Authentication code')} htmlFor="code" hint={t('Enter the 6-digit code from your authenticator app.')}>
-              <Input
-                id="code"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                pattern="[0-9]{6}"
-                maxLength={6}
-                autoFocus
-                required
-                value={code}
-                onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
-                className="text-center font-mono text-lg tracking-[0.4em]"
-              />
-            </Field>
+            <div className="space-y-2">
+              {useRecovery ? (
+                <Field label={t('Recovery code')} htmlFor="code" hint={t('One of the codes you saved when you turned on 2FA. Each works once.')}>
+                  <Input
+                    id="code"
+                    autoComplete="off"
+                    maxLength={11}
+                    autoFocus
+                    required
+                    value={code}
+                    onChange={(e) => setCode(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
+                    placeholder="xxxxx-xxxxx"
+                    className="text-center font-mono text-lg tracking-[0.2em]"
+                  />
+                </Field>
+              ) : (
+                <Field label={t('Authentication code')} htmlFor="code" hint={t('Enter the 6-digit code from your authenticator app.')}>
+                  <Input
+                    id="code"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    pattern="[0-9]{6}"
+                    maxLength={6}
+                    autoFocus
+                    required
+                    value={code}
+                    onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
+                    className="text-center font-mono text-lg tracking-[0.4em]"
+                  />
+                </Field>
+              )}
+              <button
+                type="button"
+                className="text-[13px] text-primary-text hover:underline"
+                onClick={() => {
+                  setUseRecovery(!useRecovery)
+                  setCode('')
+                }}
+              >
+                {useRecovery ? t('Use the authenticator app') : t('Lost your device? Use a recovery code')}
+              </button>
+            </div>
           )}
-          <Button type="submit" className="w-full" loading={busy} disabled={step === 'password' ? !username || !password || (!!captcha && captchaCode.length !== 5) : code.length !== 6}>
+          <Button type="submit" className="w-full" loading={busy} disabled={step === 'password' ? !username || !password || (!!captcha && captchaCode.length !== 5) : useRecovery ? code.replace(/-/g, '').length !== 10 : code.length !== 6}>
             {t(step === 'password' ? 'Sign in' : 'Verify')}
           </Button>
         </form>

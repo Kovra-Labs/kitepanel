@@ -68,6 +68,10 @@ func NewRPC(dryRun bool) *RPC {
 	r.handlers[protocol.ReqSiteTraffic] = r.siteTraffic
 	r.handlers[protocol.ReqBackupList] = r.backupList
 	r.handlers[protocol.ReqBackupDelete] = r.backupDelete
+	r.handlers[protocol.ReqOffsiteTest] = r.offsiteTest
+	r.handlers[protocol.ReqAppOptions] = r.appOptions
+	r.handlers[protocol.ReqDeployKey] = r.deployKey
+	r.handlers[protocol.ReqOffsiteList] = r.offsiteList
 	r.handlers[protocol.ReqBackupUpload] = r.backupUpload
 	r.handlers[protocol.ReqWAFStats] = r.wafStats
 	r.handlers[protocol.ReqWAFEvents] = r.wafEvents
@@ -77,6 +81,8 @@ func NewRPC(dryRun bool) *RPC {
 	if !dryRun {
 		startWAFWatcher(context.Background())
 	}
+	r.handlers[protocol.ReqProcesses] = r.processes
+	r.handlers[protocol.ReqProcessKill] = r.processKill
 	r.handlers[protocol.ReqSecurityOverview] = r.security(securityOverview)
 	r.handlers[protocol.ReqSecurityBan] = r.security(f2bBan("banip"))
 	r.handlers[protocol.ReqSecurityUnban] = r.security(f2bBan("unbanip"))

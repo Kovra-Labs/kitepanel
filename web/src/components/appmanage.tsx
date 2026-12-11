@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { ArrowLeft, FileCode2, Play, RefreshCw, RotateCcw, RotateCw, SlidersHorizontal, Square, Trash2 } from 'lucide-react'
+import { ArrowLeft, FileCode2, Package, Play, RefreshCw, RotateCcw, RotateCw, SlidersHorizontal, Square, Trash2 } from 'lucide-react'
 import { api, errorMessage } from '../lib/api'
 import type { AppConfig, Catalog, CatalogApp, InstalledApp, Server } from '../lib/types'
-import { Alert, Badge, Button, CodeArea, cx, Field, Input, Loading, Modal, Select, useConfirmDiscard, useToast } from './ui'
+import { Alert, Badge, Button, Checkbox, CodeArea, cx, Field, Input, Loading, Modal, Select, useConfirmDiscard, useToast } from './ui'
 import { tt, useT } from '../lib/i18n'
 
 function ServiceBadge({ status }: { status?: string }) {
@@ -10,6 +10,76 @@ function ServiceBadge({ status }: { status?: string }) {
   if (!status) return null
   const tone = status === 'active' ? 'ok' : status === 'failed' ? 'danger' : 'neutral'
   return <Badge tone={tone}>{status === 'active' ? t('Running') : status === 'inactive' ? t('Stopped') : status}</Badge>
+}
+
+interface AppOptionState {
+  id: string
+  name: string
+  installed: boolean
+  default: boolean
+}
+
+/** Installs or removes optional packages (PHP extensions) of one installed version. */
+function OptionsForm({ app, version, onBack, onJob }: { app: CatalogApp; version: string; onBack: () => void; onJob: (id: string) => void }) {
+  const t = useT()
+  const [opts, setOpts] = useState<AppOptionState[] | null>(null)
+  const [want, setWant] = useState<Record<string, boolean>>({})
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    api
+      .get<AppOptionState[]>(`/apps/${app.id}/${version}/options`)
+      .then((o) => {
+        setOpts(o)
+        setWant(Object.fromEntries(o.map((x) => [x.id, x.installed])))
+      })
+      .catch((e) => setError(errorMessage(e)))
+  }, [app.id, version])
+
+  const install = opts?.filter((o) => want[o.id] && !o.installed).map((o) => o.id) ?? []
+  const remove = opts?.filter((o) => !want[o.id] && o.installed).map((o) => o.id) ?? []
+  const save = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      const j = await api.put<{ id: string }>(`/apps/${app.id}/${version}/options`, { install, remove })
+      onJob(j.id)
+    } catch (e) {
+      setError(errorMessage(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      <Button variant="ghost" size="sm" icon={<ArrowLeft className="size-4" />} onClick={onBack}>
+        {t('Back')}
+      </Button>
+      <p className="text-[13px] text-muted">{t('Choose the extensions of {name} {version}. The PHP service restarts after the change.', { name: app.name, version })}</p>
+      {error && <Alert>{error}</Alert>}
+      {!opts && !error && <Loading />}
+      {opts && (
+        <div className="grid gap-1 sm:grid-cols-2">
+          {opts.map((o) => (
+            <Checkbox
+              key={o.id}
+              label={o.name}
+              description={o.installed ? t('Installed') : undefined}
+              checked={!!want[o.id]}
+              onChange={(e) => setWant({ ...want, [o.id]: e.target.checked })}
+            />
+          ))}
+        </div>
+      )}
+      {remove.length > 0 && <Alert tone="warn">{t('Websites that use a removed extension may stop working.')}</Alert>}
+      <div className="flex justify-end">
+        <Button loading={busy} disabled={install.length + remove.length === 0} onClick={save}>
+          {t('Apply changes')}
+        </Button>
+      </div>
+    </div>
+  )
 }
 
 function ConfigForm({ app, version, onBack, onJob }: { app: CatalogApp; version: string; onBack: () => void; onJob: (id: string) => void }) {
@@ -232,6 +302,7 @@ export function ManageModal({ app, server, catalog, onClose, onJob }: { app: Cat
   const toast = useToast()
   const [configuring, setConfiguring] = useState<string | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
+  const [extending, setExtending] = useState<string | null>(null)
   const [pending, setPending] = useState<Pending>(null)
   const [busy, setBusy] = useState('')
   const installed = server.apps.filter((a) => a.id === app.id)
@@ -253,7 +324,17 @@ export function ManageModal({ app, server, catalog, onClose, onJob }: { app: Cat
 
   return (
     <Modal open onClose={onClose} title={t('Manage {name}', { name: app.name })} description={app.source} size="lg">
-      {editing ? (
+      {extending ? (
+        <OptionsForm
+          app={app}
+          version={extending}
+          onBack={() => setExtending(null)}
+          onJob={(id) => {
+            onClose()
+            onJob(id)
+          }}
+        />
+      ) : editing ? (
         <ConfigFiles
           app={app}
           version={editing}
@@ -288,6 +369,11 @@ export function ManageModal({ app, server, catalog, onClose, onJob }: { app: Cat
                   {up[a.version]?.eol && <Badge tone="danger">{t('End of life')}</Badge>}
                 </div>
                 <div className="flex flex-wrap gap-2">
+                  {app.options && app.options.length > 0 && (
+                    <Button size="sm" variant="secondary" icon={<Package className="size-3.5" />} onClick={() => setExtending(a.version)}>
+                      {t('Extensions')}
+                    </Button>
+                  )}
                   {app.config && (
                     <Button size="sm" variant="secondary" icon={<SlidersHorizontal className="size-3.5" />} onClick={() => setConfiguring(a.version)}>
                       {t('Configure')}

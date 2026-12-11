@@ -65,3 +65,12 @@ func VerifyTOTPStep(secret, code string) (int64, bool) {
 	}
 	return matched, ok
 }
+
+// TOTPCode returns the code for a time (tests and tooling).
+func TOTPCode(secret string, at time.Time) string {
+	key, err := b32.DecodeString(strings.ToUpper(secret))
+	if err != nil {
+		return ""
+	}
+	return totpAt(key, uint64(at.Unix()/30))
+}

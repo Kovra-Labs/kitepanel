@@ -13,6 +13,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/kitepanel/kitepanel/internal/hub"
 	"github.com/kitepanel/kitepanel/internal/protocol"
 	"github.com/kitepanel/kitepanel/internal/spec"
 	"github.com/kitepanel/kitepanel/internal/store"
@@ -464,6 +465,11 @@ func (s *Server) terminalWS(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
+	// Signing out, revoking the session or disabling the user closes the shell.
+	sessHash, _ := r.Context().Value(ctxSessionHash).(string)
+	watch := &hub.Client{UserID: userFrom(r.Context()).ID, Session: sessHash, Silent: true, Close: cancel}
+	s.hub.AddClient(watch)
+	defer s.hub.RemoveClient(watch)
 	activity := make(chan struct{}, 1)
 	go func() {
 		defer cancel()

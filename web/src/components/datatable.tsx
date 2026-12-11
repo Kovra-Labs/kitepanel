@@ -1,5 +1,5 @@
-import type { HTMLAttributes, MouseEvent, ReactNode } from 'react'
-import { Button, cx, Spinner } from './ui'
+import type { HTMLAttributes, KeyboardEvent, MouseEvent, ReactNode } from 'react'
+import { Button, cx, Skeleton } from './ui'
 import { tn, tt, useT } from '../lib/i18n'
 
 export interface Column<T> {
@@ -30,9 +30,28 @@ export function onRowClick(fn: () => void) {
   }
 }
 
-/** Props that make a plain <tr> open something, like the rows in Files. */
+/** Keyboard for an openable row: Enter or Space opens it, arrow keys move to the next row. */
+export function onRowKey(fn: () => void) {
+  return (e: KeyboardEvent<HTMLElement>) => {
+    if (e.target !== e.currentTarget) return // keys inside a control stay with the control
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault()
+      fn()
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      const next = e.key === 'ArrowDown' ? e.currentTarget.nextElementSibling : e.currentTarget.previousElementSibling
+      if (next instanceof HTMLElement && next.tabIndex >= 0) {
+        e.preventDefault()
+        next.focus()
+      }
+    }
+  }
+}
+
+const openable = 'cursor-pointer focus-visible:bg-surface-2/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary'
+
+/** Props that make a plain <tr> open something, by mouse or keyboard. */
 export function rowProps(fn?: () => void) {
-  return fn ? { className: 'cursor-pointer', onClick: onRowClick(fn) } : {}
+  return fn ? { className: openable, tabIndex: 0, onClick: onRowClick(fn), onKeyDown: onRowKey(fn) } : {}
 }
 
 /**
@@ -62,8 +81,15 @@ export function DataTable<T>({
   const t = useT()
   if (loading && rows.length === 0) {
     return (
-      <div className="flex h-32 items-center justify-center">
-        <Spinner />
+      <div role="status" className="divide-y divide-border">
+        <span className="sr-only">{t('Loading')}</span>
+        {Array.from({ length: 4 }, (_, i) => (
+          <div key={i} className="flex items-center gap-4 px-5 py-3.5">
+            <Skeleton className="h-4 w-1/3" />
+            <Skeleton className="h-4 flex-1" />
+            <Skeleton className="hidden h-4 w-20 md:block" />
+          </div>
+        ))}
       </div>
     )
   }
@@ -71,8 +97,7 @@ export function DataTable<T>({
   const primary = columns.find((c) => c.primary) ?? columns[0]
   const actions = columns.find((c) => c.key === 'actions')
   const rest = columns.filter((c) => c !== primary && c !== actions && !c.hideMobile)
-  const clickable = rowOpen ? 'cursor-pointer' : ''
-  const rowClick = rowOpen ? (r: T) => onRowClick(() => rowOpen(r)) : undefined
+  const open = (r: T) => (rowOpen ? rowProps(() => rowOpen(r)) : {})
   // Wide tables switch to cards up to lg so actions never hide behind a scroll on tablets.
   const wide = columns.length >= 6
   return (
@@ -91,7 +116,7 @@ export function DataTable<T>({
           </thead>
           <tbody>
             {rows.map((r, i) => (
-              <tr key={rowKey(r, i)} {...rowAttrs?.(r)} className={cx('border-t border-border hover:bg-surface-2/60', clickable, rowAttrs?.(r).className)} onClick={rowClick?.(r)}>
+              <tr key={rowKey(r, i)} {...rowAttrs?.(r)} {...open(r)} className={cx('border-t border-border hover:bg-surface-2/60', open(r).className, rowAttrs?.(r).className)}>
                 {columns.map((c) => (
                   <td key={c.key} className={cx('px-5 align-middle', dense ? 'py-2' : 'py-3', c.align === 'right' && 'text-right', c.className ?? 'whitespace-nowrap')}>
                     {c.cell(r)}
@@ -104,7 +129,7 @@ export function DataTable<T>({
       </div>
       <ul className={cx('divide-y divide-border', wide ? 'lg:hidden' : 'md:hidden')}>
         {rows.map((r, i) => (
-          <li key={rowKey(r, i)} {...rowAttrs?.(r)} className={cx('px-4 py-3', clickable, rowAttrs?.(r).className)} onClick={rowClick?.(r)}>
+          <li key={rowKey(r, i)} {...rowAttrs?.(r)} {...open(r)} className={cx('px-4 py-3', open(r).className, rowAttrs?.(r).className)}>
             <div className="min-w-0 text-sm font-medium break-words">{primary.cell(r)}</div>
             {rest.length > 0 && (
               <dl className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[13px]">

@@ -101,6 +101,7 @@ If UFW is active on the server, the installer opens the panel port for you.
 
 1. Open **Profile** and choose **Change password**.
 2. On the same page, turn on **Two-factor authentication** (an app such as Google Authenticator or Aegis).
+   Save the **recovery codes** it shows: each one signs you in once if you lose your phone.
 3. Delete the file with the first login details:
 
    ```bash
@@ -160,18 +161,21 @@ It prints a new random password.
 - **Dashboard**: live CPU, memory, disk, load, network and disk I/O (updated every 2 seconds), 30-day history and a getting-started checklist.
 - **Websites** (Nginx): PHP (generic, WordPress and Laravel presets), static HTML, or a reverse proxy to a local app (WebSockets supported). Each website gets its own Linux user, its own PHP-FPM pool with `open_basedir`, a `/www/wwwroot/<domain>` folder and its own logs. Every config is tested (`nginx -t`, `php-fpm -t`) and undone if the test fails.
 - **Per-website Nginx settings**: document root, error pages (built-in, your own HTML per status code, or off) and an Nginx config editor for admins, tested and undone on error.
-- **SSL**: free Let's Encrypt certificates, automatic renewal, force HTTPS and HSTS. Wildcard certificates through DNS (Cloudflare, DigitalOcean).
-- **Databases**: MariaDB/MySQL and PostgreSQL, each with its own local user. Passwords are shown once and never stored by the panel. phpMyAdmin and pgAdmin open in one click, on a separate HTTPS port under a secret path.
+- **SSL**: free Let's Encrypt certificates, automatic renewal, force HTTPS and HSTS. Wildcard certificates through DNS (Cloudflare, DigitalOcean, Linode, DNSimple, NS1).
+- **Access & redirects** per website: 301/302/307/308 redirects, password protection for the whole website or one folder, a maintenance mode with allowed IP addresses, and PHP settings (memory, execution time, workers, blocking shell functions).
+- **Git deploy**: pull a website from GitHub, GitLab, Gitea or any Git host (https, or ssh with a per-website deploy key), run a command after each pull, and deploy on every push with a webhook.
+- **Databases**: MariaDB/MySQL and PostgreSQL, each with its own local user. Passwords are stored encrypted, so they can be shown again after you confirm your password. phpMyAdmin and pgAdmin open in one click, on a separate HTTPS port under a secret path.
 - **Apps**: Node.js, Python and Go apps run as systemd services (own Linux user, hardened unit) behind Nginx, with encrypted environment variables, a build command and app logs.
 - **Files**: file manager and editor with large uploads and downloads, permissions, zip and tar.gz. Admins see the whole server; developers see only their websites.
 - **FTP / SFTP accounts** per website (SFTP through OpenSSH, FTP/FTPS through Pure-FTPd), locked to the website folder.
 - **Cron jobs**: website jobs run as the website user, system jobs as root; run now and see each job's log.
-- **Backups** of websites, databases, the panel or the **whole server**, on demand or daily/weekly with automatic clean-up of old backups. Download and restore all or part of a backup.
+- **Backups** of websites, databases, the panel or the **whole server**, on demand or daily/weekly with automatic clean-up of old backups. Download and restore all or part of a backup. **Off-site copies** to any S3-compatible storage (Amazon S3, Cloudflare R2, Backblaze B2, Wasabi, MinIO), encrypted with your passphrase, and downloaded back in one click.
+- **Monitoring & alerts**: alerts for CPU, memory, disk and load, stopped services, an offline agent, expiring certificates, failed backups, sign-ins from a new IP, failed sign-ins, WAF attack spikes and new versions, sent by email, Telegram or webhook. Uptime checks per website with 24-hour history, and a process list with the option to stop a process.
 - **WAF** (built on Nginx, no extra modules): blocks SQL injection, XSS, path traversal, scanners and bad bots; custom rules, rate limits per IP, block/allow lists, country blocking, automatic bans, log-only mode, a traffic overview and an attack map.
 - **Security**: security score, UFW firewall rules, SSH hardening, Fail2ban, bans and open ports. The SSH and panel ports always stay reachable, so you cannot lock yourself out.
 - **Logs**: panel activity, website access/error/app/WAF logs, SSH logins, system logs and software logs, with filters and CSV export. A read-only **Logs API** (`/api/v1/logs/...`) with limited, IP-restricted, expiring API keys can feed monitoring tools.
 - **Docker**: containers, Compose projects (editor, up/down/pull), images, volumes and networks.
-- **App Store**: install, configure (upload limits, memory, timeouts, …), start/stop and update Nginx, Apache, OpenLiteSpeed, Caddy, PHP 8.0–8.6 side by side, MariaDB, MySQL, PostgreSQL, Redis, Memcached, Node.js, Python, Composer, phpMyAdmin, Docker, Supervisor, Fail2ban, UFW and Certbot.
+- **App Store**: install, configure (upload limits, memory, timeouts, …), add or remove PHP extensions, start/stop and update Nginx, Apache, OpenLiteSpeed, Caddy, PHP 8.0–8.6 side by side, MariaDB, MySQL, PostgreSQL, Redis, Memcached, Node.js, Python, Composer, phpMyAdmin, Docker, Supervisor, Fail2ban, UFW and Certbot.
 - **Config files**: edit nginx.conf, php.ini, my.cnf, postgresql.conf, redis.conf and more, with a backup, a test and automatic undo on error.
 - **Official sources only**: software comes from nginx.org, sury.org / Ondřej PPA, dlm.mariadb.com, repo.mysql.com, apt.postgresql.org, packages.redis.io, nodejs.org, download.docker.com and so on. Repository keys are pinned and downloads are checked with SHA-256.
 - **Automatic updates**: shows new versions and end-of-life dates; optional daily security/patch updates.
@@ -179,8 +183,9 @@ It prints a new random password.
 - **Clean up**: shows and frees disk space (package cache, old logs, temp files, Docker leftovers, old backups, …); only what you tick is deleted.
 - **Website statistics**: requests, visitors, bandwidth, errors, top pages and referrers per website.
 - **Terminal** in the browser for owners and admins, also inside a website's folder as the website user; recorded in the audit log and closed after 30 minutes without activity.
-- **Users and roles**: owner, admin, developer and viewer. Developers manage only the websites given to them; viewers can only look. Two-factor login and an audit log.
+- **Users and roles**: owner, admin, developer and viewer. Developers manage only the websites given to them; viewers can only look. Two-factor login with recovery codes (optionally required for admins or everyone), a list of your sessions with sign-out per device, identity confirmation before sensitive actions, and an audit log.
 - **Languages**: English and Bahasa Indonesia.
+- **Quick search**: press Ctrl+K (⌘K on a Mac) or / to jump to any page or website.
 - **Themes**: dark, light or system mode per user, and a theme colour of your choice.
 - **Login protection**: random port and secret URL path, a captcha after failed logins, login throttling, IP allow-list, CSRF protection and a strict Content Security Policy.
 
@@ -219,9 +224,12 @@ In dry-run mode the agent only prints the commands it would run, so nothing on y
 Other commands:
 
 ```bash
-make test    # go vet + go test + TypeScript check
+make test    # go vet + go test + TypeScript check + web tests (Vitest)
 make build   # bin/kitepanel + bin/kite-agent-linux-amd64 (frontend included)
 ```
+
+Every push and pull request runs the same checks on GitHub Actions (`.github/workflows/ci.yml`), plus
+the race detector, `govulncheck` and `npm audit`; Dependabot proposes dependency updates every week.
 
 ### Local test server (everything real)
 

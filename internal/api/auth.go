@@ -20,7 +20,11 @@ type ctxKey int
 const (
 	ctxUser ctxKey = iota
 	ctxSessionHash
+	ctxSession
 )
+
+// maxMFAAttempts ends a sign-in after this many wrong 2FA codes.
+const maxMFAAttempts = 5
 
 func userFrom(ctx context.Context) *store.User {
 	u, _ := ctx.Value(ctxUser).(*store.User)
@@ -59,12 +63,26 @@ func (s *Server) requireAuth(next http.Handler) http.Handler {
 			writeErr(w, 401, "authentication required")
 			return
 		}
+		seen := time.Unix(sess.LastSeenAt, 0)
+		if idle := s.idleLimit(); idle > 0 && time.Since(seen) > idle {
+			_ = s.store.DeleteSession(r.Context(), hash)
+			writeErr(w, 401, "authentication required")
+			return
+		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && !secure.Equal(r.Header.Get("X-CSRF-Token"), sess.CSRF) {
 			writeErr(w, 403, "invalid CSRF token")
 			return
 		}
+		if s.needs2FA(u) && !setupPaths[r.URL.Path] {
+			writeJSON(w, 403, map[string]any{"error": "turn on two-factor authentication to continue", "setup_2fa": true})
+			return
+		}
+		if time.Since(seen) > touchEvery {
+			_ = s.store.TouchSession(r.Context(), hash)
+		}
 		ctx := context.WithValue(r.Context(), ctxUser, u)
 		ctx = context.WithValue(ctx, ctxSessionHash, hash)
+		ctx = context.WithValue(ctx, ctxSession, sess)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
@@ -102,8 +120,11 @@ func (s *Server) newSession(w http.ResponseWriter, r *http.Request, u *store.Use
 	if mfaPending {
 		ttl = 5 * time.Minute
 	}
-	err := s.store.CreateSession(r.Context(), secure.Hash(token), store.Session{UserID: u.ID, CSRF: csrf, MFAPending: mfaPending,
-		ExpiresAt: time.Now().Add(ttl).Unix()}, s.clientIP(r), truncate(r.UserAgent(), 255))
+	ss := store.Session{UserID: u.ID, CSRF: csrf, MFAPending: mfaPending, ExpiresAt: time.Now().Add(ttl).Unix()}
+	if !mfaPending {
+		ss.ReauthAt = time.Now().Unix() // a fresh sign-in counts as a recent confirmation
+	}
+	err := s.store.CreateSession(r.Context(), secure.Hash(token), ss, s.clientIP(r), truncate(r.UserAgent(), 255))
 	if err != nil {
 		return "", err
 	}
@@ -160,6 +181,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		s.captchaIP.Fail(ip)
 		s.captchaUser.Fail(userKey)
 		s.store.Audit(r.Context(), nil, truncate(in.Username, 64), "auth.login_failed", "", ip)
+		s.noteLoginFailed(context.WithoutCancel(r.Context()))
 		writeJSON(w, 401, map[string]any{"error": "invalid username or password", "captcha": needCaptcha()})
 		return
 	}
@@ -199,6 +221,7 @@ func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, u *store.Us
 		return
 	}
 	_ = s.store.TouchLogin(r.Context(), u.ID)
+	s.noteLogin(context.WithoutCancel(r.Context()), u, s.clientIP(r)) // before this login is audited
 	s.store.Audit(r.Context(), &u.ID, u.Username, "auth.login", "", s.clientIP(r))
 	writeJSON(w, 200, map[string]any{"mfa": false})
 }
@@ -231,14 +254,25 @@ func (s *Server) verify2FA(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 401, "session expired, log in again")
 		return
 	}
-	secret, err := s.sealer.Open(u.TOTPSecret)
-	step, ok := auth.VerifyTOTPStep(secret, in.Code)
-	if err != nil || !ok || !s.useTOTPStep(u.ID, step) {
+	userKey := "u:" + strings.ToLower(u.Username)
+	if ok, _ := s.loginUser.Allowed(userKey); !ok {
+		writeErr(w, 429, "too many attempts")
+		return
+	}
+	if len(in.Code) > 32 || !s.checkSecondFactor(r, u, in.Code) {
 		s.loginIP.Fail(ip)
+		s.loginUser.Fail(userKey)
 		s.store.Audit(r.Context(), &u.ID, u.Username, "auth.2fa_failed", "", ip)
+		// Too many wrong codes end this sign-in: the password must be entered again.
+		if n, err := s.store.AddMFAAttempt(r.Context(), hash); err != nil || n >= maxMFAAttempts {
+			_ = s.store.DeleteSession(r.Context(), hash)
+			writeErr(w, 401, "session expired, log in again")
+			return
+		}
 		writeErr(w, 401, "invalid code")
 		return
 	}
+	s.loginUser.Reset(userKey)
 	_ = s.store.DeleteSession(r.Context(), hash)
 	s.loginIP.Reset(ip)
 	s.finishLogin(w, r, u)
@@ -246,7 +280,9 @@ func (s *Server) verify2FA(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(sessionCookie); err == nil {
-		_ = s.store.DeleteSession(r.Context(), secure.Hash(c.Value))
+		hash := secure.Hash(c.Value)
+		_ = s.store.DeleteSession(r.Context(), hash)
+		s.hub.DisconnectSession(hash)
 	}
 	s.setSessionCookie(w, r, "", -1)
 	writeJSON(w, 200, map[string]bool{"ok": true})
@@ -267,7 +303,9 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	}
 	u.SiteIDs = ids
 	s.noteHost(r, u.Role)
-	writeJSON(w, 200, map[string]any{"user": u, "permissions": auth.Permissions(u.Role), "csrf": sess.CSRF})
+	left, _ := s.store.RecoveryCodesLeft(r.Context(), u.ID)
+	writeJSON(w, 200, map[string]any{"user": u, "permissions": auth.Permissions(u.Role), "csrf": sess.CSRF,
+		"must_setup_2fa": s.needs2FA(u), "recovery_codes_left": left, "session_id": sess.ID})
 }
 
 func (s *Server) updateMe(w http.ResponseWriter, r *http.Request) {
@@ -300,10 +338,17 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u := userFrom(r.Context())
-	if !auth.VerifyPassword(in.Current, u.PasswordHash) {
+	key := "id:" + u.ID
+	if ok, wait := s.reauthUser.Allowed(key); !ok {
+		writeErr(w, 429, "too many attempts, try again in "+wait.Round(time.Second).String())
+		return
+	}
+	if len(in.Current) > 128 || !auth.VerifyPassword(in.Current, u.PasswordHash) {
+		s.reauthUser.Fail(key)
 		writeErr(w, 422, "current password is wrong")
 		return
 	}
+	s.reauthUser.Reset(key)
 	if err := auth.ValidatePassword(in.New); err != nil {
 		writeErr(w, 422, err.Error())
 		return
@@ -318,7 +363,9 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Sign out other devices.
-	_ = s.store.DeleteUserSessions(r.Context(), u.ID, r.Context().Value(ctxSessionHash).(string))
+	cur := r.Context().Value(ctxSessionHash).(string)
+	_ = s.store.DeleteUserSessions(r.Context(), u.ID, cur)
+	s.hub.DisconnectSessions(u.ID, cur)
 	s.audit(r, "auth.password_changed", "")
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
@@ -358,20 +405,33 @@ func (s *Server) enable2FA(w http.ResponseWriter, r *http.Request) {
 		internalErr(w, r, err)
 		return
 	}
+	codes, hashes := auth.NewRecoveryCodes()
+	if err := s.store.SetRecoveryCodes(r.Context(), u.ID, hashes); err != nil {
+		internalErr(w, r, err)
+		return
+	}
 	s.audit(r, "auth.2fa_enabled", "")
-	writeJSON(w, 200, map[string]bool{"ok": true})
+	writeJSON(w, 200, map[string]any{"ok": true, "recovery_codes": codes})
 }
 
 func (s *Server) disable2FA(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Password string `json:"password"`
+		Code     string `json:"code"`
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
 	u := userFrom(r.Context())
-	if !auth.VerifyPassword(in.Password, u.PasswordHash) {
-		writeErr(w, 422, "password is wrong")
+	if !u.TOTPEnabled {
+		writeErr(w, 409, "two-factor authentication is not enabled")
+		return
+	}
+	if s.settings.Get("require_2fa") == "all" || (s.settings.Get("require_2fa") == "admins" && auth.AllSites(u.Role)) {
+		writeErr(w, 409, "two-factor authentication is required for your account")
+		return
+	}
+	if !s.verifyIdentity(w, r, in.Password, in.Code) {
 		return
 	}
 	if err := s.store.SetTOTP(r.Context(), u.ID, "", false); err != nil {

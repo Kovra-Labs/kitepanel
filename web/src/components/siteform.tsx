@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Boxes, Code2, CornerLeftUp, FileCode2, Folder, Globe, Plus, Server as ServerIcon, Trash2 } from 'lucide-react'
-import { useApi } from '../lib/hooks'
+import { useApi, useTouched } from '../lib/hooks'
+import { domainError } from '../lib/validate'
 import { useAuth } from '../lib/auth'
 import type { Server, Site, SiteType } from '../lib/types'
 import { Alert, Checkbox, Field, IconButton, Input, Select, Textarea, cx } from './ui'
@@ -203,15 +204,18 @@ export function SiteFields({
   const set = <K extends keyof SiteFormValue>(k: K, v: SiteFormValue[K]) => onChange({ ...value, [k]: v })
   const php = phpVersions(server)
   const www = value.domain && !value.domain.startsWith('www.') ? `www.${value.domain.trim()}` : ''
+  const touched = useTouched()
+  const badAlias = value.aliases.split(/\s+/).find((a) => a && domainError(a))
 
   return (
     <div className="space-y-4">
-      <Field label={tr('Domain')} htmlFor="site-domain" hint={isNew ? tr('Point its DNS A/AAAA record to this server before requesting SSL.') : tr('The primary domain cannot be changed.')}>
-        <Input id="site-domain" value={value.domain} disabled={!isNew} placeholder="example.com" autoComplete="off" spellCheck={false} onChange={(e) => set('domain', e.target.value.toLowerCase())} />
+      <Field label={tr('Domain')} htmlFor="site-domain" error={isNew ? touched.show('domain', domainError(value.domain)) : ''} hint={isNew ? tr('Point its DNS A/AAAA record to this server before requesting SSL.') : tr('The primary domain cannot be changed.')}>
+        <Input id="site-domain" value={value.domain} disabled={!isNew} onBlur={touched.blur('domain')} placeholder="example.com" autoComplete="off" spellCheck={false} onChange={(e) => set('domain', e.target.value.toLowerCase())} />
       </Field>
       <Field
         label={tr('Aliases')}
         htmlFor="site-aliases"
+        error={touched.show('aliases', badAlias ? tr('Invalid alias: {a}', { a: badAlias }) : '')}
         hint={
           <>
             {tr('One per line.')}{' '}
@@ -223,7 +227,7 @@ export function SiteFields({
           </>
         }
       >
-        <Textarea id="site-aliases" rows={2} value={value.aliases} placeholder="www.example.com" spellCheck={false} onChange={(e) => set('aliases', e.target.value.toLowerCase())} />
+        <Textarea id="site-aliases" rows={2} onBlur={touched.blur('aliases')} value={value.aliases} placeholder="www.example.com" spellCheck={false} onChange={(e) => set('aliases', e.target.value.toLowerCase())} />
       </Field>
       <div>
         <div className="mb-1.5 text-[13px] font-medium" id="site-type-label">

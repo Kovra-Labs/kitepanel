@@ -28,6 +28,8 @@ var defaultSettings = map[string]string{
 	"entry_path":             "",
 	"ip_whitelist":           "",
 	"session_hours":          "12",
+	"session_idle_minutes":   "120", // sign out after this long without activity; 0 = off
+	"require_2fa":            "off", // off | admins | all
 	"update_channel":         "stable",
 	"app_auto_update":        "off", // off | patch
 	"auto_update_hour":       "3",
@@ -136,6 +138,10 @@ func validateSetting(k, v string) bool {
 		return len(v) <= 2000
 	case "session_hours":
 		return intIn(v, 1, 168)
+	case "session_idle_minutes":
+		return intIn(v, 0, 10080)
+	case "require_2fa":
+		return v == "off" || v == "admins" || v == "all"
 	case "update_channel":
 		return v == "stable" || v == "beta"
 	case "app_auto_update":
@@ -174,6 +180,11 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if k := "primary_color"; in[k] != "" {
 		in[k] = strings.ToLower(in[k])
+	}
+	// Requiring 2FA: the admin who turns it on must already use it.
+	if v := in["require_2fa"]; v != "" && v != "off" && !userFrom(r.Context()).TOTPEnabled {
+		writeErr(w, 422, "turn on two-factor authentication for your own account first")
+		return
 	}
 	// Refuse an allow-list that would lock the current admin out.
 	if wl, ok := in["ip_whitelist"]; ok && wl != "" && !ipAllowed(s.clientIP(r), wl) {
@@ -307,6 +318,7 @@ func (s *Server) restartSoon() {
 // StartWorkers runs periodic jobs: upstream version checks, auto-updates and housekeeping.
 func (s *Server) StartWorkers(ctx context.Context) {
 	go s.watchUpdates(ctx)
+	go s.runMonitor(ctx)
 	go func() {
 		time.Sleep(10 * time.Second)
 		for {
@@ -331,6 +343,11 @@ func (s *Server) StartWorkers(ctx context.Context) {
 				return
 			case now := <-t.C:
 				_ = s.store.PurgeExpiredSessions(ctx)
+				_ = s.store.PurgeAlerts(ctx, now.AddDate(0, 0, -90).Unix())
+				_ = s.store.PurgeUptime(ctx, now.AddDate(0, 0, -30).Unix())
+				if idle := s.idleLimit(); idle > 0 {
+					_ = s.store.PurgeIdleSessions(ctx, int64(idle.Seconds()))
+				}
 				s.autoGeoIP(ctx)
 				days, _ := strconv.Atoi(s.settings.Get("metrics_retention_days"))
 				_ = s.store.PurgeMetrics(ctx, now.AddDate(0, 0, -max(days, 1)).Unix())

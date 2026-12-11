@@ -165,6 +165,10 @@ const (
 	ReqSiteTraffic     = "site.traffic"     // 24h request counts for many websites at once
 	ReqBackupList      = "backup.list"
 	ReqBackupDelete    = "backup.delete"
+	ReqOffsiteTest     = "offsite.test"
+	ReqAppOptions      = "app.options"
+	ReqDeployKey       = "site.deploy_key"
+	ReqOffsiteList     = "offsite.list"
 	ReqBackupUpload    = "backup.upload" // one chunk of an uploaded backup
 
 	ReqWAFStats  = "waf.stats"
@@ -172,6 +176,9 @@ const (
 	ReqWAFUnban  = "waf.unban"
 	ReqWAFGeo    = "waf.geo"
 	ReqWAFLocate = "waf.locate" // country of the server, for the attack map
+
+	ReqProcesses   = "proc.list" // top processes by CPU or memory
+	ReqProcessKill = "proc.kill" // send TERM or KILL to one process
 )
 
 type Request struct {

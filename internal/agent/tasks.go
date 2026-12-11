@@ -116,6 +116,12 @@ func (e *Executor) Do(ctx context.Context, job protocol.Job) (json.RawMessage, e
 			return nil, err
 		}
 		return nil, e.FTPServerSetup(ctx, f)
+	case spec.ActionOffsiteFetch:
+		var f spec.OffsiteFetch
+		if err := decode(&f); err != nil {
+			return nil, err
+		}
+		return e.OffsiteFetch(ctx, f)
 	case spec.ActionBackup, spec.ActionRestore:
 		var b spec.BackupJob
 		if err := decode(&b); err != nil {
@@ -161,6 +167,18 @@ func (e *Executor) Do(ctx context.Context, job protocol.Job) (json.RawMessage, e
 			return nil, err
 		}
 		return nil, e.AppFileWrite(ctx, f)
+	case spec.ActionGitDeploy:
+		var g spec.GitDeploy
+		if err := decode(&g); err != nil {
+			return nil, err
+		}
+		return nil, e.GitDeploy(ctx, g)
+	case spec.ActionAppOptions:
+		var o spec.AppOptions
+		if err := decode(&o); err != nil {
+			return nil, err
+		}
+		return nil, e.AppOptions(ctx, o)
 	case spec.ActionService:
 		var s spec.Service
 		if err := decode(&s); err != nil {

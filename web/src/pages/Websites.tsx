@@ -16,8 +16,8 @@ import { emptySiteForm, formToBody, isAppType, runtimeInfo, SiteFields, type Sit
 import { JobProgress } from '../components/jobs'
 import { DeleteSiteModal } from '../components/sitedelete'
 import { Sparkline } from '../components/charts'
-import { Alert, Badge, Button, Card, Checkbox, cx, EmptyState, Field, IconButton, Input, LiveStamp, Loading, Modal, PageHeader, Select, Table, useToast } from '../components/ui'
-import { rowProps } from '../components/datatable'
+import { Alert, Badge, Button, Card, Checkbox, cx, EmptyState, Field, IconButton, Input, LiveStamp, Loading, Modal, PageHeader, Select, useToast } from '../components/ui'
+import { DataTable } from '../components/datatable'
 
 export function SiteStatus({ site }: { site: Site }) {
   const t = useT()
@@ -275,62 +275,52 @@ export default function Websites() {
             }
           />
         ) : (
-          <Table>
-            <thead>
-              <tr>
-                <th>{t('Domain')}</th>
-                <th>{t('Type')}</th>
-                <th>SSL</th>
-                <th>{t('Status')}</th>
-                <th className="hidden sm:table-cell">{t('Requests · 24h')}</th>
-                <th className="text-right">{t('Actions')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {list.map((s) => {
-                return (
-                  <tr key={s.id} {...rowProps(() => navigate(`/websites/${s.id}`))}>
-                    <td>
-                      <Link to={`/websites/${s.id}`} className="font-medium hover:text-primary-text" onClick={(e) => e.stopPropagation()}>
-                        {s.domain}
+          <DataTable
+            rows={list}
+            rowKey={(s) => s.id}
+            onRowClick={(s) => navigate(`/websites/${s.id}`)}
+            columns={[
+              {
+                key: 'domain',
+                header: 'Domain',
+                primary: true,
+                cell: (s) => (
+                  <>
+                    <Link to={`/websites/${s.id}`} className="font-medium hover:text-primary-text">
+                      {s.domain}
+                    </Link>
+                    {s.aliases.length > 0 && <div className="text-xs font-normal text-subtle">{t(s.aliases.length > 1 ? '+{n} aliases' : '+{n} alias', { n: s.aliases.length })}</div>}
+                  </>
+                ),
+              },
+              { key: 'type', header: 'Type', cell: (s) => <span className="text-muted">{siteTypeLabel(s)}</span> },
+              { key: 'ssl', header: 'SSL', cell: (s) => <SSLBadge site={s} /> },
+              { key: 'status', header: 'Status', cell: (s) => <SiteStatus site={s} /> },
+              { key: 'traffic', header: 'Requests · 24h', cell: (s) => <TrafficCell t={traffic.data?.[s.id]} loading={traffic.loading && !traffic.data} /> },
+              {
+                key: 'actions',
+                header: 'Actions',
+                align: 'right',
+                cell: (s) => (
+                  <div className="inline-flex items-center gap-0.5">
+                    <Link to={`/websites/${s.id}`} aria-label={t('Manage {domain}', { domain: s.domain })} title={t('Manage')} className="inline-flex size-8 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-fg">
+                      <Settings2 className="size-4" aria-hidden />
+                    </Link>
+                    {can('files') && (
+                      <Link to={`/files?site=${s.id}`} aria-label={t('Files of {domain}', { domain: s.domain })} title={t('Files')} className="inline-flex size-8 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-fg">
+                        <FolderOpen className="size-4" aria-hidden />
                       </Link>
-                      {s.aliases.length > 0 && <div className="text-xs text-subtle">{t(s.aliases.length > 1 ? '+{n} aliases' : '+{n} alias', { n: s.aliases.length })}</div>}
-                      {traffic.data?.[s.id] && (
-                        <div className="text-xs text-subtle sm:hidden">{t('{n} requests · 24h', { n: compact.format(traffic.data[s.id].requests) })}</div>
-                      )}
-                    </td>
-                    <td className="text-muted">{siteTypeLabel(s)}</td>
-                    <td>
-                      <SSLBadge site={s} />
-                    </td>
-                    <td>
-                      <SiteStatus site={s} />
-                    </td>
-                    <td className="hidden sm:table-cell">
-                      <TrafficCell t={traffic.data?.[s.id]} loading={traffic.loading && !traffic.data} />
-                    </td>
-                    <td className="text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-0.5">
-                        <Link to={`/websites/${s.id}`} aria-label={t('Manage {domain}', { domain: s.domain })} title={t('Manage')} className="inline-flex size-8 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-fg">
-                          <Settings2 className="size-4" aria-hidden />
-                        </Link>
-                        {can('files') && (
-                          <Link to={`/files?site=${s.id}`} aria-label={t('Files of {domain}', { domain: s.domain })} title={t('Files')} className="inline-flex size-8 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-fg">
-                            <FolderOpen className="size-4" aria-hidden />
-                          </Link>
-                        )}
-                        {create && (
-                          <IconButton label={t('Delete {domain}', { domain: s.domain })} className="size-8 hover:bg-danger-soft hover:text-danger-text" disabled={s.status === 'deleting'} onClick={() => setDeleting(s)}>
-                            <Trash2 className="size-4" />
-                          </IconButton>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </Table>
+                    )}
+                    {create && (
+                      <IconButton label={t('Delete {domain}', { domain: s.domain })} className="size-8 hover:bg-danger-soft hover:text-danger-text" disabled={s.status === 'deleting'} onClick={() => setDeleting(s)}>
+                        <Trash2 className="size-4" />
+                      </IconButton>
+                    )}
+                  </div>
+                ),
+              },
+            ]}
+          />
         )}
       </Card>
       {creating && (
