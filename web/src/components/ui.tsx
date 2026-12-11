@@ -396,6 +396,9 @@ export function CopyField({ value, multiline }: { value: string; multiline?: boo
 
 /* ---------- Modal ---------- */
 
+// Open modals, newest last: only the top one takes keys, so a confirm over a modal works.
+const modalStack: object[] = []
+
 export function Modal({
   open,
   onClose,
@@ -426,8 +429,10 @@ export function Modal({
   useEffect(() => {
     if (!open) return
     const prev = document.activeElement as HTMLElement | null
+    const token = {}
+    modalStack.push(token)
     const onKey = (e: KeyboardEvent) => {
-      if (!keyboardRef.current) return
+      if (!keyboardRef.current || modalStack[modalStack.length - 1] !== token) return
       if (e.key === 'Escape') closeRef.current()
       if (e.key === 'Tab' && ref.current) {
         const f = ref.current.querySelectorAll<HTMLElement>('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')
@@ -448,7 +453,8 @@ export function Modal({
     setTimeout(() => ref.current?.querySelector<HTMLElement>('input, select, textarea, button:not([data-close])')?.focus(), 0)
     return () => {
       document.removeEventListener('keydown', onKey)
-      document.body.style.overflow = ''
+      modalStack.splice(modalStack.indexOf(token), 1)
+      if (!modalStack.length) document.body.style.overflow = ''
       prev?.focus()
     }
   }, [open])
@@ -490,7 +496,7 @@ export function ConfirmModal({
 }: {
   open: boolean
   title: string
-  message: ReactNode
+  message?: ReactNode
   confirmLabel?: string
   danger?: boolean
   /** Toast shown when onConfirm resolves. */
@@ -534,8 +540,65 @@ export function ConfirmModal({
         </>
       }
     >
-      <div className="text-sm text-muted">{message}</div>
+      {message && <div className="text-sm text-muted">{message}</div>}
     </Modal>
+  )
+}
+
+export interface ConfirmOptions {
+  title: string
+  message?: ReactNode
+  confirmLabel?: string
+  danger?: boolean
+}
+
+const ConfirmContext = createContext<(o: ConfirmOptions) => Promise<boolean>>(() => Promise.resolve(false))
+
+/** Hosts one shared ConfirmModal for useConfirm(); sits inside ToastProvider. */
+export function ConfirmProvider({ children }: { children: ReactNode }) {
+  const [opts, setOpts] = useState<ConfirmOptions | null>(null)
+  const resolver = useRef<((ok: boolean) => void) | null>(null)
+  const settle = useCallback((ok: boolean) => {
+    resolver.current?.(ok)
+    resolver.current = null
+    setOpts(null)
+  }, [])
+  const ask = useCallback(
+    (o: ConfirmOptions) =>
+      new Promise<boolean>((resolve) => {
+        resolver.current?.(false) // a newer question cancels a pending one
+        resolver.current = resolve
+        setOpts(o)
+      }),
+    [],
+  )
+  return (
+    <ConfirmContext.Provider value={ask}>
+      {children}
+      <ConfirmModal
+        open={!!opts}
+        title={opts?.title ?? ''}
+        message={opts?.message}
+        confirmLabel={opts?.confirmLabel}
+        danger={opts?.danger}
+        onConfirm={() => settle(true)}
+        onClose={() => settle(false)}
+      />
+    </ConfirmContext.Provider>
+  )
+}
+
+/** Promise-based replacement for window.confirm: `if (!(await confirm({ title }))) return`. */
+export const useConfirm = () => useContext(ConfirmContext)
+
+/** Resolves true when there is nothing to lose or the user agrees to discard unsaved edits. */
+export function useConfirmDiscard() {
+  const confirm = useConfirm()
+  const t = useT()
+  return useCallback(
+    (dirty: boolean) =>
+      dirty ? confirm({ title: t('Discard unsaved changes?'), message: t('Edits you have not saved are lost.'), confirmLabel: t('Discard'), danger: true }) : Promise.resolve(true),
+    [confirm, t],
   )
 }
 

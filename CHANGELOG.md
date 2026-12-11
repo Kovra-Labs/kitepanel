@@ -9,6 +9,27 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.23.0] - 2026-12-11
+
+### Added
+- Live attack map on the WAF Attack map tab: each blocked request is drawn as an arc from its country to your server within about 2 seconds, coloured by kind (injection, scanners and bots, flood, access rules), next to a live feed with a block button per IP and counters for the last minute. Motion is off for visitors who prefer reduced motion; the feed still updates.
+- WAF test: sends a normal request and 5 harmless attack samples (SQL injection, XSS, path traversal, scanner probe, malicious bot) from the server to a protected website and shows which ones the WAF caught. The samples appear on the map and in Events as coming from 127.0.0.1.
+
+### Changed
+- Confirmations (block an IP, discard unsaved changes, open a link printed in the Terminal) use the panel's own dialog instead of the browser's. Terminal links open only for http and https addresses.
+- The WAF watcher reads new log lines every 2 seconds instead of 15, so auto-bans also start sooner.
+- The country database takes about 70% less memory on the server.
+
+### Security
+- A developer could run code as root through an app website's build: environment variables such as LD_PRELOAD reached the root process that switches to the website user. The build now starts directly as the website user, and loader variables (LD_*, GCONV_PATH, GLIBC_TUNABLES) are refused.
+- A website user could publish another website's files (wp-config.php, .env) through nginx with a symbolic link. nginx now follows a link only when it and its target have the same owner; this applies to existing websites when the agent starts.
+- An alias could take over a subdomain of another website that serves a wildcard (*.domain). Such aliases are now refused.
+- Built with Go 1.27.5 (pinned in go.mod), which fixes four standard library vulnerabilities in net/http and encoding/json (GO-2026-7038, GO-2026-7049, GO-2026-7051, GO-2026-7052).
+
+### Fixed
+- Requests from private and reserved addresses (such as 127.0.0.1) were counted as an "Unknown Region" country.
+- The server itself (127.0.0.1) could be auto-banned by the WAF.
+
 ## [0.22.0] - 2026-12-10
 
 ### Added

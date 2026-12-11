@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -211,6 +212,29 @@ func TestAppSiteRender(t *testing.T) {
 	if bad.Validate() == nil {
 		t.Error("privileged port accepted")
 	}
+	for _, k := range []string{"LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "GCONV_PATH", "GLIBC_TUNABLES"} {
+		bad = s
+		bad.Env = map[string]string{k: "/www/wwwroot/x/evil.so"}
+		if bad.Validate() == nil {
+			t.Errorf("%s accepted: it would load code into the build", k)
+		}
+	}
+}
+
+// A build must never start as root: a root process honours LD_PRELOAD from the user's env.
+func TestUserCredRefusesRoot(t *testing.T) {
+	if _, err := userCred("root"); err == nil {
+		t.Fatal("root accepted as a website user")
+	}
+	if _, err := userCred("no-such-user-kp"); err == nil {
+		t.Fatal("unknown user accepted")
+	}
+}
+
+func TestNginxMapsBlocksForeignSymlinks(t *testing.T) {
+	if !strings.Contains(NginxMaps, "disable_symlinks if_not_owner;") {
+		t.Fatal("nginx would follow a site user's link into another website")
+	}
 }
 
 func TestScanBackPaging(t *testing.T) {
@@ -401,5 +425,28 @@ func TestStarterPageWritten(t *testing.T) {
 	all := strings.Join(log, "\n")
 	if !strings.Contains(all, "write "+spec.SiteBase(s.Domain)+"/index.html") {
 		t.Fatalf("starter page not written:\n%s", all)
+	}
+}
+
+// Runs only as root with KP_TEST_SITE_USER set (on a test server): the build shell must
+// already be the site user, so the user's environment never reaches a root process.
+func TestBuildShellRunsAsSiteUser(t *testing.T) {
+	name := os.Getenv("KP_TEST_SITE_USER")
+	if os.Geteuid() != 0 || name == "" {
+		t.Skip("needs root and KP_TEST_SITE_USER")
+	}
+	cred, err := userCred(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	e := NewExecutor(OSInfo{}, false, func(l string) { lines = append(lines, l) })
+	env := []string{"PATH=/usr/bin:/bin", "LD_PRELOAD=/nonexistent/evil.so"}
+	if err := e.cmdEnvAs(context.Background(), env, cred, "/bin/sh", "-c", `echo "uid=$(id -u) euid=$(id -u)"`); err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("uid=%d", cred.Uid)
+	if !slices.ContainsFunc(lines, func(l string) bool { return strings.Contains(l, want) }) {
+		t.Fatalf("shell did not run as %s: %q", name, lines)
 	}
 }

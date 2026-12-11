@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { ArrowLeft, FileCode2, Play, RefreshCw, RotateCcw, RotateCw, SlidersHorizontal, Square, Trash2 } from 'lucide-react'
 import { api, errorMessage } from '../lib/api'
 import type { AppConfig, Catalog, CatalogApp, InstalledApp, Server } from '../lib/types'
-import { Alert, Badge, Button, CodeArea, cx, Field, Input, Loading, Modal, Select, useToast } from './ui'
+import { Alert, Badge, Button, CodeArea, cx, Field, Input, Loading, Modal, Select, useConfirmDiscard, useToast } from './ui'
 import { tt, useT } from '../lib/i18n'
 
 function ServiceBadge({ status }: { status?: string }) {
@@ -109,6 +109,7 @@ interface FileMeta {
 function ConfigFiles({ app, version, onBack, onJob }: { app: CatalogApp; version: string; onBack: () => void; onJob: (id: string) => void }) {
   const t = useT()
   const toast = useToast()
+  const confirmDiscard = useConfirmDiscard()
   const [files, setFiles] = useState<FileMeta[] | null>(null)
   const [path, setPath] = useState('')
   const [orig, setOrig] = useState<string | null>(null)
@@ -160,7 +161,7 @@ function ConfigFiles({ app, version, onBack, onJob }: { app: CatalogApp; version
 
   return (
     <div className="space-y-3">
-      <button type="button" onClick={() => (!dirty || confirm(t('Discard unsaved changes?'))) && onBack()} className="inline-flex items-center gap-1.5 text-[13px] text-muted hover:text-fg">
+      <button type="button" onClick={async () => (await confirmDiscard(dirty)) && onBack()} className="inline-flex items-center gap-1.5 text-[13px] text-muted hover:text-fg">
         <ArrowLeft className="size-4" aria-hidden /> {t('Back')}
       </button>
       {error && <Alert>{error}</Alert>}
@@ -176,7 +177,7 @@ function ConfigFiles({ app, version, onBack, onJob }: { app: CatalogApp; version
                 key={f.path}
                 type="button"
                 aria-pressed={f.path === path}
-                onClick={() => (!dirty || confirm(t('Discard unsaved changes?'))) && setPath(f.path)}
+                onClick={async () => (await confirmDiscard(dirty)) && setPath(f.path)}
                 className={cx(
                   'h-8 rounded-lg border px-3 font-mono text-xs transition-colors',
                   f.path === path ? 'border-primary bg-primary-soft text-primary-text' : 'border-border bg-surface text-muted hover:text-fg',

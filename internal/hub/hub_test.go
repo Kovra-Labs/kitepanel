@@ -122,3 +122,44 @@ func TestBroadcastKeepsStateEvents(t *testing.T) {
 		}
 	}
 }
+
+// Live WAF batches reach admins only, capped and trimmed.
+func TestWAFLiveGoesToAdmins(t *testing.T) {
+	h := New(nil)
+	admin := &Client{All: true, Send: make(chan []byte, 4)}
+	dev := &Client{Sites: map[string]bool{"s1": true}, Send: make(chan []byte, 4)}
+	h.AddClient(admin)
+	h.AddClient(dev)
+	evs := make([]protocol.WAFLiveEvent, protocol.MaxWAFLive+3)
+	for i := range evs {
+		evs[i] = protocol.WAFLiveEvent{IP: "203.0.113.1", Country: "XYZ", Path: strings.Repeat("a", 1000), Rule: "sqli"}
+	}
+	raw, _ := json.Marshal(protocol.WAFLive{Events: evs, Dropped: 2})
+	h.handleAgent(context.Background(), &agentConn{serverID: "srv"}, "", protocol.Envelope{Type: protocol.TypeWAFLive, Data: raw})
+	var got struct {
+		Type string           `json:"type"`
+		Data protocol.WAFLive `json:"data"`
+	}
+	select {
+	case msg := <-admin.Send:
+		if err := json.Unmarshal(msg, &got); err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("admin got nothing")
+	}
+	if got.Type != "waf.live" || len(got.Data.Events) != protocol.MaxWAFLive || got.Data.Dropped != 5 {
+		t.Fatalf("type %s events %d dropped %d", got.Type, len(got.Data.Events), got.Data.Dropped)
+	}
+	if e := got.Data.Events[0]; len(e.Path) > 300 || e.Country != "" {
+		t.Errorf("not trimmed: %d %q", len(e.Path), e.Country)
+	}
+	select {
+	case <-dev.Send:
+		t.Error("a developer received WAF events")
+	default:
+	}
+	if _, ok := cleanWAFLive(protocol.WAFLive{}); ok {
+		t.Error("empty batch broadcast")
+	}
+}

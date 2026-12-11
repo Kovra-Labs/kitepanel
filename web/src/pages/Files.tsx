@@ -30,7 +30,7 @@ import { useApi, useDocumentTitle } from '../lib/hooks'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import { bytes, dateTime } from '../lib/format'
 import type { Job } from '../lib/types'
-import { ActionMenu, Alert, Button, Card, Checkbox, CodeArea, ConfirmModal, EmptyState, Field, IconButton, Input, Modal, PageHeader, Select, cx, useToast } from '../components/ui'
+import { ActionMenu, Alert, Button, Card, Checkbox, CodeArea, ConfirmModal, EmptyState, Field, IconButton, Input, Modal, PageHeader, Select, cx, useConfirmDiscard, useToast } from '../components/ui'
 import { DataTable, type Column } from '../components/datatable'
 import { tt, useT } from '../lib/i18n'
 import { useFileTabs } from '../lib/filetabs'
@@ -94,6 +94,7 @@ function Breadcrumbs({ scope, path, onGo, drop, dropOn }: { scope: Scope; path: 
 function Editor({ scope, path, onClose, onSaved }: { scope: Scope; path: string; onClose: () => void; onSaved: () => void }) {
   const tr = useT()
   const toast = useToast()
+  const confirmDiscard = useConfirmDiscard()
   const res = useApi<{ content?: string; binary?: boolean; too_large?: boolean; size: number }>(`/files/read?${new URLSearchParams({ site: String(scope.site), path })}`)
   const [text, setText] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -114,16 +115,19 @@ function Editor({ scope, path, onClose, onSaved }: { scope: Scope; path: string;
     }
   }, [scope.site, path, value, toast, res, onSaved])
   const readable = res.data && !res.data.binary && !res.data.too_large
+  const close = async () => {
+    if (await confirmDiscard(dirty)) onClose()
+  }
   return (
     <Modal
       open
       size="lg"
-      onClose={() => (!dirty || confirm(tr('Discard unsaved changes?'))) && onClose()}
+      onClose={close}
       title={path.split('/').pop() ?? path}
       description={<span className="font-mono">{path}</span>}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>
+          <Button variant="secondary" onClick={close}>
             {tr('Close')}
           </Button>
           {readable && (

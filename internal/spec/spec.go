@@ -342,6 +342,11 @@ var envKeyRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
 // ReservedEnv are set by KitePanel for every app.
 var ReservedEnv = map[string]bool{"PORT": true, "HOST": true, "HOME": true, "PATH": true, "USER": true}
 
+// loaderEnv names variables that make the dynamic loader or libc load other code.
+func loaderEnv(k string) bool {
+	return strings.HasPrefix(k, "LD_") || k == "GCONV_PATH" || k == "GLIBC_TUNABLES"
+}
+
 func (s *Site) validateApp() error {
 	if !slices.Contains(catalog.Default.App(RuntimeApp[s.Type]).Versions, s.RuntimeVersion) {
 		return errors.New("choose an installed runtime version")
@@ -364,6 +369,9 @@ func (s *Site) validateApp() error {
 		}
 		if ReservedEnv[k] {
 			return fmt.Errorf("%s is set by KitePanel", k)
+		}
+		if loaderEnv(k) {
+			return fmt.Errorf("%s is not allowed: it changes how programs are loaded", k)
 		}
 		if len(v) > 4096 || strings.ContainsAny(v, "\n\r\x00") {
 			return fmt.Errorf("%s: value must be one line, max 4096 characters", k)

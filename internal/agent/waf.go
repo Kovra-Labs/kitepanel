@@ -16,6 +16,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"sort"
 	"strings"
@@ -378,8 +379,21 @@ func (g *geoIndex) load() bool {
 	if err != nil {
 		return false
 	}
-	_, _ = parseGeo(raw, func(r geoRange) { g.ranges = append(g.ranges, r) })
+	// ~700k ranges: size the slice once and share the country strings, then hand the
+	// parsing garbage back to the OS (the live attack map keeps this index loaded).
+	g.ranges = make([]geoRange, 0, bytes.Count(raw, []byte{'\n'})+1)
+	codes := map[string]string{}
+	_, _ = parseGeo(raw, func(r geoRange) {
+		cc, ok := codes[r.cc]
+		if !ok {
+			cc = strings.Clone(r.cc)
+			codes[cc] = cc
+		}
+		r.cc = cc
+		g.ranges = append(g.ranges, r)
+	})
 	sort.Slice(g.ranges, func(i, j int) bool { return g.ranges[i].start.Less(g.ranges[j].start) })
+	debug.FreeOSMemory()
 	return len(g.ranges) > 0
 }
 
@@ -390,7 +404,7 @@ func (g *geoIndex) country(ip string) string {
 	}
 	a = a.Unmap()
 	i := sort.Search(len(g.ranges), func(i int) bool { return a.Less(g.ranges[i].start) }) - 1
-	if i >= 0 && !g.ranges[i].end.Less(a) {
+	if i >= 0 && !g.ranges[i].end.Less(a) && g.ranges[i].cc != "ZZ" { // ZZ: reserved and private ranges
 		return g.ranges[i].cc
 	}
 	return ""
@@ -876,14 +890,15 @@ func (w *wafBanner) list() []WAFBan {
 
 func (w *wafBanner) whitelisted(ip string) bool {
 	a, err := netip.ParseAddr(ip)
-	if err != nil {
-		return true
+	if err != nil || a.Unmap().IsLoopback() {
+		return true // never ban this server itself (WAF test, local tools)
 	}
 	in := func(p netip.Prefix) bool { return p.Contains(a.Unmap()) }
 	return slices.ContainsFunc(w.white, in) || slices.ContainsFunc(w.bots, in)
 }
 
-// startWAFWatcher loads saved state and checks the logs every 15 seconds.
+// startWAFWatcher loads saved state and reads new log lines every 2 seconds: they feed
+// the live attack map and the auto-ban.
 func startWAFWatcher(ctx context.Context) {
 	if b, err := os.ReadFile(wafState); err == nil {
 		var c spec.WAFConfig
@@ -901,7 +916,7 @@ func startWAFWatcher(ctx context.Context) {
 	}
 	wafBans.loadGoodBots()
 	go func() {
-		t := time.NewTicker(15 * time.Second)
+		t := time.NewTicker(2 * time.Second)
 		defer t.Stop()
 		daily := time.NewTicker(time.Hour)
 		defer daily.Stop()
@@ -931,6 +946,7 @@ func (w *wafBanner) tick(now time.Time) bool {
 		}
 	}
 	a := w.cfg.AutoBan
+	geo := geoDB.load()
 	for _, s := range w.cfg.Sites {
 		if !s.Enabled {
 			continue
@@ -955,10 +971,13 @@ func (w *wafBanner) tick(now time.Time) bool {
 		for sc.Scan() {
 			line := sc.Bytes()
 			read += int64(len(line)) + 1
+			ev := parseWAFLine(line)
+			if ev.IP != "" && ev.Result != "" && wafFeed.room() {
+				wafFeed.push(liveEvent(ev, s.Domain, geo))
+			}
 			if !a.Enabled {
 				continue
 			}
-			ev := parseWAFLine(line)
 			if ev.IP == "" || ev.Result == "blacklist" || w.whitelisted(ev.IP) {
 				continue
 			}

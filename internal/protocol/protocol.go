@@ -21,6 +21,7 @@ const (
 	TypeTermClose = "term_close"  // controller → agent
 	TypeTermOut   = "term_out"    // agent → controller
 	TypeTermExit  = "term_exit"   // agent → controller
+	TypeWAFLive   = "waf_live"    // agent → controller: requests the WAF just logged
 )
 
 type Envelope struct {
@@ -170,6 +171,8 @@ const (
 	ReqWAFEvents = "waf.events" // blocked requests, filtered and paged
 	ReqWAFUnban  = "waf.unban"
 	ReqWAFGeo    = "waf.geo"
+	ReqWAFTest   = "waf.test"   // send harmless attack samples to a protected website
+	ReqWAFLocate = "waf.locate" // country of the server, for the attack map
 )
 
 type Request struct {
@@ -202,3 +205,25 @@ type TermData struct {
 	Cols    int    `json:"cols,omitempty"`
 	Rows    int    `json:"rows,omitempty"`
 }
+
+// WAFLiveEvent is one request the WAF logged, streamed to the live attack map.
+type WAFLiveEvent struct {
+	T       int64  `json:"t"`
+	IP      string `json:"ip"`
+	Country string `json:"country,omitempty"`
+	Site    string `json:"site"`
+	Rule    string `json:"rule"`
+	Method  string `json:"method"`
+	Path    string `json:"path"`
+	Status  int    `json:"status"`
+	Test    bool   `json:"test,omitempty"` // sent by the panel's WAF test
+}
+
+// WAFLive is one batch, sent every 2 seconds while there is something new.
+type WAFLive struct {
+	Events  []WAFLiveEvent `json:"events"`
+	Dropped int            `json:"dropped,omitempty"` // logged too, but over the batch limit
+}
+
+// MaxWAFLive caps the events in one batch.
+const MaxWAFLive = 40

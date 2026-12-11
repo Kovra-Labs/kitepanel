@@ -3,7 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-route
 import { AuthProvider, useAuth } from './lib/auth'
 import { BrandingProvider } from './lib/branding'
 import { I18nProvider } from './lib/i18n'
-import { Loading, ToastProvider } from './components/ui'
+import { ConfirmProvider, Loading, ToastProvider } from './components/ui'
 import { AppLayout } from './layout/AppLayout'
 import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
@@ -48,6 +48,7 @@ export default function App() {
       <BrandingProvider>
         <AuthProvider>
           <ToastProvider>
+          <ConfirmProvider>
             <Suspense fallback={<Loading />}>
               <Routes>
                 <Route path="/login" element={<Login />} />
@@ -81,6 +82,7 @@ export default function App() {
                 </Route>
               </Routes>
             </Suspense>
+          </ConfirmProvider>
           </ToastProvider>
         </AuthProvider>
       </BrandingProvider>

@@ -295,6 +295,8 @@ func (s *Server) Handler() http.Handler {
 	p("POST /api/waf/block", wf, s.wafBlockIP)
 	p("POST /api/waf/unban", wf, s.wafUnban)
 	p("POST /api/waf/geoip", wf, s.wafGeoUpdate)
+	p("POST /api/waf/test", wf, s.wafTest)
+	p("GET /api/waf/live", wf, s.wafLive)
 
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { writeErr(w, 404, "not found") })
 	mux.Handle("/", s.spa())

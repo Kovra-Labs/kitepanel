@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -312,6 +313,32 @@ func (e *Executor) cmd(ctx context.Context, name string, args ...string) error {
 
 // cmdEnv runs a command with exactly env, streaming output into the job log.
 func (e *Executor) cmdEnv(ctx context.Context, env []string, name string, args ...string) error {
+	return e.cmdEnvAs(ctx, env, nil, name, args...)
+}
+
+// userCred is the uid, gid and groups of a local user, to start a process as that user.
+func userCred(name string) (*syscall.Credential, error) {
+	u, err := user.Lookup(name)
+	if err != nil {
+		return nil, fmt.Errorf("user %s not found", name)
+	}
+	uid, err1 := strconv.ParseUint(u.Uid, 10, 32)
+	gid, err2 := strconv.ParseUint(u.Gid, 10, 32)
+	if err1 != nil || err2 != nil || uid == 0 {
+		return nil, fmt.Errorf("user %s is not a website user", name)
+	}
+	c := &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}
+	ids, _ := u.GroupIds()
+	for _, g := range ids {
+		if n, err := strconv.ParseUint(g, 10, 32); err == nil {
+			c.Groups = append(c.Groups, uint32(n))
+		}
+	}
+	return c, nil
+}
+
+// cmdEnvAs is cmdEnv started directly as cred's user (nil: as root).
+func (e *Executor) cmdEnvAs(ctx context.Context, env []string, cred *syscall.Credential, name string, args ...string) error {
 	if e.DryRun {
 		return nil
 	}
@@ -323,7 +350,7 @@ func (e *Executor) cmdEnv(ctx context.Context, env []string, name string, args .
 	}
 	c := exec.CommandContext(ctx, name, args...)
 	c.Env = env
-	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Credential: cred}
 	var force *time.Timer
 	c.Cancel = func() error {
 		force = killGroup(c.Process.Pid)

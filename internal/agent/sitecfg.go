@@ -44,11 +44,16 @@ const managedHeader = "# Managed by KitePanel. Manual changes are overwritten.\n
 // iniHeader is managedHeader for INI files (PHP-FPM pools), where ";" is the comment marker.
 const iniHeader = "; Managed by KitePanel. Manual changes are overwritten.\n"
 
-// NginxMaps is shared http-level config needed by proxy sites (WebSocket upgrade).
+// NginxMaps is shared http-level config: the WebSocket upgrade map for proxy sites, and
+// the symlink rule. nginx is in every website's group, so without it a site user could
+// link another website's files (wp-config.php, .env) into their own folder and read them.
 const NginxMaps = managedHeader + `map $http_upgrade $kp_connection_upgrade {
     default upgrade;
     ''      close;
 }
+
+# A link is followed only when it and its target have the same owner.
+disable_symlinks if_not_owner;
 `
 
 // RenderVhost builds the nginx server blocks for a site. Inputs are validated by spec.Site.

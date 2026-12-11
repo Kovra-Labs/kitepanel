@@ -203,7 +203,13 @@ func (e *Executor) AppBuild(ctx context.Context, s spec.Site) error {
 	if e.DryRun {
 		return nil
 	}
-	if err := e.cmdEnv(ctx, env, "runuser", "-u", s.User, "--", "/bin/sh", "-c", "cd "+appDir(s)+" && "+s.AppBuild); err != nil {
+	// The user's variables (LD_PRELOAD…) must never reach a process that starts as root, as
+	// runuser does: the shell is started directly with the site user's ids.
+	cred, err := userCred(s.User)
+	if err != nil {
+		return err
+	}
+	if err := e.cmdEnvAs(ctx, env, cred, "/bin/sh", "-c", "cd "+appDir(s)+" && "+s.AppBuild); err != nil {
 		return errors.New("build failed (see log)")
 	}
 	return nil

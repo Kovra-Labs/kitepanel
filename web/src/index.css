@@ -26,6 +26,11 @@
   --kp-warn-text: #8a5a00;
   --kp-danger: #dc3c3d;
   --kp-danger-text: #b42324;
+  /* Attack map groups: categorical slots 1-4 (validated light and dark) */
+  --kp-attack-1: #257de0;
+  --kp-attack-2: #f47230;
+  --kp-attack-3: #00b894;
+  --kp-attack-4: #f2a600;
 }
 
 .dark {
@@ -43,6 +48,10 @@
   --kp-ok-text: #4fd166;
   --kp-warn-text: #fbb315;
   --kp-danger-text: #f17273;
+  --kp-attack-1: #338ced;
+  --kp-attack-2: #e76624;
+  --kp-attack-3: #00a888;
+  --kp-attack-4: #d28e05;
   /* sequential ramp end: lighter than primary so dark maps read light = more */
   --kp-map-hi: color-mix(in oklab, var(--kp-primary) 55%, white);
 }
@@ -110,7 +119,46 @@
   mask: url("/logo.webp") center / contain no-repeat;
 }
 
+/* Live attack map. Each element gets its colour (--c) and start delay (--d) inline. */
+@keyframes kp-arc-draw {
+  0% { stroke-dashoffset: 1; opacity: 1; }
+  50% { stroke-dashoffset: 0; opacity: 1; }
+  100% { stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes kp-arc-ring {
+  0% { transform: scale(0.15); opacity: 0.95; }
+  100% { transform: scale(1); opacity: 0; }
+}
+.kp-arc-line {
+  fill: none;
+  stroke: var(--c);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: kp-arc-draw 1.8s ease-out var(--d) both;
+}
+.kp-arc-ring {
+  fill: none;
+  stroke: var(--c);
+  stroke-width: 2;
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+  animation: kp-arc-ring 0.9s ease-out var(--d) both;
+}
+.kp-server-ping {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: kp-arc-ring 2.4s ease-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .kp-arc-line,
+  .kp-arc-ring,
+  .kp-server-ping {
+    display: none;
+  }
   *,
   *::before,
   *::after {

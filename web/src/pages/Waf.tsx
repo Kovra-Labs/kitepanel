@@ -7,11 +7,13 @@ import { useApi, useDocumentTitle } from '../lib/hooks'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import { dateTime } from '../lib/format'
 import type { Job } from '../lib/types'
-import { Alert, Badge, Button, Card, CardHeader, Checkbox, EmptyState, Field, IconButton, Input, Loading, Modal, PageHeader, Segmented, Select, Tabs, Textarea, cx, useToast } from '../components/ui'
+import { Alert, Badge, Button, Card, CardHeader, Checkbox, EmptyState, Field, IconButton, Input, Loading, Modal, PageHeader, Segmented, Select, Tabs, Textarea, cx, useConfirm, useToast } from '../components/ui'
 import { DataTable, downloadCSV, Pager, type Column } from '../components/datatable'
 import { LineChart } from '../components/charts'
 import { Ranked, StatTile as Tile } from '../components/stats'
-import { WorldMap, countryName, flag } from '../components/worldmap'
+import { countryName, flag } from '../components/worldmap'
+import { LiveAttackMap, WafTest } from '../components/attackmap'
+import { ruleLabels } from '../lib/waf'
 import { tt, useT } from '../lib/i18n'
 
 interface Rule {
@@ -87,18 +89,6 @@ interface EventPage {
 }
 
 type Tab = 'overview' | 'map' | 'events' | 'sites' | 'lists' | 'region'
-
-const ruleLabels: Record<string, string> = {
-  sqli: 'SQL injection',
-  xss: 'Cross-site scripting',
-  traversal: 'Path traversal',
-  scanner: 'Scanner probe',
-  'bad-ua': 'Malicious bot',
-  cc: 'Rate limit (CC)',
-  region: 'Blocked region',
-  blacklist: 'Block list',
-  custom: 'Custom rule',
-}
 
 const ranges = [
   { value: '1', label: '1h' },
@@ -216,7 +206,7 @@ function Overview({ hours, setHours, block }: { hours: string; setHours: (h: str
   )
 }
 
-function AttackMap({ hours, setHours }: { hours: string; setHours: (h: string) => void }) {
+function AttackMap({ hours, setHours, sites, block }: { hours: string; setHours: (h: string) => void; sites: SiteWAF[]; block: (ip: string) => void }) {
   const t = useT()
   const stats = useStats(hours)
   const s = stats.data
@@ -227,12 +217,11 @@ function AttackMap({ hours, setHours }: { hours: string; setHours: (h: string) =
     <>
       <RangeBar hours={hours} setHours={setHours} stats={stats} />
       {!s.geo && <div className="mb-4"><Alert tone="info">{t('The country database is being downloaded automatically; attack origins appear once it is ready.')}</Alert></div>}
-      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-        <Card className="p-5">
-          <WorldMap counts={counts} />
-        </Card>
+      <LiveAttackMap counts={counts} block={block} />
+      <div className="mt-6 grid grid-cols-1 items-start gap-6 xl:grid-cols-2">
+        <WafTest sites={sites.filter((x) => x.enabled)} />
         <Card>
-          <CardHeader title={t('Top countries')} />
+          <CardHeader title={t('Top countries')} description={t('In the selected time range')} />
           <Ranked
             empty={t('Nothing blocked in this period.')}
             items={s.countries.slice(0, 12)}
@@ -648,6 +637,7 @@ export default function Waf() {
   const { panelName } = useBranding()
   useDocumentTitle('WAF', panelName)
   const toast = useToast()
+  const confirm = useConfirm()
   const [params, setParams] = useSearchParams()
   const [hours, setHours] = useState('24')
   const data = useApi<WAFData>('/waf')
@@ -664,7 +654,13 @@ export default function Waf() {
   const asked = params.get('tab') as Tab | null
   const tab = tabs.some((t) => t.value === asked) ? (asked as Tab) : 'overview'
   const block = async (ip: string) => {
-    if (!confirm(tr('Block {ip} on every protected website?', { ip }))) return
+    const ok = await confirm({
+      title: tr('Block {ip}?', { ip }),
+      message: tr('Every protected website refuses requests from this address until you remove it under Block & allow.'),
+      confirmLabel: tr('Block'),
+      danger: true,
+    })
+    if (!ok) return
     try {
       await api.post('/waf/block', { ip })
       toast('ok', tr('Blocking {ip}…', { ip }))
@@ -701,7 +697,7 @@ export default function Waf() {
             </div>
           )}
           {tab === 'overview' && <Overview hours={hours} setHours={setHours} block={block} />}
-          {tab === 'map' && <AttackMap hours={hours} setHours={setHours} />}
+          {tab === 'map' && <AttackMap hours={hours} setHours={setHours} sites={data.data.sites} block={block} />}
           {tab === 'events' && <Events hours={hours} setHours={setHours} block={block} />}
           {tab === 'sites' && <Sites data={data.data} run={run} />}
           {tab === 'lists' && <Lists key={JSON.stringify([data.data.blacklist, data.data.whitelist, data.data.auto_ban])} data={data.data} run={run} reloadStats={() => setStatsKey((k) => k + 1)} />}

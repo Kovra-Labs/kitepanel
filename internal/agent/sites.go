@@ -8,6 +8,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"os/user"
@@ -21,7 +22,29 @@ import (
 	"github.com/kitepanel/kitepanel/internal/spec"
 )
 
-const nginxConfDir = "/etc/nginx/conf.d"
+const (
+	nginxConfDir  = "/etc/nginx/conf.d"
+	nginxMapsConf = nginxConfDir + "/kitepanel-00-maps.conf"
+)
+
+// ensureNginxMaps brings the shared http-level file up to date when the agent starts, so
+// existing websites get fixes to it (such as the symlink rule) without being saved again.
+// The old file comes back if nginx rejects the new one.
+func ensureNginxMaps(ctx context.Context) {
+	old, err := os.ReadFile(nginxMapsConf)
+	if err != nil || string(old) == NginxMaps {
+		return // no website yet (written with the first one), or already current
+	}
+	if os.WriteFile(nginxMapsConf, []byte(NginxMaps), 0o644) != nil {
+		return
+	}
+	if out, err := output(ctx, "nginx", "-t"); err != nil {
+		_ = os.WriteFile(nginxMapsConf, old, 0o644)
+		slog.Warn("nginx rejected the shared config update; kept the old one", "err", strings.TrimSpace(out))
+		return
+	}
+	_, _ = output(ctx, "systemctl", "reload", "nginx")
+}
 
 var userNameRe = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
 
@@ -115,7 +138,7 @@ func (e *Executor) SiteApply(ctx context.Context, s spec.Site, issue bool) (json
 	} else {
 		e.removeCompose(ctx, s.Domain)
 	}
-	if err := e.writeFile(nginxConfDir+"/kitepanel-00-maps.conf", []byte(NginxMaps), 0o644); err != nil {
+	if err := e.writeFile(nginxMapsConf, []byte(NginxMaps), 0o644); err != nil {
 		return nil, err
 	}
 	if err := e.applyPool(ctx, s, p, nu); err != nil {

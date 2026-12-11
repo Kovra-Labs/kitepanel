@@ -369,6 +369,14 @@ func (h *Hub) handleAgent(ctx context.Context, a *agentConn, ip string, env prot
 		}
 		_ = h.store.SetServerApps(ctx, id, apps)
 		h.Broadcast(Event{Type: "server.apps", Data: apps})
+	case protocol.TypeWAFLive:
+		var l protocol.WAFLive
+		if json.Unmarshal(env.Data, &l) != nil {
+			return
+		}
+		if b, ok := cleanWAFLive(l); ok {
+			h.Broadcast(Event{Type: "waf.live", Data: b, AdminOnly: true})
+		}
 	case protocol.TypeJobLog:
 		var l protocol.JobLog
 		j := h.activeJob(ctx, env.ID, id)
@@ -524,7 +532,7 @@ func (h *Hub) DisconnectUser(userID string) {
 
 // Broadcast delivers an event to every client allowed to see it; slow clients drop events.
 // lossy events may be dropped for a slow browser: a newer one follows soon.
-func lossy(typ string) bool { return typ == "job.log" || typ == "metrics" }
+func lossy(typ string) bool { return typ == "job.log" || typ == "metrics" || typ == "waf.live" }
 
 // slowSend is how long a state event (job.done, …) waits for a slow browser's queue.
 const slowSend = 15 * time.Second
@@ -558,6 +566,26 @@ func (h *Hub) Broadcast(ev Event) {
 			}(c)
 		}
 	}
+}
+
+// cleanWAFLive caps a live WAF batch before it reaches browsers.
+func cleanWAFLive(l protocol.WAFLive) (protocol.WAFLive, bool) {
+	if len(l.Events) > protocol.MaxWAFLive {
+		l.Dropped += len(l.Events) - protocol.MaxWAFLive
+		l.Events = l.Events[:protocol.MaxWAFLive]
+	}
+	l.Dropped = max(l.Dropped, 0)
+	for i := range l.Events {
+		e := &l.Events[i]
+		e.IP, e.Site, e.Rule, e.Method, e.Path = trunc(e.IP, 64), trunc(e.Site, 255), trunc(e.Rule, 32), trunc(e.Method, 16), trunc(e.Path, 300)
+		if len(e.Country) != 2 {
+			e.Country = ""
+		}
+	}
+	if l.Events == nil {
+		l.Events = []protocol.WAFLiveEvent{}
+	}
+	return l, len(l.Events) > 0 || l.Dropped > 0
 }
 
 func trunc(s string, n int) string {

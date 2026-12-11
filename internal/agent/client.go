@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	mrand "math/rand/v2"
 	"net/http"
 	"os"
 	"os/exec"
@@ -73,6 +74,9 @@ func New(cfg *Config, version string, dryRun bool) *Agent {
 
 // Run connects to the controller and reconnects with backoff until ctx ends.
 func (a *Agent) Run(ctx context.Context) {
+	if !a.dryRun {
+		go ensureNginxMaps(ctx)
+	}
 	backoff := time.Second
 	for ctx.Err() == nil {
 		start := time.Now()
@@ -173,6 +177,25 @@ func (a *Agent) session(ctx context.Context) error {
 				return
 			case <-t.C:
 				send(protocol.TypeMetrics, "", col.Collect())
+			}
+		}
+	}()
+
+	go func() { // blocked requests for the live attack map
+		rng := mrand.New(mrand.NewPCG(uint64(time.Now().UnixNano()), 11))
+		t := time.NewTicker(2 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-t.C:
+				if a.dryRun {
+					fakeWAFLive(rng, now)
+				}
+				if batch, ok := wafFeed.drain(now); ok {
+					send(protocol.TypeWAFLive, "", batch)
+				}
 			}
 		}
 	}()

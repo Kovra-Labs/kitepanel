@@ -3,7 +3,7 @@ import { Terminal as XTerm } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import { FolderOpen, RotateCcw, ShieldAlert } from 'lucide-react'
-import { Badge, Button, cx, Modal } from './ui'
+import { Badge, Button, cx, Modal, useConfirm } from './ui'
 import { useT } from '../lib/i18n'
 
 export type TermState = 'connecting' | 'open' | 'closed'
@@ -16,9 +16,23 @@ const bg = '#000000'
  */
 export function TerminalView({ query, session = 0, onState, className }: { query: string; session?: number; onState?: (s: TermState) => void; className?: string }) {
   const t = useT()
+  const confirm = useConfirm()
   const box = useRef<HTMLDivElement>(null)
   const stateRef = useRef(onState)
   stateRef.current = onState
+  // xterm's default asks with the browser's confirm(): ask with the panel's dialog instead.
+  const openLink = useRef<(url: string) => void>(() => {})
+  openLink.current = async (url: string) => {
+    let u: URL
+    try {
+      u = new URL(url)
+    } catch {
+      return
+    }
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return // never javascript: or file: from terminal output
+    const ok = await confirm({ title: t('Open this link?'), message: <span className="font-mono break-all">{u.href}</span>, confirmLabel: t('Open') })
+    if (ok) window.open(u.href, '_blank', 'noopener,noreferrer')
+  }
 
   useEffect(() => {
     const el = box.current
@@ -30,6 +44,7 @@ export function TerminalView({ query, session = 0, onState, className }: { query
       fontSize: 13,
       scrollback: 5000,
       theme: { background: bg, foreground: '#d6d7ec', cursor: '#a5a6f6', selectionBackground: '#3b3d6b' },
+      linkHandler: { activate: (_e, text) => openLink.current(text) },
     })
     const fit = new FitAddon()
     term.loadAddon(fit)

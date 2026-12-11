@@ -38,3 +38,37 @@ func TestSiteWebSettings(t *testing.T) {
 		t.Fatal("update dropped other settings")
 	}
 }
+
+// An alias under another website's wildcard would take that subdomain over (nginx prefers exact names).
+func TestDomainTakenByWildcard(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	victim := &Site{Domain: "victim.com", Type: "php", Aliases: []string{}}
+	if err := s.CreateSite(ctx, victim); err != nil {
+		t.Fatal(err)
+	}
+	other := &Site{Domain: "a.com", Type: "php", Aliases: []string{}}
+	if err := s.CreateSite(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := s.DomainTaken(ctx, []string{"a.com", "app.victim.com"}, other.ID); n != "" {
+		t.Fatalf("no wildcard yet, but %q reported taken", n)
+	}
+	if err := s.SetSiteCertMode(ctx, victim.ID, true, "cf"); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"app.victim.com", "x.y.victim.com", "*.victim.com", "victim.com"} {
+		if n, _ := s.DomainTaken(ctx, []string{"a.com", name}, other.ID); n != name {
+			t.Errorf("%s: got %q", name, n)
+		}
+	}
+	if n, _ := s.DomainTaken(ctx, []string{"notvictim.com", "victim.com.evil.net"}, other.ID); n != "" {
+		t.Errorf("unrelated name %q reported taken", n)
+	}
+	if n, _ := s.DomainTaken(ctx, []string{"victim.com", "app.victim.com"}, victim.ID); n != "" {
+		t.Errorf("own names reported taken: %q", n)
+	}
+}

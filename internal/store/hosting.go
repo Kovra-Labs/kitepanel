@@ -108,7 +108,9 @@ func (s *Store) PortTaken(ctx context.Context, port int, exceptID string) (strin
 	return d, err
 }
 
-// DomainTaken reports whether a hostname is already the domain or an alias of another site.
+// DomainTaken reports whether a hostname is already the domain or an alias of another site,
+// or falls under another site's wildcard (*.domain): nginx prefers an exact name, so such an
+// alias would take that subdomain over from its website.
 func (s *Store) DomainTaken(ctx context.Context, names []string, exceptID string) (string, error) {
 	sites, err := s.ListSites(ctx, nil)
 	if err != nil {
@@ -120,6 +122,9 @@ func (s *Store) DomainTaken(ctx context.Context, names []string, exceptID string
 		}
 		for _, n := range names {
 			if n == x.Domain || contains(x.Aliases, n) {
+				return n, nil
+			}
+			if x.Wildcard && (n == "*."+x.Domain || strings.HasSuffix(n, "."+x.Domain)) {
 				return n, nil
 			}
 		}
