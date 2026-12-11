@@ -1,17 +1,18 @@
-import { useCallback, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Navigate, useNavigate } from 'react-router'
 import { RefreshCw, ShieldCheck } from 'lucide-react'
 import { api, ApiError, errorMessage } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { useBranding } from '../lib/branding'
 import { useDocumentTitle } from '../lib/hooks'
+import { loadRecaptcha, recaptchaToken } from '../lib/recaptcha'
 import { languages, useI18n } from '../lib/i18n'
 import { Alert, Button, Field, IconButton, Input } from '../components/ui'
 import { Logo } from '../layout/AppLayout'
 
 export default function Login() {
   const { me, refresh } = useAuth()
-  const { panelName } = useBranding()
+  const { panelName, recaptchaSiteKey } = useBranding()
   const navigate = useNavigate()
   const { lang, setLang, t } = useI18n()
   const [step, setStep] = useState<'password' | 'mfa'>('password')
@@ -34,6 +35,11 @@ export default function Login() {
     }
   }, [])
 
+  // Load Google's script early so signing in does not wait for it.
+  useEffect(() => {
+    if (recaptchaSiteKey) loadRecaptcha(recaptchaSiteKey).catch(() => {})
+  }, [recaptchaSiteKey])
+
   if (me) return <Navigate to="/" replace />
 
   const submit = async (e: FormEvent) => {
@@ -42,7 +48,9 @@ export default function Login() {
     setBusy(true)
     try {
       if (step === 'password') {
-        const r = await api.post<{ mfa: boolean }>('/auth/login', { username, password, captcha_id: captcha?.id ?? '', captcha: captchaCode })
+        // With the image code shown, it is checked instead of reCAPTCHA.
+        const recaptcha = recaptchaSiteKey && !captcha ? await recaptchaToken(recaptchaSiteKey, 'login') : ''
+        const r = await api.post<{ mfa: boolean }>('/auth/login', { username, password, captcha_id: captcha?.id ?? '', captcha: captchaCode, recaptcha })
         if (r.mfa) {
           setStep('mfa')
           setPassword('')

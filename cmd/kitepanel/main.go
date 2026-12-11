@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/kitepanel/kitepanel"
@@ -46,6 +47,7 @@ Usage:
   kitepanel reset-password <user> [flags]  set a new random password for a user
   kitepanel add-server <name> [flags]       register a server and print a one-time agent token
   kitepanel restore <file> [flags]          restore a panel backup (stop the panel first)
+  kitepanel recaptcha-off [flags]           turn off reCAPTCHA on the sign-in page (keys are kept)
   kitepanel version
 
 Run "kitepanel serve -h" for flags. Flags can also be set with KITEPANEL_* environment variables.
@@ -68,6 +70,8 @@ func main() {
 		err = addServer(args)
 	case "restore":
 		err = restorePanel(args)
+	case "recaptcha-off":
+		err = recaptchaOff(args)
 	case "version":
 		fmt.Println(Version)
 	default:
@@ -243,6 +247,48 @@ func resetPassword(args []string) error {
 	_ = st.SetTOTP(ctx, u.ID, "", false) // recovery path: also clears 2FA
 	st.Audit(ctx, nil, "cli", "user.password_reset", u.Username, "")
 	fmt.Printf("New password for %s: %s\n(two-factor authentication was disabled for this user)\n", u.Username, pw)
+	return nil
+}
+
+// recaptchaOff is the recovery path when the sign-in page's reCAPTCHA keys stop working.
+func recaptchaOff(args []string) error {
+	cfg, err := config.Load(args)
+	if err != nil {
+		return err
+	}
+	st, err := store.Open(cfg.DataDir)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	ctx := context.Background()
+	kv, err := st.Settings(ctx)
+	if err != nil {
+		return err
+	}
+	const key = "recaptcha"
+	if kv[key] == "" {
+		fmt.Println("reCAPTCHA is not set up.")
+		return nil
+	}
+	val := "" // unreadable settings are removed
+	if _, err := os.Stat(filepath.Join(cfg.DataDir, "secret.key")); err == nil {
+		if sealer, err := secure.LoadSealer(cfg.DataDir); err == nil {
+			if plain, err := sealer.Open(kv[key]); err == nil {
+				var c map[string]any
+				if json.Unmarshal([]byte(plain), &c) == nil {
+					c["enabled"] = false
+					b, _ := json.Marshal(c)
+					val = sealer.Seal(string(b))
+				}
+			}
+		}
+	}
+	if err := st.SetSettings(ctx, map[string]string{key: val}); err != nil {
+		return err
+	}
+	st.Audit(ctx, nil, "cli", "settings.recaptcha", "off", "")
+	fmt.Println("reCAPTCHA is off; the sign-in page stops using it within 30 seconds.")
 	return nil
 }
 

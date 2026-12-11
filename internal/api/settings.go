@@ -161,7 +161,11 @@ func validateSetting(k, v string) bool {
 }
 
 func (s *Server) publicSettings(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]string{"panel_name": PanelName, "primary_color": s.settings.Get("primary_color")})
+	out := map[string]string{"panel_name": PanelName, "primary_color": s.settings.Get("primary_color")}
+	if c := s.recaptcha(r.Context()); c.active() {
+		out["recaptcha_site_key"] = c.SiteKey
+	}
+	writeJSON(w, 200, out)
 }
 
 func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {

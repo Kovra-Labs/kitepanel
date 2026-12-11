@@ -1,11 +1,13 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Shuffle } from 'lucide-react'
 import { api, errorMessage } from '../lib/api'
+import { useAuth } from '../lib/auth'
 import { useBranding } from '../lib/branding'
+import { recaptchaToken } from '../lib/recaptcha'
 import { useApi, useDocumentTitle } from '../lib/hooks'
 import { applyPrimary, contrast, DEFAULT_PRIMARY, PRESET_COLORS } from '../lib/theme'
 import type { Server, Settings as SettingsMap } from '../lib/types'
-import { Alert, Badge, Button, Card, Field, Input, Loading, Meter, PageHeader, Select, Textarea, useToast } from '../components/ui'
+import { Alert, Badge, Button, Card, Field, Input, Loading, Meter, PageHeader, Select, Textarea, useConfirm, useToast } from '../components/ui'
 import { useT } from '../lib/i18n'
 
 function Section({ title, description, children, onSave, saving, dirty }: { title: string; description: string; children: ReactNode; onSave?: () => void; saving?: boolean; dirty?: boolean }) {
@@ -30,6 +32,152 @@ function Section({ title, description, children, onSave, saving, dirty }: { titl
   )
 }
 
+interface RecaptchaView {
+  site_key: string
+  min_score: number
+  enabled: boolean
+  secret_set: boolean
+}
+
+const SCORES = [0.1, 0.3, 0.5, 0.7, 0.9]
+
+/** Owner only: Google reCAPTCHA v3 on the sign-in page. Keys must pass a test from this browser before it turns on. */
+function RecaptchaSection() {
+  const t = useT()
+  const toast = useToast()
+  const confirm = useConfirm()
+  const { data, reload } = useApi<RecaptchaView>('/settings/recaptcha')
+  const [siteKey, setSiteKey] = useState('')
+  const [secret, setSecret] = useState('')
+  const [score, setScore] = useState(0.5)
+  const [busy, setBusy] = useState('')
+
+  useEffect(() => {
+    if (!data) return
+    setSiteKey(data.site_key)
+    setScore(data.min_score || 0.5)
+    setSecret('')
+  }, [data])
+
+  const saved = !!data?.site_key && !!data.secret_set
+  const keysChanged = siteKey.trim() !== (data?.site_key ?? '') || secret.trim() !== ''
+  const ipHost = /^[\d.]+$|:/.test(location.hostname)
+
+  const put = async (what: string, body: Record<string, unknown>) => {
+    setBusy(what)
+    try {
+      return await api.put<{ enabled: boolean; keys_changed: boolean; score: number }>('/settings/recaptcha', body)
+    } catch (e) {
+      toast('danger', errorMessage(e))
+      return null
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const saveKeys = async () => {
+    const r = await put('keys', { site_key: siteKey.trim(), secret: secret.trim(), min_score: score, enabled: false })
+    if (!r) return
+    // The page must reload so its security policy lets Google's script in.
+    toast('ok', t('Keys saved. The page reloads; then press "Test and turn on".'))
+    setTimeout(() => location.reload(), 1500)
+  }
+
+  const turnOn = async () => {
+    if (!data) return
+    setBusy('on')
+    const token = await recaptchaToken(data.site_key, 'settings')
+    setBusy('')
+    if (!token) {
+      toast('danger', t('This browser could not get a reCAPTCHA token. Check that the site key is a v3 key, that {host} is in its domains, and reload the page.', { host: location.hostname }))
+      return
+    }
+    const r = await put('on', { site_key: data.site_key, min_score: score, enabled: true, token })
+    if (!r) return
+    toast('ok', t('reCAPTCHA is on for the sign-in page (test score {score}).', { score: r.score.toFixed(1) }))
+    reload()
+  }
+
+  const update = async (enabled: boolean) => {
+    if (!data) return
+    if (await put(enabled ? 'score' : 'off', { site_key: data.site_key, min_score: score, enabled })) {
+      toast('ok', enabled ? t('Settings saved') : t('reCAPTCHA is off'))
+      reload()
+    }
+  }
+
+  return (
+    <Section title={t('Sign-in reCAPTCHA')} description={t('Google reCAPTCHA v3 checks every sign-in in the background and keeps bots away from the login page. Only owners can change it.')}>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-sm font-medium">{t('Status')}</span>
+        {data?.enabled ? <Badge tone="ok">{t('On')}</Badge> : saved ? <Badge tone="warn">{t('Keys saved, off')}</Badge> : <Badge>{t('Not set up')}</Badge>}
+      </div>
+      <Alert tone={ipHost ? 'warn' : 'info'}>
+        {ipHost
+          ? t('This panel is opened by IP address. reCAPTCHA only works on a domain name: open the panel through a domain first.')
+          : t('Create a key at google.com/recaptcha/admin: type "Score based (v3)" and add the domain {host}. The sign-in page then loads a script from Google.', { host: location.hostname })}
+      </Alert>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <Field label={t('Site key')} htmlFor="rc-site">
+          <Input id="rc-site" className="font-mono" autoComplete="off" spellCheck={false} value={siteKey} onChange={(e) => setSiteKey(e.target.value)} />
+        </Field>
+        <Field label={t('Secret key')} htmlFor="rc-secret" hint={data?.secret_set ? t('Saved and encrypted. Leave empty to keep it.') : t('Stored encrypted and never shown again.')}>
+          <Input id="rc-secret" type="password" className="font-mono" autoComplete="new-password" spellCheck={false} value={secret} onChange={(e) => setSecret(e.target.value)} />
+        </Field>
+      </div>
+      <Field label={t('Minimum score')} htmlFor="rc-score" hint={t('From 0.0 (bot) to 1.0 (human). Below it, or when Google cannot be reached, the image code is asked instead, so nobody is locked out.')}>
+        <Select id="rc-score" value={String(score)} onChange={(e) => setScore(Number(e.target.value))}>
+          {SCORES.map((v) => (
+            <option key={v} value={v}>
+              {v.toFixed(1)}
+              {v === 0.5 ? ' (' + t('recommended') + ')' : ''}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      <p className="text-[13px] text-muted">{t('Locked out anyway? On the server run: kitepanel recaptcha-off')}</p>
+      <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-4">
+        {saved && (
+          <Button
+            variant="ghost"
+            disabled={!!busy}
+            onClick={async () => {
+              if (!(await confirm({ title: t('Remove the reCAPTCHA keys?'), message: t('The sign-in page stops using reCAPTCHA.'), confirmLabel: t('Remove'), danger: true }))) return
+              try {
+                await api.del('/settings/recaptcha')
+                toast('ok', t('reCAPTCHA keys removed'))
+                setTimeout(() => location.reload(), 1000)
+              } catch (e) {
+                toast('danger', errorMessage(e))
+              }
+            }}
+          >
+            {t('Remove keys')}
+          </Button>
+        )}
+        {keysChanged || !saved ? (
+          <Button loading={busy === 'keys'} disabled={!siteKey.trim() || (!secret.trim() && !data?.secret_set) || !!busy} onClick={saveKeys}>
+            {t('Save keys')}
+          </Button>
+        ) : data?.enabled ? (
+          <>
+            <Button variant="secondary" loading={busy === 'off'} disabled={!!busy} onClick={() => update(false)}>
+              {t('Turn off')}
+            </Button>
+            <Button loading={busy === 'score'} disabled={score === data.min_score || !!busy} onClick={() => update(true)}>
+              {t('Save changes')}
+            </Button>
+          </>
+        ) : (
+          <Button loading={busy === 'on'} disabled={!!busy} onClick={turnOn}>
+            {t('Test and turn on')}
+          </Button>
+        )}
+      </div>
+    </Section>
+  )
+}
+
 const RUNTIMES = [
   { key: 'runtime_php', app: 'php', name: 'PHP' },
   { key: 'runtime_nodejs', app: 'nodejs', name: 'Node.js' },
@@ -40,6 +188,7 @@ const RUNTIMES = [
 export default function Settings() {
   const t = useT()
   const branding = useBranding()
+  const { me } = useAuth()
   useDocumentTitle(t('Settings'), branding.panelName)
   const toast = useToast()
   const { data, loading, error, setData } = useApi<SettingsMap>('/settings')
@@ -173,6 +322,8 @@ export default function Settings() {
           </Field>
         </div>
       </Section>
+
+      {me?.user.role === 'owner' && <RecaptchaSection />}
 
       <Section
         title={t('Updates')}

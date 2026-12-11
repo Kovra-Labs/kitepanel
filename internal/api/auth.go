@@ -138,6 +138,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		Password  string `json:"password"`
 		CaptchaID string `json:"captcha_id"`
 		Captcha   string `json:"captcha"`
+		Recaptcha string `json:"recaptcha"` // reCAPTCHA v3 token, when the owner turned it on
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -162,7 +163,9 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		okUser, _ := s.captchaUser.Allowed(userKey)
 		return !okIP || !okUser
 	}
-	if needCaptcha() && !s.captchas.Verify(in.CaptchaID, in.Captcha) {
+	// A failed reCAPTCHA asks for the image code instead; a typed code is always checked (and skips Google).
+	mustType := needCaptcha() || in.Captcha != "" || !s.loginRecaptcha(r, in.Recaptcha)
+	if mustType && !s.captchas.Verify(in.CaptchaID, in.Captcha) {
 		s.loginIP.Fail(ip)
 		msg := "enter the code shown in the image"
 		if in.Captcha != "" {

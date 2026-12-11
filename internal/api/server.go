@@ -45,6 +45,7 @@ type Server struct {
 	captchaUser *auth.Limiter
 	captchaGen  *auth.Limiter
 	captchas    *auth.Captchas
+	recaptchaC  recaptchaCache
 	enrollIP    *auth.Limiter
 	apiIP       *auth.Limiter // failed API key attempts
 	reauthUser  *auth.Limiter // wrong current password / 2FA code while signed in
@@ -256,6 +257,9 @@ func (s *Server) Handler() http.Handler {
 
 	p("GET /api/settings", auth.PermSettingsManage, s.getSettings)
 	p("PUT /api/settings", auth.PermSettingsManage, s.requireSudo(s.putSettings))
+	p("GET /api/settings/recaptcha", auth.PermSettingsManage, requireOwner(s.getRecaptcha))
+	p("PUT /api/settings/recaptcha", auth.PermSettingsManage, requireOwner(s.requireSudo(s.putRecaptcha)))
+	p("DELETE /api/settings/recaptcha", auth.PermSettingsManage, requireOwner(s.requireSudo(s.deleteRecaptcha)))
 	p("GET /api/audit", auth.PermAuditView, s.listAudit)
 	a("GET /api/system/info", s.systemInfo)
 	p("GET /api/system/update", auth.PermPanelUpdate, s.checkUpdate)
@@ -384,7 +388,7 @@ func (s *Server) recoverer(next http.Handler) http.Handler {
 func (s *Server) securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		h.Set("Content-Security-Policy", s.csp(r))
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "same-origin")

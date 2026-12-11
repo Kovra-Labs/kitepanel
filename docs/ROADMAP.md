@@ -47,16 +47,45 @@
 - UUID identifiers for every panel record
 - English / Bahasa Indonesia UI
 
-## Next - v0.7
-- Off-site backup targets (S3-compatible, SFTP)
-- More DNS providers
-- Apache / OpenLiteSpeed / Caddy as website backends
-- Redirects, custom Nginx snippets
-- Sync SSL expiry after certbot renewals
-- phpMyAdmin SSO
-- WAF: request body inspection (optional ModSecurity/Coraza)
+## Done - v0.7 – v0.13 (daily work)
+- Create a database with a website; automatic ports when a default port is taken
+- Files: folder tabs, drag and drop, code editor with syntax colours and line numbers
+- Terminal in a dialog; update terminal with a live log; changelog before updating
+- Per-website Nginx config editor (tested with `nginx -t`, rolled back on failure), error pages, document root
+- Server clean-up; starter pages; Docker Compose websites
+- Search engine crawlers never blocked by the WAF
+
+## Done - v0.14 – v0.20 (runtimes and backups)
+- Per-website PHP/Node.js/Python/Go versions in the terminal and cron; default runtimes
+- App Store shows the versions this server can install; local test server (`make dev-server`)
+- Upload backups; website backups as zip or tar.gz; restore files from another host (cPanel/aaPanel); `.sql` restores
+- Full restore sets the server up as it was (software, home folders, schedules, access)
+- Agent pins the panel's public key; API key page with certificate pin
+
+## Done - v0.21 – v0.26 (operations and security)
+- WAF: server-side event filtering, live attack map, WAF test, permanent history in the panel database (90-day and 1-year ranges)
+- Website log retention (7–366 days); nginx reloads after rotation so no logs are lost
+- Monitoring and alerts (CPU, memory, disk, load, services, agent, certificates), uptime checks, process list
+- Notifications by email (SMTP), Telegram and webhook
+- Git deploy (https or ssh deploy key, command after pull, webhook, deploy history)
+- Access & redirects tab (redirects, password protection, IP rules, PHP settings)
+- Off-site backups to S3-compatible storage (S3, R2, B2, Wasabi, MinIO), encrypted
+- More DNS providers for wildcard certificates (Linode, DNSimple, NS1)
+- PHP extensions after install; quick search (Ctrl+K)
+- Sessions list and revoke, 2FA recovery codes and policy, password confirmation before sensitive actions (every 15 minutes or once per sign-in)
+- The server agent updates itself with the panel
+
+## Next - v0.27
+- **WAF report and export per period**: CSV/PDF per month or year from the permanent history, for audits
+- **One-click WordPress / Laravel**: website, database, download, `wp-config.php`/`.env` and SSL in one step
+- **Clone / staging website**: copy a website and its database to a subdomain
+
+## Next - v0.28
+- **Disk usage per website**, with an optional quota and alert
+- **SFTP as an off-site backup target** (next to S3-compatible storage)
+- **phpMyAdmin single sign-on** from the panel
+- Nginx snippets per website as a separate include (today: the full per-website config editor)
 
 ## Later
-- One-click apps (WordPress, Laravel, Ghost)
-- Notifications (Telegram, email, webhook) and metric alerts
-- Agent self-update from the panel
+- WAF request body inspection (optional Coraza/ModSecurity); heavy and prone to false blocks, so off by default
+- Apache / OpenLiteSpeed / Caddy as website backends (low priority: websites run on Nginx)

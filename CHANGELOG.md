@@ -9,6 +9,11 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.27.0] - 2026-12-12
+
+### Added
+- Settings → Sign-in reCAPTCHA (owners only): Google reCAPTCHA v3 on the login page. The secret key is stored encrypted, and reCAPTCHA only turns on after a test from your browser passes. A low score, or Google being unreachable, asks for the image code instead, so nobody is locked out; `kitepanel recaptcha-off` turns it off from the server.
+
 ## [0.26.0] - 2026-12-12
 
 ### Added
