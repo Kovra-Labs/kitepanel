@@ -9,6 +9,34 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.28.1] - 2026-12-16
+
+### Security
+- **Deleting a website left its keys on the server.** Its Git deploy key always stayed. With "Also delete all files and logs", the Let's Encrypt certificate that KitePanel issued and its DNS provider token are now removed too; a certificate that another config still uses is kept.
+- `/etc/cron.d/kitepanel` could be read by every user of the server, with any password in a cron command. Only root can read it now.
+- An app's start script can only be read by its own website user, not by other websites.
+- SSH: passwords could be turned off when the only key was root's while root login was off, which locked everyone out of SSH.
+- Docker Compose websites can no longer claim the server's GPUs or other devices through `deploy`.
+
+### Fixed
+- **Node.js, Python, Go and other app websites could not start**: their Linux user could not enter `/etc/kitepanel`. Corrected when the agent starts after the update.
+- **Files: ticked names stayed ticked after changing folder** with the tabs or the back button, so Delete, Move or Compress worked on files of the same name in the new folder.
+- On a new server, saving an app's config or the WAF lists before adding the first website closed the agent's folder to Nginx, so Let's Encrypt checks and the error pages failed.
+- Deploys started by a Git push, and websites restored from a full backup, ran without the app's environment variables.
+- Deleting an SFTP account failed or ended the website's own programs, because both share one Linux user ID.
+- Cron commands longer than about 900 characters never ran: cron refuses such lines. They now run from a script file.
+- Full restore used the old folder layout for websites that keep their data outside the website folder.
+- WAF: requests that a website in "Log only" mode merely recorded could ban a visitor on every website.
+- Stopping an App Store job, or losing the connection during it, could leave the package manager half configured.
+- Uptime: the 7-day view of a check that runs every minute missed the newest days.
+- A scheduled backup that could not start raised no alert.
+- Databases and SFTP accounts stay listed as they were when their deletion could not be queued.
+- Website logs with a time range: "Load older" could show up without anything older to load, and the page asked the server more often than needed.
+- Website settings: unsaved changes were lost when a job of the website finished.
+- Backups: "Run now" on a ZIP schedule made a tar.gz.
+- Files: folders named `logs` or `tmp` inside websites of the new layout can be changed and deleted.
+- A failed signature check now says what to do, and website types without a web server choice say why.
+
 ## [0.28.0] - 2026-12-16
 
 ### Added
