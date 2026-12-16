@@ -65,6 +65,9 @@ var protectedPaths = []string{".", "bin", "boot", "dev", "etc", "home", "lib", "
 	"root", "run", "sbin", "srv", "sys", "tmp", "usr", "var", "www", "www/wwwroot", "var/www", "var/lib", "var/log", "opt/kitepanel", "var/lib/kitepanel", "var/lib/kite-agent", "etc/kitepanel"}
 
 func protected(s FSScope, p string) bool {
+	if s.Flat {
+		return p == "." || p == spec.FlatDataDir
+	}
 	if s.Site() {
 		return p == "." || p == "app" || p == "public" || p == "logs" || p == "tmp" || p == spec.FlatDataDir
 	}

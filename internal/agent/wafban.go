@@ -160,6 +160,11 @@ func (w *wafBanner) tick(now time.Time) bool {
 			if !a.Enabled {
 				continue
 			}
+			// A website in "log only" mode is being tested: its matches must not ban visitors
+			// from every website. Its rate limit (cc) does refuse requests, so that counts.
+			if s.Mode == "log" && ev.Result != "cc" {
+				continue
+			}
 			if ev.IP == "" || ev.Result == "blacklist" || w.whitelisted(ev.IP) {
 				continue
 			}

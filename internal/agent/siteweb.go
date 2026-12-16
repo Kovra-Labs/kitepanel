@@ -26,7 +26,7 @@ import (
 // one) is never run or tested as root.
 
 const (
-	webConfRoot = "/var/lib/kite-agent/web" // not /etc/kitepanel: website users cannot enter it
+	webConfRoot = "/var/lib/kite-agent/web"
 	webKeyFile  = "/var/lib/kite-agent/web.key"
 	webTokenHdr = "X-KP-Token"
 )

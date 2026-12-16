@@ -231,8 +231,12 @@ func (r *RPC) siteLogQuery(_ context.Context, req protocol.Request) (any, error)
 	default:
 		return nil, userErr("invalid log")
 	}
-	path := DefaultSitePaths(d).LogDir + "/" + q.Log + ".log"
-	page := LogPage{Entries: []LogEntry{}}
+	return readSiteLog(DefaultSitePaths(d).LogDir+"/"+q.Log+".log", q)
+}
+
+// readSiteLog returns one page of a website log, newest first.
+func readSiteLog(path string, q LogQuery) (any, error) {
+	page, older := LogPage{Entries: []LogEntry{}}, false
 	next, err := scanBack(path, q.Before, func(line []byte, off int64) bool {
 		if !q.textMatch(line) {
 			return true
@@ -258,6 +262,7 @@ func (r *RPC) siteLogQuery(_ context.Context, req protocol.Request) (any, error)
 			e = LogEntry{Message: clip(string(line))}
 		}
 		if q.Since > 0 && e.Time > 0 && e.Time < q.Since {
+			older = true
 			return false
 		}
 		return page.add(e, q.Limit)
@@ -265,8 +270,8 @@ func (r *RPC) siteLogQuery(_ context.Context, req protocol.Request) (any, error)
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
-	if q.Since > 0 && len(page.Entries) > 0 && page.Entries[len(page.Entries)-1].Time < q.Since {
-		page.Entries, next = page.Entries[:len(page.Entries)-1], 0
+	if older {
+		next = 0 // everything before this is older too: no further page
 	}
 	page.Before = next
 	return page, nil

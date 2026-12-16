@@ -75,6 +75,10 @@ func New(cfg *Config, version string, dryRun bool) *Agent {
 // Run connects to the controller and reconnects with backoff until ctx ends.
 func (a *Agent) Run(ctx context.Context) {
 	if !a.dryRun {
+		if err := openStateDir(filepath.Dir(wafState)); err != nil {
+			slog.Warn("agent state folder", "err", err)
+		}
+		fixConfigModes(appConfDir, "/etc/systemd/system", cronFile)
 		go ensureNginxMaps(ctx)
 	}
 	backoff := time.Second
@@ -344,9 +348,10 @@ func (a *Agent) runJob(ctx context.Context, id string, job protocol.Job, send fu
 	stopped := ctl.Stopped()
 	if stopped {
 		err = errStopped
-		if strings.HasPrefix(job.Action, "app.") && !a.dryRun {
-			recoverDpkg(ctx, log)
-		}
+	}
+	// Stopped, out of time or cut off with the connection: apt may be half-way.
+	if jctx.Err() != nil && strings.HasPrefix(job.Action, "app.") && !a.dryRun {
+		recoverDpkg(ctx, log)
 	}
 	res := protocol.JobResult{OK: err == nil, Data: data, Stopped: stopped}
 	if err != nil {
@@ -522,7 +527,7 @@ func (a *Agent) controlJob(id, action string, send func(string, string, any)) {
 	}
 }
 
-// recoverDpkg finishes package setup that a stopped install interrupted, so apt keeps working.
+// recoverDpkg finishes package setup that an interrupted install left behind, so apt keeps working.
 func recoverDpkg(ctx context.Context, log func(string)) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Minute)
 	defer cancel()

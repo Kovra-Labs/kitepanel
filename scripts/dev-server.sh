@@ -4,7 +4,7 @@
 # website users, cron, terminal, files) without touching this machine.
 #
 #   scripts/dev-server.sh up       build, start the container and install (first time)
-#   scripts/dev-server.sh update   rebuild and reinstall the current code (data is kept)
+#   scripts/dev-server.sh update   reinstall the last build (data is kept); `make dev-server-update` builds the current code first
 #   scripts/dev-server.sh info     panel address and first login
 #   scripts/dev-server.sh shell    root shell in the server
 #   scripts/dev-server.sh logs     follow the panel and agent logs

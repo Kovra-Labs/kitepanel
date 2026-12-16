@@ -12,6 +12,7 @@ import (
 type FSScope struct {
 	Root  string `json:"root"`
 	Owner string `json:"owner,omitempty"` // kpN for website scopes
+	Flat  bool   `json:"flat,omitempty"`  // website without folders of the panel inside
 }
 
 func (s FSScope) Validate() error {

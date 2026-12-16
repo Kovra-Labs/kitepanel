@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -107,6 +109,63 @@ func RenderAppEnv(env map[string]string) string {
 	return b.String()
 }
 
+// shareWith lets a website's group use a root-owned file; other websites cannot read it.
+func (e *Executor) shareWith(path, user string, mode os.FileMode) error {
+	if e.DryRun {
+		return nil
+	}
+	_, gid, err := lookupIDs(user)
+	if err != nil {
+		return err
+	}
+	if err := os.Chown(path, -1, gid); err != nil {
+		return err
+	}
+	return os.Chmod(path, mode)
+}
+
+// openDir lets other users pass through a root-owned folder, without listing it. What is
+// secret inside has its own mode.
+func openDir(dir string) {
+	if fi, err := os.Stat(dir); err == nil && fi.Mode().Perm()&0o011 != 0o011 {
+		_ = os.Chmod(dir, fi.Mode().Perm()|0o011)
+	}
+}
+
+// openStateDir creates the agent's state folder before anything makes it with a closed mode:
+// nginx reads ACME challenges and error pages in it, website users their web server's config.
+func openStateDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o711); err != nil {
+		return err
+	}
+	openDir(dir)
+	return nil
+}
+
+var unitUserRe = regexp.MustCompile(`(?m)^User=(\S+)$`)
+
+// fixConfigModes tightens and opens what older versions wrote with the wrong mode.
+func fixConfigModes(apps, units, cron string) {
+	openDir(filepath.Dir(apps)) // closed by the installer up to 0.28.0, so apps could not start
+	if _, err := os.Stat(cron); err == nil {
+		_ = os.Chmod(cron, 0o600) // commands may hold secrets
+	}
+	if _, err := os.Stat(apps); err != nil {
+		return
+	}
+	_ = os.Chmod(apps, 0o711)
+	e := NewExecutor(OSInfo{}, false, func(string) {})
+	scripts, _ := filepath.Glob(apps + "/*.sh")
+	for _, f := range scripts {
+		unit, err := os.ReadFile(units + "/" + appUnitName(strings.TrimSuffix(filepath.Base(f), ".sh")))
+		if m := unitUserRe.FindSubmatch(unit); err == nil && m != nil {
+			if err := e.shareWith(f, string(m[1]), 0o750); err != nil {
+				slog.Warn("app start script mode", "file", f, "err", err)
+			}
+		}
+	}
+}
+
 // applyApp writes and (re)starts the service, or stops it when the site is disabled.
 // sample writes the sample app (and builds the Go one) first.
 func (e *Executor) applyApp(ctx context.Context, s spec.Site, p SitePaths, sample bool) error {
@@ -117,7 +176,8 @@ func (e *Executor) applyApp(ctx context.Context, s spec.Site, p SitePaths, sampl
 	if err := e.mkdirOwned(appDir(s), 0o750, owner); err != nil {
 		return err
 	}
-	if err := e.mkdirOwned(appConfDir, 0o755, "root"); err != nil {
+	openDir(filepath.Dir(appConfDir))
+	if err := e.mkdirOwned(appConfDir, 0o711, "root"); err != nil {
 		return err
 	}
 	if sample {
@@ -137,7 +197,10 @@ func (e *Executor) applyApp(ctx context.Context, s spec.Site, p SitePaths, sampl
 	if err := e.writeFile(appEnvFile(s.Domain), []byte(RenderAppEnv(s.Env)), 0o600); err != nil {
 		return err
 	}
-	if err := e.writeFile(appScript(s.Domain), []byte(RenderAppScript(s)), 0o755); err != nil {
+	if err := e.writeFile(appScript(s.Domain), []byte(RenderAppScript(s)), 0o700); err != nil {
+		return err
+	}
+	if err := e.shareWith(appScript(s.Domain), s.User, 0o750); err != nil {
 		return err
 	}
 	if err := e.writeFile(appUnitPath(s.Domain), []byte(RenderAppUnit(s, p.LogDir)), 0o644); err != nil {

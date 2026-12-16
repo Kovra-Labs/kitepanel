@@ -24,6 +24,7 @@ func TestCheckCompose(t *testing.T) {
 		svc(`"volumes":[{"type":"bind","source":"` + base + `/data","target":"/d"},{"type":"bind","source":"` + base + `/new/dir","target":"/n"},{"type":"volume","source":"db","target":"/v"}]`),
 		svc(`"build":{"context":"` + base + `","dockerfile":"Dockerfile"},"env_file":[{"path":"` + base + `/.env","required":true}]`),
 		svc(`"build":{"context":"https://github.com/a/b.git","cache_from":["a/b:cache","type=registry,ref=a/b"],"cache_to":["type=inline"],"additional_contexts":{"n":"docker-image://nginx"}}`),
+		svc(`"deploy":{"replicas":1,"resources":{"limits":{"cpus":"0.5","memory":"64M"}}}`),
 		svc(`"security_opt":["no-new-privileges:true"],"network_mode":"bridge","privileged":false,"cap_add":[]`),
 		`{"services":{"web":{"image":"nginx"}},"volumes":{"db":{"driver":"local","name":"kp_test_db"}},"networks":{"default":{"name":"kp_test_default"}},"secrets":{"s":{"file":"` + base + `/secret.txt"}}}`,
 	}
@@ -36,6 +37,7 @@ func TestCheckCompose(t *testing.T) {
 		"privileged":      svc(`"privileged":true`),
 		"cap_add":         svc(`"cap_add":["SYS_ADMIN"]`),
 		"devices":         svc(`"devices":[{"source":"/dev/sda","target":"/dev/sda"}]`),
+		"gpu":             svc(`"deploy":{"resources":{"reservations":{"devices":[{"capabilities":["gpu"]}]}}}`),
 		"network_mode":    svc(`"network_mode":"host"`),
 		"pid":             svc(`"pid":"host"`),
 		"container:":      svc(`"ipc":"container:other"`),

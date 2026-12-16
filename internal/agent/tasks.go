@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -513,7 +514,66 @@ func redactPassword(sql string) string {
 	return sql
 }
 
-const cronFile = "/etc/cron.d/kitepanel"
+const (
+	cronFile = "/etc/cron.d/kitepanel"
+	// maxCronCommand: cron silently cuts a command at about 1000 characters.
+	maxCronCommand = 900
+)
+
+// cronScriptDir holds the commands too long for a crontab line; tests point it elsewhere.
+var cronScriptDir = "/var/lib/kite-agent/cron"
+
+func cronScriptFile(id string) string { return cronScriptDir + "/" + id + ".sh" }
+
+func cronDir(c spec.Cron) string {
+	if c.SiteID != "" {
+		return spec.SiteBase(c.SiteDomain)
+	}
+	return "/root"
+}
+
+// cronCommand is the job's crontab command; long says it runs from its script file.
+func cronCommand(c spec.Cron) (cmd string, long bool) {
+	to := " >> " + c.LogPath() + " 2>&1"
+	// cron treats % as newline unless escaped.
+	cmd = strings.ReplaceAll(cronScript(c, cronDir(c)), "%", `\%`) + to
+	if len(cmd) > maxCronCommand {
+		return "/bin/sh " + cronScriptFile(c.ID) + to, true
+	}
+	return cmd, false
+}
+
+// syncCronScripts writes the script files of long commands and removes the others.
+func (e *Executor) syncCronScripts(entries []spec.Cron) error {
+	keep := map[string]bool{}
+	for _, c := range entries {
+		if _, long := cronCommand(c); !long || !c.Enabled {
+			continue
+		}
+		if len(keep) == 0 {
+			if err := e.mkdirOwned(cronScriptDir, 0o711, "root"); err != nil {
+				return err
+			}
+		}
+		f := cronScriptFile(c.ID)
+		keep[f] = true
+		if err := e.writeFile(f, []byte(cronScript(c, cronDir(c))+"\n"), 0o600); err != nil {
+			return err
+		}
+		if c.SiteID != "" {
+			if err := e.shareWith(f, c.RunAs(), 0o640); err != nil {
+				return err
+			}
+		}
+	}
+	old, _ := filepath.Glob(cronScriptDir + "/*.sh")
+	for _, f := range old {
+		if !keep[f] {
+			_ = e.removeFile(f)
+		}
+	}
+	return nil
+}
 
 // cronPath is runtimePath; tests replace it.
 var cronPath = runtimePath
@@ -536,13 +596,8 @@ func RenderCron(entries []spec.Cron) string {
 		if !c.Enabled {
 			continue
 		}
-		dir := "/root"
-		if c.SiteID != "" {
-			dir = spec.SiteBase(c.SiteDomain)
-		}
-		// cron treats % as newline unless escaped.
-		cmd := strings.ReplaceAll(cronScript(c, dir), "%", `\%`)
-		fmt.Fprintf(&b, "# job %s\n%s %s %s >> %s 2>&1\n", c.ID, c.Schedule, c.RunAs(), cmd, c.LogPath())
+		cmd, _ := cronCommand(c)
+		fmt.Fprintf(&b, "# job %s\n%s %s %s\n", c.ID, c.Schedule, c.RunAs(), cmd)
 	}
 	return b.String()
 }
@@ -571,8 +626,11 @@ func (e *Executor) CronSync(ctx context.Context, cs spec.CronSync) error {
 	if err := e.mkdirOwned(spec.CronLogRoot, 0o750, "root"); err != nil {
 		return err
 	}
-	// cron.d files must not be group/world writable or cron ignores them.
-	if err := e.writeFile(cronFile, []byte(RenderCron(cs.Entries)), 0o644); err != nil {
+	if err := e.syncCronScripts(cs.Entries); err != nil {
+		return err
+	}
+	// Root only: commands may hold secrets of other websites.
+	if err := e.writeFile(cronFile, []byte(RenderCron(cs.Entries)), 0o600); err != nil {
 		return err
 	}
 	e.Log(fmt.Sprintf("%d job(s) scheduled", countEnabled(cs.Entries)))
@@ -596,11 +654,7 @@ func (e *Executor) CronRun(ctx context.Context, c spec.Cron) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
-	dir := "/root"
-	if c.SiteID != "" {
-		dir = spec.SiteBase(c.SiteDomain)
-	}
-	script := cronScript(c, dir)
+	script := cronScript(c, cronDir(c))
 	if c.SiteID != "" {
 		return e.cmd(ctx, "runuser", "-u", c.RunAs(), "--", "/bin/sh", "-c", script)
 	}

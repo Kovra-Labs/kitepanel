@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -442,8 +443,8 @@ func keepsAccess(r UFWRule, ports []int) bool {
 func (e *Executor) applySSH(ctx context.Context, c spec.SSHConfig, keep []int) error {
 	if !e.DryRun {
 		if !c.PasswordAuth {
-			if !hasAuthorizedKey() {
-				return errors.New("no SSH keys found in any authorized_keys: add a key before turning off passwords")
+			if !hasAuthorizedKey("/", c.PermitRootLogin != "no") {
+				return errors.New("no SSH key found of a user who may log in: add a key before turning off passwords")
 			}
 		}
 		if ufw := ufwStatus(ctx); ufw.Active {
@@ -477,17 +478,21 @@ func (e *Executor) applySSH(ctx context.Context, c spec.SSHConfig, keep []int) e
 	return e.cmd(ctx, "systemctl", "reload", "ssh")
 }
 
-func hasAuthorizedKey() bool {
-	paths := []string{"/root/.ssh/authorized_keys"}
-	if homes, err := os.ReadDir("/home"); err == nil {
-		for _, h := range homes {
-			paths = append(paths, "/home/"+h.Name()+"/.ssh/authorized_keys")
-		}
+// hasAuthorizedKey looks for an SSH key of a user who may log in (root only when allowed).
+func hasAuthorizedKey(fsRoot string, rootLogin bool) bool {
+	paths, _ := filepath.Glob(filepath.Join(fsRoot, "home/*/.ssh/authorized_keys"))
+	if rootLogin {
+		paths = append(paths, filepath.Join(fsRoot, "root/.ssh/authorized_keys"))
 	}
 	for _, p := range paths {
 		b, err := os.ReadFile(p)
-		if err == nil && (strings.Contains(string(b), "ssh-") || strings.Contains(string(b), "ecdsa-") || strings.Contains(string(b), "sk-")) {
-			return true
+		if err != nil {
+			continue
+		}
+		for l := range strings.Lines(string(b)) {
+			if l = strings.TrimSpace(l); !strings.HasPrefix(l, "#") && (strings.Contains(l, "ssh-") || strings.Contains(l, "ecdsa-") || strings.Contains(l, "sk-")) {
+				return true
+			}
 		}
 	}
 	return false

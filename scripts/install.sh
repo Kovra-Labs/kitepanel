@@ -52,7 +52,8 @@ install -d -o kitepanel -g kitepanel -m 0750 /var/lib/kitepanel
 install -d -o root -g root -m 0755 /opt/kitepanel /opt/kitepanel/bin
 # The panel binary lives in its own directory so self-update can replace it.
 install -d -o kitepanel -g kitepanel -m 0755 /opt/kitepanel/panel
-install -d -m 0750 -g kitepanel /etc/kitepanel
+# Passable, not listable: website users start their apps from /etc/kitepanel/apps.
+install -d -m 0751 -g kitepanel /etc/kitepanel
 install -o kitepanel -g kitepanel -m 0755 "$TMP/kitepanel" /opt/kitepanel/panel/kitepanel
 install -o root -g root -m 0755 "$TMP/kite-agent-linux-$ARCH" /opt/kitepanel/bin/kite-agent
 rm -f /opt/kitepanel/bin/kitepanel /opt/kitepanel/bin/kite-agent-linux-*  # layout of v0.1

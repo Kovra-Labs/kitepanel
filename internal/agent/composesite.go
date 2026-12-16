@@ -406,6 +406,19 @@ func checkService(name string, svc map[string]json.RawMessage, inside func(what,
 			return refuse("service %q: %s is not allowed", name, k)
 		}
 	}
+	var deploy struct {
+		Resources struct {
+			Reservations struct {
+				Devices json.RawMessage `json:"devices"`
+			} `json:"reservations"`
+		} `json:"resources"`
+	}
+	if err := read("deploy", &deploy); err != nil {
+		return err
+	}
+	if !emptyJSON(deploy.Resources.Reservations.Devices) { // the long form of "gpus"
+		return refuse("service %q: reserving devices is not allowed", name)
+	}
 	for _, k := range []string{"network_mode", "pid", "ipc", "uts", "cgroup"} {
 		var v string
 		if err := read(k, &v); err != nil {

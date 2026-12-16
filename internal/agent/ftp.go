@@ -155,8 +155,8 @@ func (e *Executor) FTPAccountJob(ctx context.Context, j spec.FTPJob) (err error)
 		}
 	case "delete":
 		if a.SFTP {
-			// End open sessions, then remove the login (its files belong to the website and stay).
-			_ = e.cmd(ctx, "pkill", "-KILL", "-u", a.Username)
+			// End this login's sessions only: the website's own processes have the same UID.
+			_ = e.cmd(ctx, "pkill", "-KILL", "-f", sftpSessionPattern(a.Username))
 			if err := e.deleteSFTPUser(ctx, a.Username); err != nil {
 				return err
 			}
@@ -200,7 +200,15 @@ func (e *Executor) deleteSFTPUser(ctx context.Context, name string) error {
 	if err := e.checkOwnedUser(name); err != nil {
 		return err
 	}
-	return e.cmd(ctx, "userdel", name)
+	// -f: the website's processes share the UID and would count as this user being logged in.
+	// Without -r the home folder (the website's) is never touched.
+	return e.cmd(ctx, "userdel", "-f", name)
+}
+
+// sftpSessionPattern matches the process titles of one login's SSH sessions, such as
+// "sshd: name@notty", "sshd-session: name@internal-sftp" and "sshd: name [priv]".
+func sftpSessionPattern(name string) string {
+	return "^sshd(-session)?: " + name + "(@| \\[priv\\])"
 }
 
 func pureUserExists(ctx context.Context, name string) bool {

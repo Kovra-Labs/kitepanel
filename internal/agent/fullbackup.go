@@ -38,7 +38,7 @@ var fullConfigGlobs = []string{
 	"/etc/nginx/conf.d/kp-*.conf", "/etc/nginx/conf.d/kitepanel-*.conf", "/etc/nginx/conf.d/00-kitepanel-*.conf", "/etc/nginx/kitepanel",
 	"/etc/php/*/fpm/pool.d/kp-*.conf",
 	"/etc/letsencrypt",
-	"/etc/cron.d/kitepanel", "/etc/logrotate.d/kitepanel",
+	cronFile, cronScriptDir, "/etc/logrotate.d/kitepanel",
 	"/etc/systemd/system/kp-app-*.service", "/etc/systemd/system/kp-web-*.service", "/etc/systemd/system/kp-pgadmin.service",
 	webConfRoot, webKeyFile,
 	"/etc/kitepanel/apps", "/etc/kitepanel/tools",
@@ -449,7 +449,7 @@ func (e *Executor) FullRestore(ctx context.Context, j spec.FullBackupJob) (json.
 					if !spec.ValidSysUser(s.User) || !spec.ValidDomain(s.Domain) {
 						return nil, errors.New("invalid website in manifest")
 					}
-					if err := e.ensureSiteUser(ctx, s.User, spec.SiteBase(s.Domain), nginxUser()); err != nil {
+					if err := e.ensureSiteUser(ctx, s.User, spec.SiteDataDir(s.Domain, s.Flat), nginxUser()); err != nil {
 						warn("user " + s.User + ": " + err.Error())
 					}
 				}
@@ -666,7 +666,9 @@ func (e *Executor) restoreConfigs(ctx context.Context, r io.Reader) error {
 	if fileExists(webKeyFile) { // websites that are already here use it
 		args = append(args, "--exclude="+strings.TrimPrefix(webKeyFile, "/"))
 	}
-	return e.cmd(ctx, "tar", args...)
+	err = e.cmd(ctx, "tar", args...)
+	fixConfigModes(appConfDir, "/etc/systemd/system", cronFile) // backups of older versions
+	return err
 }
 
 // reloadAfterRestore tests and reloads what the restored configs affect.

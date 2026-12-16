@@ -481,6 +481,27 @@ func (e *Executor) issueCert(ctx context.Context, s spec.Site, p SitePaths) erro
 	return nil
 }
 
+// etcRoot is where certbot and other services keep their settings; tests point it elsewhere.
+var etcRoot = "/etc"
+
+// removeCert deletes a deleted website's certificate and DNS API token: it could no longer be
+// renewed, and the token can edit the whole zone. A certificate made outside KitePanel, or that
+// another service (mail, the panel itself) uses too, stays.
+func (e *Executor) removeCert(ctx context.Context, domain string) {
+	conf, _ := os.ReadFile(etcRoot + "/letsencrypt/renewal/" + domain + ".conf")
+	if !strings.Contains(string(conf), dnsCredDir+"/") && !strings.Contains(string(conf), spec.ACMERoot) && !e.DryRun {
+		return
+	}
+	if used, _ := output(ctx, "grep", "-rlsF", "--exclude-dir=letsencrypt", "/etc/letsencrypt/live/"+domain+"/", etcRoot); strings.TrimSpace(used) != "" && !e.DryRun {
+		e.Log("certificate kept, it is also used in: " + strings.Join(strings.Fields(used), ", "))
+		return
+	}
+	if err := e.cmd(ctx, "certbot", "delete", "--cert-name", domain, "--non-interactive"); err != nil {
+		e.Log("certificate not removed: " + err.Error())
+	}
+	_ = e.removeFile(dnsCredDir + "/" + domain + ".ini")
+}
+
 // SiteDelete removes the vhost and pool; with deleteFiles also the files, logs and Linux user.
 func (e *Executor) SiteDelete(ctx context.Context, d spec.SiteDelete) error {
 	s := d.Site
@@ -511,6 +532,7 @@ func (e *Executor) SiteDelete(ctx context.Context, d spec.SiteDelete) error {
 		e.Log("files kept in " + p.Base)
 		return nil
 	}
+	e.removeCert(ctx, s.Domain)
 	dirs := []string{p.Base, p.LogDir}
 	if p.Data != p.Base {
 		dirs = append(dirs, p.Data)
@@ -543,11 +565,11 @@ func (e *Executor) removeFile(path string) error {
 	return os.Remove(path)
 }
 
-// removeAll deletes only site trees under the KitePanel-managed roots.
+// removeAll deletes only website folders (files, logs, data, deploy key) under the KitePanel-managed roots.
 func (e *Executor) removeAll(path string) error {
 	clean := filepath.Clean(path)
 	ok := false
-	for _, root := range []string{spec.WebRoot + "/", spec.SiteLogRoot + "/", spec.SiteDataRoot + "/"} {
+	for _, root := range []string{spec.WebRoot + "/", spec.SiteLogRoot + "/", spec.SiteDataRoot + "/", gitKeyRoot + "/"} {
 		rest, found := strings.CutPrefix(clean+"/", root)
 		if found && rest != "" && !strings.Contains(strings.TrimSuffix(rest, "/"), "/") {
 			ok = true
