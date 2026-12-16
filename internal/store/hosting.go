@@ -173,7 +173,7 @@ func (s *Store) UpdateSite(ctx context.Context, x *Site) error {
 	return err
 }
 
-// SetSiteErrorPages stores the error page mode and custom pages and marks the site pending.
+// SetSiteGit stores the website's Git deploy settings.
 func (s *Store) SetSiteGit(ctx context.Context, id, git string) error {
 	_, err := s.DB.ExecContext(ctx, `UPDATE sites SET git=? WHERE id=?`, git, id)
 	return err
@@ -201,6 +201,12 @@ func (s *Store) SetSiteNginx(ctx context.Context, id, conf string) error {
 
 func (s *Store) SetSiteStatus(ctx context.Context, id string, status string) error {
 	_, err := s.DB.ExecContext(ctx, `UPDATE sites SET status=? WHERE id=?`, status, id)
+	return err
+}
+
+// SettleSite sets the outcome of a change; a website that is being deleted stays so.
+func (s *Store) SettleSite(ctx context.Context, id string, status string) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE sites SET status=? WHERE id=? AND status<>'deleting'`, status, id)
 	return err
 }
 

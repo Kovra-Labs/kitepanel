@@ -30,6 +30,10 @@ type Envelope struct {
 	Data json.RawMessage `json:"data,omitempty"`
 }
 
+// MaxMessage is the largest message either side reads. A bigger one closes the connection,
+// which ends every running job, so nothing above it may be sent.
+const MaxMessage = 8 << 20
+
 func Encode(typ string, id string, data any) ([]byte, error) {
 	raw, err := json.Marshal(data)
 	if err != nil {
@@ -99,6 +103,7 @@ type JobResult struct {
 	Error   string          `json:"error,omitempty"`
 	Data    json.RawMessage `json:"data,omitempty"`
 	Stopped bool            `json:"stopped,omitempty"` // ended by a stop request
+	Lost    bool            `json:"-"`                 // the panel gave up on it: what it did on the server is unknown
 }
 
 // Job control actions.

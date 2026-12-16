@@ -104,6 +104,15 @@ func (s *Server) verifyIdentity(w http.ResponseWriter, r *http.Request, password
 		writeErr(w, 429, "too many attempts, try again in "+wait.Round(time.Second).String())
 		return false
 	}
+	release, ok := s.passwordSlot(w, r)
+	if !ok {
+		return false
+	}
+	defer release()
+	if ok, _ := s.reauthUser.Allowed(key); !ok {
+		writeErr(w, 429, "too many attempts, try again later")
+		return false
+	}
 	if len(password) > 128 || !auth.VerifyPassword(password, u.PasswordHash) {
 		s.reauthUser.Fail(key)
 		s.audit(r, "auth.reauth_failed", "")

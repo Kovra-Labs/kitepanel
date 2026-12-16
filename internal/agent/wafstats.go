@@ -57,7 +57,8 @@ func accessTime(line []byte) int64 {
 	return t.Unix()
 }
 
-// Lines per chunk (vars: tests shrink them). A chunk of events stays well under the 8 MB message limit.
+// Lines per chunk (vars: tests shrink them). Visitors choose how long a line is, so a chunk
+// of events also stops at maxPageBytes.
 var ingestWAFLines, ingestAccessLines = 5_000, 200_000
 
 const (
@@ -97,6 +98,7 @@ type chunk struct {
 	kind  string
 	geo   bool
 	index map[string]int
+	size  int // encoded bytes of the events
 }
 
 func newChunk(kind string) *chunk {
@@ -107,7 +109,13 @@ func newChunk(kind string) *chunk {
 	return c
 }
 
-func (c *chunk) add(line []byte) {
+// add takes one line; it returns false once the chunk is full.
+func (c *chunk) add(line []byte) bool {
+	c.take(line)
+	return c.size < maxPageBytes
+}
+
+func (c *chunk) take(line []byte) {
 	if c.kind == "access" {
 		if t := accessTime(line); t > 0 {
 			c.out.Counts[t-t%protocol.WAFIngestBucket]++
@@ -130,6 +138,7 @@ func (c *chunk) add(line []byte) {
 	}
 	c.index[key] = len(c.out.Events)
 	c.out.Events = append(c.out.Events, ev)
+	c.size += jsonSize(ev)
 }
 
 func truncStr(s string, n int) string {
@@ -227,10 +236,8 @@ func (c *chunk) history(base string, q protocol.WAFIngestReq, limit int) error {
 		if n++; n <= q.Skip {
 			continue
 		}
-		if ok {
-			c.add(line)
-		}
-		if n-q.Skip >= limit {
+		more := !ok || c.add(line)
+		if !more || n-q.Skip >= limit {
 			c.out.Lines, c.out.More = n, true
 			return nil
 		}
@@ -239,8 +246,8 @@ func (c *chunk) history(base string, q protocol.WAFIngestReq, limit int) error {
 	return nil
 }
 
-// readNewLines feeds complete lines from off on; a line still being written is left for next time.
-func readNewLines(name string, off int64, limit int, fn func([]byte)) (end int64, n int, eof bool, err error) {
+// readNewLines feeds complete lines from off on until fn returns false; a line still being written is left for next time.
+func readNewLines(name string, off int64, limit int, fn func([]byte) bool) (end int64, n int, eof bool, err error) {
 	f, err := os.Open(name)
 	if err != nil {
 		return off, 0, true, nil
@@ -258,8 +265,8 @@ func readNewLines(name string, off int64, limit int, fn func([]byte)) (end int64
 		}
 		end += int64(size)
 		n++
-		if ok {
-			fn(line)
+		if ok && !fn(line) {
+			break
 		}
 	}
 	_, err = br.Peek(1)

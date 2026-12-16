@@ -26,6 +26,38 @@ const (
 // maxMFAAttempts ends a sign-in after this many wrong 2FA codes.
 const maxMFAAttempts = 5
 
+// maxPasswordChecks bounds the memory of password hashing (64 MB each): sign-ins need no account.
+const maxPasswordChecks = 4
+
+// passwordSlot waits for a free password check; the caller must call release. Checking the
+// limiters again after it keeps a burst of parallel guesses within their limits.
+func (s *Server) passwordSlot(w http.ResponseWriter, r *http.Request) (release func(), ok bool) {
+	t := time.NewTimer(15 * time.Second)
+	defer t.Stop()
+	select {
+	case s.pwGate <- struct{}{}:
+		return func() { <-s.pwGate }, true
+	case <-r.Context().Done():
+	case <-t.C:
+	}
+	writeErr(w, 503, "the panel is busy, try again")
+	return nil, false
+}
+
+// sessionLive reports whether an open socket's session may still be used: the checks of
+// requireAuth, repeated while the socket stays open.
+func (s *Server) sessionLive(ctx context.Context, hash string) bool {
+	sess, err := s.store.SessionByHash(ctx, hash)
+	if err != nil || sess.MFAPending {
+		return false
+	}
+	if idle := s.idleLimit(); idle > 0 && time.Since(time.Unix(sess.LastSeenAt, 0)) > idle {
+		return false
+	}
+	u, err := s.store.UserByID(ctx, sess.UserID)
+	return err == nil && !u.Disabled
+}
+
 func userFrom(ctx context.Context) *store.User {
 	u, _ := ctx.Value(ctxUser).(*store.User)
 	return u
@@ -174,6 +206,17 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 401, map[string]any{"error": msg, "captcha": true})
 		return
 	}
+	release, ok := s.passwordSlot(w, r)
+	if !ok {
+		return
+	}
+	defer release()
+	okIP, _ := s.loginIP.Allowed(ip)
+	okUser, _ := s.loginUser.Allowed(userKey)
+	if !okIP || !okUser {
+		writeErr(w, 429, "too many attempts, try again later")
+		return
+	}
 	u, err := s.store.UserByName(r.Context(), in.Username)
 	if err != nil {
 		auth.VerifyDummy(in.Password)
@@ -188,9 +231,9 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 401, map[string]any{"error": "invalid username or password", "captcha": needCaptcha()})
 		return
 	}
-	s.loginUser.Reset(userKey)
-	s.captchaUser.Reset(userKey)
 	if u.TOTPEnabled {
+		// The failure counters stay until the code is right: otherwise someone who knows the
+		// password could clear them again and again while guessing codes.
 		if _, err := s.newSession(w, r, u, true); err != nil {
 			internalErr(w, r, err)
 			return
@@ -219,6 +262,9 @@ func (s *Server) newCaptcha(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, u *store.User) {
+	userKey := "u:" + strings.ToLower(u.Username)
+	s.loginUser.Reset(userKey)
+	s.captchaUser.Reset(userKey)
 	if _, err := s.newSession(w, r, u, false); err != nil {
 		internalErr(w, r, err)
 		return
@@ -258,16 +304,23 @@ func (s *Server) verify2FA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	userKey := "u:" + strings.ToLower(u.Username)
-	if ok, _ := s.loginUser.Allowed(userKey); !ok {
+	// The attempt is counted before the code is checked, so parallel guesses cannot slip past
+	// the limits. finishLogin clears the user's count.
+	if !s.loginUser.Take(userKey) {
 		writeErr(w, 429, "too many attempts")
+		return
+	}
+	n, err := s.store.AddMFAAttempt(r.Context(), hash)
+	if err != nil || n > maxMFAAttempts {
+		_ = s.store.DeleteSession(r.Context(), hash)
+		writeErr(w, 401, "session expired, log in again")
 		return
 	}
 	if len(in.Code) > 32 || !s.checkSecondFactor(r, u, in.Code) {
 		s.loginIP.Fail(ip)
-		s.loginUser.Fail(userKey)
 		s.store.Audit(r.Context(), &u.ID, u.Username, "auth.2fa_failed", "", ip)
 		// Too many wrong codes end this sign-in: the password must be entered again.
-		if n, err := s.store.AddMFAAttempt(r.Context(), hash); err != nil || n >= maxMFAAttempts {
+		if n >= maxMFAAttempts {
 			_ = s.store.DeleteSession(r.Context(), hash)
 			writeErr(w, 401, "session expired, log in again")
 			return
@@ -275,9 +328,7 @@ func (s *Server) verify2FA(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 401, "invalid code")
 		return
 	}
-	s.loginUser.Reset(userKey)
 	_ = s.store.DeleteSession(r.Context(), hash)
-	s.loginIP.Reset(ip)
 	s.finishLogin(w, r, u)
 }
 
@@ -325,7 +376,7 @@ func (s *Server) updateMe(w http.ResponseWriter, r *http.Request) {
 	}
 	u := userFrom(r.Context())
 	u.Email, u.Theme = in.Email, in.Theme
-	if err := s.store.UpdateUser(r.Context(), u); err != nil {
+	if err := s.store.UpdateProfile(r.Context(), u.ID, u.Email, u.Theme); err != nil {
 		internalErr(w, r, err)
 		return
 	}
@@ -344,6 +395,15 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 	key := "id:" + u.ID
 	if ok, wait := s.reauthUser.Allowed(key); !ok {
 		writeErr(w, 429, "too many attempts, try again in "+wait.Round(time.Second).String())
+		return
+	}
+	release, ok := s.passwordSlot(w, r)
+	if !ok {
+		return
+	}
+	defer release()
+	if ok, _ := s.reauthUser.Allowed(key); !ok {
+		writeErr(w, 429, "too many attempts, try again later")
 		return
 	}
 	if len(in.Current) > 128 || !auth.VerifyPassword(in.Current, u.PasswordHash) {
@@ -384,6 +444,9 @@ func (s *Server) setup2FA(w http.ResponseWriter, r *http.Request) {
 		internalErr(w, r, err)
 		return
 	}
+	s.totpMu.Lock()
+	delete(s.totpLast, u.ID) // used codes of an old authenticator say nothing about the new one
+	s.totpMu.Unlock()
 	writeJSON(w, 200, map[string]string{"secret": secret, "url": auth.TOTPURL(PanelName, u.Username, secret)})
 }
 
@@ -395,12 +458,24 @@ func (s *Server) enable2FA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u := userFrom(r.Context())
+	if u.TOTPEnabled {
+		// New recovery codes have their own endpoint, which asks for the password.
+		writeErr(w, 409, "two-factor authentication is already enabled")
+		return
+	}
+	key := "id:" + u.ID
+	if ok, wait := s.reauthUser.Allowed(key); !ok {
+		writeErr(w, 429, "too many attempts, try again in "+wait.Round(time.Second).String())
+		return
+	}
 	secret, err := s.sealer.Open(u.TOTPSecret)
 	if u.TOTPSecret == "" || err != nil {
 		writeErr(w, 409, "start the setup first")
 		return
 	}
-	if !auth.VerifyTOTP(secret, in.Code) {
+	// The code is used up here, so it cannot be replayed to sign in.
+	if step, ok := auth.VerifyTOTPStep(secret, in.Code); !ok || !s.useTOTPStep(u.ID, step) {
+		s.reauthUser.Fail(key)
 		writeErr(w, 422, "invalid code")
 		return
 	}

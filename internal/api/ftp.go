@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/kitepanel/kitepanel/internal/protocol"
 	"github.com/kitepanel/kitepanel/internal/spec"
 	"github.com/kitepanel/kitepanel/internal/store"
 )
@@ -82,6 +83,10 @@ func (s *Server) createFTP(w http.ResponseWriter, r *http.Request) {
 	site, err := s.store.SiteByID(r.Context(), in.SiteID)
 	if err != nil {
 		writeErr(w, 422, "choose one of your websites")
+		return
+	}
+	if site.Status == "deleting" {
+		writeErr(w, 409, errSiteDeleting)
 		return
 	}
 	if in.Password == "" {
@@ -194,17 +199,20 @@ func (s *Server) deleteFTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // ftpDone settles the account record once its job ends.
-func (s *Server) ftpDone(ctx context.Context, id string, ok bool) {
+func (s *Server) ftpDone(ctx context.Context, id string, res protocol.JobResult) {
 	a, err := s.store.FTPByID(ctx, id)
 	if err != nil {
 		return
 	}
 	switch {
-	case a.Status == "pending" && ok:
+	case a.Status == "pending" && res.OK:
 		_ = s.store.SetFTPStatus(ctx, id, "active")
+	case a.Status == "pending" && res.Lost:
+		// The login may exist on the server: keep it visible, so it can be deleted.
+		_ = s.store.SetFTPStatus(ctx, id, "error")
 	case a.Status == "pending":
 		_ = s.store.DeleteFTP(ctx, id) // nothing was created; allow retrying the name
-	case a.Status == "deleting" && ok:
+	case a.Status == "deleting" && res.OK:
 		_ = s.store.DeleteFTP(ctx, id)
 	case a.Status == "deleting":
 		_ = s.store.SetFTPStatus(ctx, id, "error")

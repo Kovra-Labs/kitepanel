@@ -395,6 +395,17 @@ func (s *Server) computeWAFStats(ctx context.Context, domains []string, hours in
 		out.Series = append(out.Series, b)
 	}
 	short := hours <= 1
+	if short { // details are capped per day: on such a day the hourly summary is the complete one
+		rules, err := s.store.WAFTop(ctx, domains, "rule", out.Since, true, 100)
+		if err != nil {
+			return out, err
+		}
+		n := 0
+		for _, c := range rules {
+			n += c.Count
+		}
+		short = n >= out.Blocked
+	}
 	for _, q := range []struct {
 		dst   *[]store.WAFCount
 		kind  string

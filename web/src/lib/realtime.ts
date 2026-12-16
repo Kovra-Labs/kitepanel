@@ -16,6 +16,7 @@ type Listener = () => void
 class Realtime {
   private ws: WebSocket | null = null
   private retry = 1000
+  private timer: ReturnType<typeof setTimeout> | undefined
   private stopped = true
   private listeners = new Set<Listener>()
   private handlers = new Set<(e: RtEvent) => void>()
@@ -24,6 +25,8 @@ class Realtime {
   online: boolean | null = null // null: unknown until the first event
   connected = false
   version = 0
+  /** Runs when the panel closes the socket because the session ended. */
+  onExpired: (() => void) | null = null
 
   start() {
     if (!this.stopped) return
@@ -33,8 +36,12 @@ class Realtime {
 
   stop() {
     this.stopped = true
-    this.ws?.close()
+    clearTimeout(this.timer) // or a quick sign-in would open two sockets
+    const ws = this.ws
     this.ws = null
+    this.connected = false
+    ws?.close()
+    this.bump()
   }
 
   private connect() {
@@ -55,11 +62,13 @@ class Realtime {
       }
       this.handle(ev)
     }
-    ws.onclose = () => {
+    ws.onclose = (e) => {
+      if (this.ws !== ws) return // replaced by a newer socket
       this.connected = false
       this.bump()
       if (this.stopped) return
-      setTimeout(() => !this.stopped && this.connect(), this.retry)
+      if (e.code === 1008) this.onExpired?.()
+      this.timer = setTimeout(() => !this.stopped && this.connect(), this.retry)
       this.retry = Math.min(this.retry * 2, 30000)
     }
   }

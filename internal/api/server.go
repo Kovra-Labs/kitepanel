@@ -50,9 +50,11 @@ type Server struct {
 	apiIP       *auth.Limiter // failed API key attempts
 	reauthUser  *auth.Limiter // wrong current password / 2FA code while signed in
 	hookIP      *auth.Limiter // wrong Git webhook addresses
+	pwGate      chan struct{} // password checks running at once
 	mon         *monitor
 	monOnce     sync.Once
 	settings    *settingsCache
+	ownersMu    sync.Mutex // held while the number of owners may change
 	totpMu      sync.Mutex
 	totpLast    map[string]int64
 	repair      repairTracker
@@ -95,6 +97,7 @@ func New(o Options) *Server {
 		apiIP:       auth.NewLimiter(20, 15*time.Minute, 15*time.Minute),
 		reauthUser:  auth.NewLimiter(5, 15*time.Minute, 15*time.Minute),
 		hookIP:      auth.NewLimiter(10, 15*time.Minute, 15*time.Minute),
+		pwGate:      make(chan struct{}, maxPasswordChecks),
 		totpLast:    map[string]int64{},
 		mon:         newMonitor(),
 	}
@@ -114,6 +117,7 @@ func New(o Options) *Server {
 		}
 		s.resyncDBTools(ctx)
 		s.resyncWAF(ctx)
+		s.fixDBGrants(ctx)
 		s.autoGeoIP(ctx)
 		s.addCertNames(ctx)
 		s.moveSiteData(ctx)
@@ -466,7 +470,8 @@ func ipAllowed(ip, list string) bool {
 func (s *Server) clientIP(r *http.Request) string {
 	if s.cfg.TrustProxy {
 		// The trusted proxy appends the address it saw: the rightmost entry. Earlier ones are client-supplied.
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+		// A proxy may add its own header line instead of extending the client's, so read them all.
+		if xff := strings.Join(r.Header.Values("X-Forwarded-For"), ","); xff != "" {
 			parts := strings.Split(xff, ",")
 			if ip := net.ParseIP(strings.TrimSpace(parts[len(parts)-1])); ip != nil {
 				return ip.String()

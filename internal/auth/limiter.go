@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"net/netip"
 	"sync"
 	"time"
 )
@@ -26,11 +27,24 @@ func NewLimiter(max int, window, lockout time.Duration) *Limiter {
 	return l
 }
 
+// limitKey groups IPv6 addresses by their /64: one visitor owns at least that many, so
+// counting single addresses would limit nobody.
+func limitKey(key string) string {
+	a, err := netip.ParseAddr(key)
+	if err != nil {
+		return key // a user name
+	}
+	if a = a.Unmap().WithZone(""); a.Is4() {
+		return a.String()
+	}
+	return netip.PrefixFrom(a, 64).Masked().String()
+}
+
 // Allowed reports whether key may try again, and if not, for how long it is locked.
 func (l *Limiter) Allowed(key string) (bool, time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	e := l.entries[key]
+	e := l.entries[limitKey(key)]
 	if e == nil {
 		return true, 0
 	}
@@ -43,6 +57,23 @@ func (l *Limiter) Allowed(key string) (bool, time.Duration) {
 func (l *Limiter) Fail(key string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.fail(limitKey(key))
+}
+
+// Take counts an attempt before its outcome is known and reports whether it may go on.
+// Call Reset when it succeeds.
+func (l *Limiter) Take(key string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	key = limitKey(key)
+	if e := l.entries[key]; e != nil && time.Now().Before(e.lockedUntil) {
+		return false
+	}
+	l.fail(key)
+	return true
+}
+
+func (l *Limiter) fail(key string) {
 	now := time.Now()
 	e := l.entries[key]
 	if e == nil || now.Sub(e.first) > l.window {
@@ -59,7 +90,7 @@ func (l *Limiter) Fail(key string) {
 
 func (l *Limiter) Reset(key string) {
 	l.mu.Lock()
-	delete(l.entries, key)
+	delete(l.entries, limitKey(key))
 	l.mu.Unlock()
 }
 

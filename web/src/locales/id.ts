@@ -2123,7 +2123,7 @@ const id: Record<string, string> = {
   // WAF history
   'Keep website logs for {n} days': 'Simpan log website selama {n} hari',
   'Access, error and WAF logs, one gzip file per day. Older files are deleted at the daily rotation.': 'Log akses, error, dan WAF, satu file gzip per hari. File yang lebih lama dihapus saat rotasi harian.',
-  'How long metric history and the websites\' raw log files are kept. The WAF history is kept for good.': 'Berapa lama riwayat metrik dan file log mentah website disimpan. Riwayat WAF disimpan selamanya.',
+  'How long metric history and the websites\' raw log files are kept. WAF history is kept for good: totals of every block, and details of up to 20,000 blocks per website and day.': 'Berapa lama riwayat metrik dan file log mentah website disimpan. Riwayat WAF disimpan selamanya: jumlah semua blokir, dan detail sampai 20.000 blokir per website per hari.',
   'Metric history': 'Riwayat metrik',
   '{n} days': '{n} hari',
   'One sample per server per minute.': 'Satu sampel per server per menit.',

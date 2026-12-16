@@ -107,15 +107,19 @@ func (s *Store) FinishJobAs(ctx context.Context, id, status, errMsg string) erro
 	return err
 }
 
-// FailRunningJobs marks jobs of a disconnected server as failed.
-func (s *Store) FailRunningJobs(ctx context.Context, serverID string, reason string) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE jobs SET status='failed', error=?, finished_at=? WHERE server_id=? AND status IN ('queued','running','paused')`, reason, now(), serverID)
-	return err
+// FailOpenJob marks a job as failed unless it has ended already; ok is false then.
+func (s *Store) FailOpenJob(ctx context.Context, id, reason string) (ok bool, err error) {
+	res, err := s.DB.ExecContext(ctx, `UPDATE jobs SET status='failed', error=?, finished_at=? WHERE id=? AND status IN ('queued','running','paused')`, reason, now(), id)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n == 1, nil
 }
 
-// OpenJobsBefore returns a server's queued, running and paused jobs created before t.
-func (s *Store) OpenJobsBefore(ctx context.Context, serverID string, t int64) ([]*Job, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id FROM jobs WHERE server_id=? AND status IN ('queued','running','paused') AND created_at < ?`, serverID, t)
+// OpenJobs returns a server's queued, running and paused jobs.
+func (s *Store) OpenJobs(ctx context.Context, serverID string) ([]*Job, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT id FROM jobs WHERE server_id=? AND status IN ('queued','running','paused')`, serverID)
 	if err != nil {
 		return nil, err
 	}
@@ -138,8 +142,8 @@ func (s *Store) OpenJobsBefore(ctx context.Context, serverID string, t int64) ([
 	return out, nil
 }
 
-// ListJobs returns recent jobs; allowSites != nil restricts to jobs of those websites.
-// ListJobs returns the newest jobs; siteID and action narrow the list when not empty.
+// ListJobs returns the newest jobs; allowSites != nil restricts to jobs of those websites,
+// and siteID and action narrow the list when not empty.
 func (s *Store) ListJobs(ctx context.Context, allowSites []string, siteID, action string, limit int) ([]*Job, error) {
 	q := `SELECT id, server_id, site_id, user_id, action, params, status, error, created_at, finished_at FROM jobs WHERE 1=1`
 	args := []any{}

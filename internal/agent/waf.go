@@ -20,10 +20,14 @@ import (
 
 const (
 	wafHTTPConf = nginxConfDir + "/00-kitepanel-waf.conf"
-	wafDir      = "/etc/nginx/kitepanel/waf"
 	wafState    = "/var/lib/kite-agent/waf.json"
-	wafBanState = "/var/lib/kite-agent/waf-bans.json"
 	geoCSV      = "/var/lib/kite-agent/geoip/dbip-country-lite.csv"
+)
+
+// Variables for tests.
+var (
+	wafDir      = "/etc/nginx/kitepanel/waf"
+	wafBanState = "/var/lib/kite-agent/waf-bans.json"
 )
 
 func wafSiteConf(domain string) string { return wafDir + "/sites/" + domain + ".conf" }

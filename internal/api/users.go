@@ -130,6 +130,8 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
+	s.ownersMu.Lock() // two owners demoting each other must not leave none
+	defer s.ownersMu.Unlock()
 	target, ok := s.loadTarget(w, r)
 	if !ok {
 		return
@@ -147,7 +149,7 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 422, "you cannot change your own role or disable yourself")
 		return
 	}
-	if target.Role == auth.RoleOwner && (in.Role != auth.RoleOwner || in.Disabled) {
+	if target.Role == auth.RoleOwner && !target.Disabled && (in.Role != auth.RoleOwner || in.Disabled) {
 		if n, err := s.ownerCount(r); err != nil || n <= 1 {
 			writeErr(w, 422, "at least one active owner is required")
 			return
@@ -171,6 +173,8 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request) {
+	s.ownersMu.Lock() // two owners demoting each other must not leave none
+	defer s.ownersMu.Unlock()
 	target, ok := s.loadTarget(w, r)
 	if !ok {
 		return
@@ -179,7 +183,7 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 422, "you cannot delete yourself")
 		return
 	}
-	if target.Role == auth.RoleOwner {
+	if target.Role == auth.RoleOwner && !target.Disabled {
 		if n, err := s.ownerCount(r); err != nil || n <= 1 {
 			writeErr(w, 422, "at least one active owner is required")
 			return

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 // ourNginx is the nginx binary of the Ubuntu/Debian and nginx.org packages KitePanel manages.
@@ -21,6 +22,8 @@ var (
 // foreignNginx finds an nginx that is not KitePanel's, such as BT/aaPanel's /www/server/nginx:
 // a running one holds ports 80/443, and a replaced nginx.service makes "systemctl reload nginx"
 // reload that one, so KitePanel's websites are never served (visitors get its pages or 502).
+// Only root's processes on the host count: a website user's program or a container named nginx
+// cannot hold the ports, and must not block work on every other website.
 // It returns a description, or "" when there is none.
 func foreignNginx() string {
 	entries, _ := os.ReadDir(procRoot)
@@ -33,7 +36,7 @@ func foreignNginx() string {
 			continue
 		}
 		exe = strings.TrimSuffix(exe, " (deleted)")
-		if filepath.Base(exe) == "nginx" && exe != ourNginx {
+		if filepath.Base(exe) == "nginx" && exe != ourNginx && hostProcess(d.Name()) {
 			return "another nginx (" + exe + ") is running"
 		}
 	}
@@ -41,6 +44,20 @@ func foreignNginx() string {
 		return nginxUnit + " starts another nginx (" + strings.Fields(start)[0] + ")"
 	}
 	return ""
+}
+
+// hostProcess reports whether a process runs as the agent's own user (root) and outside containers.
+func hostProcess(pid string) bool {
+	fi, err := os.Stat(filepath.Join(procRoot, pid))
+	if err != nil {
+		return false
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != os.Geteuid() {
+		return false
+	}
+	own, err1 := os.Readlink(filepath.Join(procRoot, "self", "ns", "pid"))
+	ns, err2 := os.Readlink(filepath.Join(procRoot, pid, "ns", "pid"))
+	return err1 != nil || err2 != nil || own == ns
 }
 
 // unitExecStart returns the first ExecStart command of a systemd unit file, "" if none.

@@ -35,6 +35,9 @@ func (s *Server) requireSiteAccess(r *http.Request, siteID *string) (*store.Site
 	if err != nil {
 		return nil, errors.New("website not found")
 	}
+	if x.Status == "deleting" {
+		return nil, errors.New(errSiteDeleting)
+	}
 	return x, nil
 }
 
@@ -223,6 +226,34 @@ func (s *Server) deleteDatabase(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(r, "database.delete_requested", rec.Engine+" "+rec.Name)
 	writeJSON(w, 202, job)
+}
+
+const dbGrantsFixedKey = "dbgrants.fixed"
+
+// fixDBGrants narrows, once, the MySQL grants of databases created before 0.28.0, which also
+// matched databases with similar names. A failed try is repeated on the next connection.
+func (s *Server) fixDBGrants(ctx context.Context) {
+	kv, err := s.store.Settings(ctx)
+	if err != nil || kv[dbGrantsFixedKey] != "" {
+		return
+	}
+	list, err := s.store.ListDatabases(ctx, nil)
+	if err != nil {
+		return
+	}
+	var g spec.DBGrants
+	for _, d := range list {
+		if d.Engine == "mysql" && strings.Contains(d.Name, "_") {
+			g.Databases = append(g.Databases, spec.DBGrant{Name: d.Name, User: d.Username})
+		}
+	}
+	if len(g.Databases) == 0 {
+		_ = s.store.SetSettings(ctx, map[string]string{dbGrantsFixedKey: "1"})
+		return
+	}
+	if _, err := s.queueJob(ctx, nil, nil, spec.ActionDBGrants, "Limit database users to their own database", "", g); err != nil {
+		slog.Warn("narrow database grants", "err", err)
+	}
 }
 
 // queueDBDelete starts dropping a database and its user and marks the record as deleting.
@@ -494,6 +525,9 @@ func (s *Server) terminalWS(w http.ResponseWriter, r *http.Request) {
 	}()
 	idle := time.NewTimer(terminalIdle)
 	defer idle.Stop()
+	check := time.NewTicker(touchEvery)
+	defer check.Stop()
+	used := false
 	for {
 		select {
 		case <-ctx.Done():
@@ -503,6 +537,16 @@ func (s *Server) terminalWS(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-activity:
 			idle.Reset(terminalIdle)
+			used = true
+		case <-check.C:
+			if !s.sessionLive(ctx, sessHash) {
+				conn.Close(websocket.StatusPolicyViolation, "session expired")
+				return
+			}
+			if used { // typing counts as activity of the session
+				_ = s.store.TouchSession(ctx, sessHash)
+				used = false
+			}
 		case <-idle.C:
 			conn.Close(websocket.StatusNormalClosure, "idle timeout")
 			return

@@ -26,6 +26,7 @@ const (
 	ActionDBCreate   = "db.create"
 	ActionDBDelete   = "db.delete"
 	ActionDBPassword = "db.password"
+	ActionDBGrants   = "db.grants" // narrow the MySQL grants of older versions
 	ActionCronSync   = "cron.sync"
 	ActionCronRun    = "cron.run"
 	ActionAppConfig  = "app.config"
@@ -302,7 +303,7 @@ func (s *Site) Validate() error {
 		return errors.New("upload limit must be 1-4096 MB")
 	}
 	if s.Email != "" {
-		if a, err := mail.ParseAddress(s.Email); err != nil || a.Address != s.Email {
+		if a, err := mail.ParseAddress(s.Email); err != nil || a.Address != s.Email || s.Email[0] == '-' {
 			return errors.New("invalid email")
 		}
 	}

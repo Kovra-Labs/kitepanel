@@ -6,6 +6,7 @@ import { useApi, useDocumentTitle } from '../lib/hooks'
 import { OffsiteTab } from '../components/offsite'
 import { jobDone, useLive } from '../lib/live'
 import { ago, bytes, dateTime } from '../lib/format'
+import { holdPage } from '../lib/page'
 import type { Job } from '../lib/types'
 import { JobProgress } from '../components/jobs'
 import { ActionMenu, Alert, Badge, Button, Card, Checkbox, ConfirmModal, EmptyState, Field, Input, LiveStamp, Loading, Modal, PageHeader, Select, Table, Tabs, useToast } from '../components/ui'
@@ -136,6 +137,7 @@ function UploadBackup({ data, onClose, onDone }: { data: BackupData; onClose: ()
     if (!file) return
     setError('')
     setSent(0)
+    const release = holdPage()
     const id = randomID()
     try {
       let res: { file?: string } = {}
@@ -153,6 +155,8 @@ function UploadBackup({ data, onClose, onDone }: { data: BackupData; onClose: ()
       setError(errorMessage(e))
       toast('danger', errorMessage(e))
       setSent(-1)
+    } finally {
+      release()
     }
   }
   const pct = file && file.size > 0 ? Math.round((Math.max(sent, 0) / file.size) * 100) : 0

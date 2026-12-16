@@ -81,6 +81,7 @@ func TestNginxSiteExtrasLive(t *testing.T) {
 		{From: "/old", To: "/new", Code: 301},
 		{From: "/blog/", To: "https://blog.example.com/", Code: 308, Prefix: true},
 		{From: "/go", To: "https://example.com/x?a=1#top", Code: 302},
+		{From: "/top", To: "/", Code: 302, Prefix: true},
 	}}))
 	mk(base(2, "lock.test", &spec.SiteExtras{Protect: &spec.Protect{Enabled: true, Path: "/admin", Users: []spec.ProtectUser{{Name: "boss", Hash: string(hash)}}}}))
 	mk(base(3, "all.test", &spec.SiteExtras{Protect: &spec.Protect{Enabled: true, Path: "/", Users: []spec.ProtectUser{{Name: "boss", Hash: string(hash)}}}}))
@@ -137,10 +138,20 @@ func TestNginxSiteExtrasLive(t *testing.T) {
 		{"redir.test", "/blog/post/1?c=2", "", "", 308, "https://blog.example.com/post/1?c=2", ""},
 		{"redir.test", "/blogger", "", "", 404, "", ""},
 		{"redir.test", "/go?y=2", "", "", 302, "https://example.com/x?a=1#top", ""},
+		{"redir.test", "/top", "", "", 302, "/", ""},
+		{"redir.test", "/top/a/b?c=2", "", "", 302, "/a/b?c=2", ""},
+		{"redir.test", "/top/%5Cevil.example", "", "", 404, "", ""},
+		{"redir.test", "/top//evil.example", "", "", 302, "/evil.example", ""},
+		{"redir.test", "/blog/x%0d%0aSet-Cookie:%20a=b", "", "", 404, "", ""},
+		{"redir.test", "/blog/x%0dSet-Cookie:%20a=b", "", "", 404, "", ""},
 		{"redir.test", "/", "", "", 200, "", "HOME-redir.test"},
 		{"lock.test", "/", "", "", 200, "", "HOME-lock.test"},
 		{"lock.test", "/admin", "", "", 401, "", "<h1>401</h1>"},
 		{"lock.test", "/admin/x", "boss", "wrong-pass", 401, "", ""},
+		{"lock.test", "/index.php/admin", "", "", 401, "", ""},
+		{"lock.test", "/index.php/admin/x", "", "", 401, "", ""},
+		{"lock.test", "/%69ndex.php//admin", "", "", 401, "", ""},
+		{"lock.test", "/other/admin", "", "", 404, "", ""},
 		{"lock.test", "/administrator", "", "", 404, "", ""},
 		{"lock.test", "/admin/", "boss", "letmein-123", 404, "", ""},
 		{"all.test", "/", "", "", 401, "", ""},

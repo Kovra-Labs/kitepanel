@@ -37,7 +37,7 @@ func (s *Server) putErrorPages(w http.ResponseWriter, r *http.Request) {
 	if !readJSONLimit(w, r, &in, 1<<20) {
 		return
 	}
-	x, ok := s.loadSite(w, r)
+	x, ok := s.loadSiteForChange(w, r)
 	if !ok {
 		return
 	}
@@ -95,7 +95,7 @@ func (s *Server) putNginx(w http.ResponseWriter, r *http.Request) {
 	if !readJSONLimit(w, r, &in, 1<<20) {
 		return
 	}
-	x, ok := s.loadSite(w, r)
+	x, ok := s.loadSiteForChange(w, r)
 	if !ok {
 		return
 	}

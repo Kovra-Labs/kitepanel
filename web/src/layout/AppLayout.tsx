@@ -13,6 +13,7 @@ import { useApi } from '../lib/hooks'
 import { useBranding } from '../lib/branding'
 import { useRealtime } from '../lib/realtime'
 import { api } from '../lib/api'
+import { openPage } from '../lib/page'
 import { applyThemeMode, themeMode } from '../lib/theme'
 import type { ThemeMode } from '../lib/types'
 import { cx, IconButton } from '../components/ui'
@@ -26,13 +27,16 @@ function Sidebar({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: (
   const { can } = useAuth()
   const { panelName } = useBranding()
   const t = useT()
+  const nav = useRef<HTMLElement>(null)
+  // Each menu click loads the page anew: keep the open item in view in a long menu.
+  useEffect(() => nav.current?.querySelector('[aria-current=page]')?.scrollIntoView({ block: 'nearest' }), [])
   return (
     <div className="flex h-full flex-col">
       <div className={cx('flex h-16 items-center gap-2.5 border-b border-border', collapsed ? 'justify-center px-0' : 'px-5')}>
         <Logo className="size-8" />
         {!collapsed && <span className="truncate text-[17px] font-semibold tracking-tight">{panelName}</span>}
       </div>
-      <nav className="flex-1 overflow-y-auto p-3" aria-label={t('Main')}>
+      <nav ref={nav} className="flex-1 overflow-y-auto p-3" aria-label={t('Main')}>
         {navGroups.map((g, gi) => {
           const items = g.items.filter((n) => !n.perm || can(n.perm))
           if (!items.length) return null
@@ -44,6 +48,7 @@ function Sidebar({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: (
               key={to}
               to={to}
               end={end}
+              reloadDocument // a full page load: the opened page starts fresh, also when it is the current one
               onClick={onNavigate}
               title={collapsed ? t(label) : undefined}
               className={({ isActive }) =>
@@ -135,7 +140,7 @@ function UserMenu() {
             type="button"
             onClick={() => {
               setOpen(false)
-              navigate('/profile')
+              openPage('/profile')
             }}
             className="flex h-9 w-full items-center gap-2 rounded-lg px-3 text-sm hover:bg-surface-2"
           >

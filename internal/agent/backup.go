@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -391,6 +392,27 @@ func (e *Executor) restoreDatabase(ctx context.Context, b spec.BackupJob, path s
 	return e.importDatabase(ctx, b, f, path)
 }
 
+// mysqlImport loads a dump as the database superuser. Binary mode turns off the client's own
+// commands: a "\! command" hidden in a dump would run as root on the server.
+func mysqlImport(ctx context.Context, db string, dump io.Reader) *exec.Cmd {
+	c := exec.CommandContext(ctx, mysqlCLI(), "--protocol=socket", "-uroot", "--binary-mode", "--default-character-set=utf8mb4", db)
+	c.Stdin = skipSandboxLine(dump)
+	return c
+}
+
+// skipSandboxLine drops the "enable the sandbox mode" command mariadb-dump writes first:
+// some clients refuse it in binary mode, which already does its work.
+func skipSandboxLine(r io.Reader) io.Reader {
+	const mark = `/*M!999999\-`
+	br := bufio.NewReader(r)
+	if head, _ := br.Peek(len(mark)); string(head) == mark {
+		if _, err := br.ReadSlice('\n'); err != nil {
+			return br // not the short line it should be: the client reports the rest
+		}
+	}
+	return br
+}
+
 // importDatabase loads a dump; the file name says its type: .sql.gz, .sql or .dump
 // (PostgreSQL custom format).
 func (e *Executor) importDatabase(ctx context.Context, b spec.BackupJob, r io.Reader, name string) error {
@@ -404,7 +426,7 @@ func (e *Executor) importDatabase(ctx context.Context, b spec.BackupJob, r io.Re
 	var c *exec.Cmd
 	switch {
 	case b.Engine == "mysql":
-		c = exec.CommandContext(ctx, mysqlCLI(), "--protocol=socket", "-uroot", "--default-character-set=utf8mb4", b.DBName)
+		c = mysqlImport(ctx, b.DBName, r)
 	case strings.HasSuffix(name, ".dump"):
 		c = exec.CommandContext(ctx, "runuser", "-u", "postgres", "--", "pg_restore", "--clean", "--if-exists", "--no-owner",
 			"--no-privileges", "--role="+b.DBUser, "--single-transaction", "-d", b.DBName)
@@ -413,7 +435,9 @@ func (e *Executor) importDatabase(ctx context.Context, b spec.BackupJob, r io.Re
 		c = exec.CommandContext(ctx, "runuser", "-u", "postgres", "--", "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "--single-transaction", "-d", b.DBName)
 		r = io.MultiReader(strings.NewReader("SET ROLE \""+b.DBUser+"\";\n"), r)
 	}
-	c.Stdin = r
+	if c.Stdin == nil {
+		c.Stdin = r
+	}
 	e.Log("$ " + strings.Join(c.Args, " ") + " < " + name)
 	var out bytes.Buffer
 	c.Stdout, c.Stderr = &out, &out

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -68,6 +69,56 @@ func appFileRead(dryRun bool) rpcHandler {
 	}
 }
 
+var errNotRegular = errors.New("not a regular file")
+
+// readRegular reads a file and its details from one handle; links and special files are refused.
+func readRegular(p string) ([]byte, os.FileInfo, error) {
+	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, syscall.ELOOP) {
+		return nil, nil, errNotRegular
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, nil, errNotRegular
+	}
+	b, err := io.ReadAll(f)
+	return b, fi, err
+}
+
+// replaceFile swaps in new content in one step, never through a link somebody prepared.
+func replaceFile(p string, b []byte, mode os.FileMode, uid, gid int) error {
+	tmp := p + ".kp-tmp"
+	_ = os.Remove(tmp)
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Chown(uid, gid)
+	}
+	if err == nil {
+		err = f.Chmod(mode)
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, p)
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+	}
+	return err
+}
+
 // AppFileWrite backs up, replaces (keeping mode and owner), tests and applies a config file.
 // A failed test or apply restores the previous content.
 func (e *Executor) AppFileWrite(ctx context.Context, q spec.AppFile) error {
@@ -82,11 +133,12 @@ func (e *Executor) AppFileWrite(ctx context.Context, q spec.AppFile) error {
 		return errors.New("the file is not valid JSON")
 	}
 	mode, uid, gid := os.FileMode(0o644), 0, 0
-	prev, prevErr := os.ReadFile(f.Path)
-	if fi, err := os.Lstat(f.Path); err == nil {
-		if !fi.Mode().IsRegular() {
-			return errors.New("not a regular file")
-		}
+	// The folder may belong to the app's own user (/etc/redis), who could swap names for links.
+	prev, fi, prevErr := readRegular(f.Path)
+	if errors.Is(prevErr, errNotRegular) {
+		return prevErr
+	}
+	if fi != nil {
 		mode = fi.Mode().Perm()
 		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
 			uid, gid = int(st.Uid), int(st.Gid)
@@ -102,15 +154,7 @@ func (e *Executor) AppFileWrite(ctx context.Context, q spec.AppFile) error {
 		if e.DryRun {
 			return nil
 		}
-		tmp := f.Path + ".kp-tmp"
-		if err := os.WriteFile(tmp, b, mode); err != nil {
-			return err
-		}
-		if err := os.Chown(tmp, uid, gid); err != nil {
-			os.Remove(tmp)
-			return err
-		}
-		return os.Rename(tmp, f.Path)
+		return replaceFile(f.Path, b, mode, uid, gid)
 	}
 	restore := func() {
 		if e.DryRun {

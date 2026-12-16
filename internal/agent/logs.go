@@ -26,6 +26,9 @@ const (
 	maxLogLimit = 1000
 	maxLineLen  = 4096
 	maxScan     = 32 << 20 // bytes examined per query
+	// maxPageBytes ends a page early: visitors choose how long a log line is, and an answer
+	// must stay below protocol.MaxMessage.
+	maxPageBytes = 4 << 20
 )
 
 // LogQuery is the input of every log.* request.
@@ -69,6 +72,20 @@ type LogPage struct {
 	Entries []LogEntry `json:"entries"`
 	Before  int64      `json:"before"` // pass back to load older entries; 0 = nothing older
 	Source  string     `json:"source,omitempty"`
+	size    int        // encoded bytes of the entries
+}
+
+// add appends an entry; it returns false once the page is full.
+func (p *LogPage) add(e LogEntry, limit int) bool {
+	p.Entries = append(p.Entries, e)
+	p.size += jsonSize(e)
+	return len(p.Entries) < limit && p.size < maxPageBytes
+}
+
+// jsonSize is the encoded size of v: "<" and control characters grow to six bytes.
+func jsonSize(v any) int {
+	b, _ := json.Marshal(v)
+	return len(b)
 }
 
 func (q *LogQuery) normalize() {
@@ -243,8 +260,7 @@ func (r *RPC) siteLogQuery(_ context.Context, req protocol.Request) (any, error)
 		if q.Since > 0 && e.Time > 0 && e.Time < q.Since {
 			return false
 		}
-		page.Entries = append(page.Entries, e)
-		return len(page.Entries) < q.Limit
+		return page.add(e, q.Limit)
 	})
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
@@ -315,6 +331,7 @@ func journal(ctx context.Context, sel journalSel, q LogQuery, grep string, keep 
 	// journalctl exits non-zero when nothing matches; that is just an empty page.
 	page := LogPage{Entries: []LogEntry{}}
 	var last int64
+	full := false
 	sc := bufio.NewScanner(bytes.NewReader(out))
 	sc.Buffer(make([]byte, 64*1024), 1<<20)
 	for sc.Scan() {
@@ -329,12 +346,12 @@ func journal(ctx context.Context, sel journalSel, q LogQuery, grep string, keep 
 		if keep != nil && !keep(&e) {
 			continue
 		}
-		page.Entries = append(page.Entries, e)
-		if len(page.Entries) >= q.Limit {
+		if !page.add(e, q.Limit) {
+			full = true
 			break
 		}
 	}
-	if len(page.Entries) >= q.Limit || sc.Err() == nil && last > 0 && countLines(out) >= q.Limit*3 {
+	if full || sc.Err() == nil && last > 0 && countLines(out) >= q.Limit*3 {
 		page.Before = last
 	}
 	return page, nil
@@ -534,8 +551,7 @@ func readSource(ctx context.Context, s LogSource, q LogQuery) (any, error) {
 		if !q.textMatch(line) {
 			return true
 		}
-		page.Entries = append(page.Entries, LogEntry{Message: clip(string(line))})
-		return len(page.Entries) < q.Limit
+		return page.add(LogEntry{Message: clip(string(line))}, q.Limit)
 	})
 	if err != nil {
 		if os.IsNotExist(err) {

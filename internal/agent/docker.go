@@ -360,7 +360,23 @@ func dockerLogs(ctx context.Context, q dockerReq) (any, error) {
 	if !tty.Config.Tty {
 		raw = demux(raw)
 	}
-	return map[string]any{"output": string(bytes.ToValidUTF8(raw, []byte("�")))}, nil
+	return map[string]any{"output": string(bytes.ToValidUTF8(lastLines(raw, maxDockerLog), []byte("�")))}, nil
+}
+
+// maxDockerLog is how much of a container's log is shown. Control characters grow to six
+// bytes in JSON, and the answer must stay below protocol.MaxMessage.
+const maxDockerLog = 1 << 20
+
+// lastLines keeps the whole lines in the last n bytes.
+func lastLines(b []byte, n int) []byte {
+	if len(b) <= n {
+		return b
+	}
+	b = b[len(b)-n:]
+	if i := bytes.IndexByte(b, '\n'); i >= 0 {
+		b = b[i+1:]
+	}
+	return b
 }
 
 // demux strips Docker's 8-byte stream headers from non-TTY log output.

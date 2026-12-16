@@ -222,7 +222,7 @@ func (s *Server) putWAFGlobal(w http.ResponseWriter, r *http.Request) {
 	}
 	set.Blacklist, set.Whitelist, set.Countries, set.AutoBan = cleanList(in.Blacklist, false), cleanList(in.Whitelist, false), cleanList(in.Countries, true), in.AutoBan
 	// Never let the admin's own address end up blocked.
-	if ip := s.clientIP(r); slices.Contains(set.Blacklist, ip) {
+	if ip := s.clientIP(r); ipAllowed(ip, strings.Join(set.Blacklist, ",")) && !ipAllowed(ip, strings.Join(set.Whitelist, ",")) {
 		writeErr(w, 400, "your own IP address ("+ip+") is in the block list")
 		return
 	}
@@ -243,7 +243,7 @@ func (s *Server) wafBlockIP(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "invalid IP address")
 		return
 	}
-	if in.IP == s.clientIP(r) {
+	if ipAllowed(s.clientIP(r), in.IP) {
 		writeErr(w, 400, "that is your own IP address")
 		return
 	}

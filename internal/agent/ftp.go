@@ -76,7 +76,7 @@ func (e *Executor) runInput(ctx context.Context, stdin, name string, args ...str
 }
 
 // FTPAccountJob creates, re-passwords or deletes one account, then rebuilds the SSH config.
-func (e *Executor) FTPAccountJob(ctx context.Context, j spec.FTPJob) error {
+func (e *Executor) FTPAccountJob(ctx context.Context, j spec.FTPJob) (err error) {
 	if err := j.Validate(); err != nil {
 		return err
 	}
@@ -97,14 +97,31 @@ func (e *Executor) FTPAccountJob(ctx context.Context, j spec.FTPJob) error {
 		return errors.New("FTP needs Pure-FTPd: install it from the App Store (Tools) first")
 	}
 
+	// A failed create leaves no login behind: the panel forgets the account then.
+	var undo []func(context.Context)
+	defer func() {
+		if err == nil || len(undo) == 0 {
+			return
+		}
+		cctx, cancel := cleanupContext(ctx)
+		defer cancel()
+		for _, f := range undo {
+			f(cctx)
+		}
+	}()
 	switch j.Op {
 	case "create":
 		if a.SFTP {
+			if !e.DryRun {
+				if _, err := user.Lookup(a.Username); err == nil {
+					return errors.New("a Linux user with this name already exists")
+				}
+			}
+			undo = append(undo, func(ctx context.Context) { _ = e.deleteSFTPUser(ctx, a.Username) })
 			if err := e.createSFTPUser(ctx, a, uid, gid); err != nil {
 				return err
 			}
 			if err := e.runInput(ctx, a.Username+":"+j.Password+"\n", "chpasswd"); err != nil {
-				_ = e.deleteSFTPUser(ctx, a.Username)
 				return errors.New("could not set the SFTP password")
 			}
 		}
@@ -112,11 +129,13 @@ func (e *Executor) FTPAccountJob(ctx context.Context, j spec.FTPJob) error {
 			if !e.DryRun && pureUserExists(ctx, a.Username) {
 				return errors.New("an FTP user with this name already exists")
 			}
+			undo = append(undo, func(ctx context.Context) {
+				if pureUserExists(ctx, a.Username) {
+					_ = e.cmd(ctx, "pure-pw", "userdel", a.Username, "-f", purePasswd, "-m", "-F", purePDB)
+				}
+			})
 			if err := e.runInput(ctx, j.Password+"\n"+j.Password+"\n", "pure-pw", "useradd", a.Username, "-f", purePasswd,
 				"-u", uid, "-g", gid, "-d", spec.SiteBase(a.Domain), "-m", "-F", purePDB); err != nil {
-				if a.SFTP {
-					_ = e.deleteSFTPUser(ctx, a.Username)
-				}
 				return errors.New("could not create the FTP user")
 			}
 		}
@@ -152,11 +171,6 @@ func (e *Executor) FTPAccountJob(ctx context.Context, j spec.FTPJob) error {
 }
 
 func (e *Executor) createSFTPUser(ctx context.Context, a spec.FTPAccount, uid, gid string) error {
-	if !e.DryRun {
-		if _, err := user.Lookup(a.Username); err == nil {
-			return errors.New("a Linux user with this name already exists")
-		}
-	}
 	// -o: share the website user's UID so uploads belong to the website.
 	return e.cmd(ctx, "useradd", "-o", "-u", uid, "-g", gid, "-M", "-d", spec.SiteBase(a.Domain),
 		"-s", "/usr/sbin/nologin", "-c", ftpGecos+" "+a.Domain, a.Username)

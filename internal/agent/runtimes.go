@@ -4,11 +4,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/kitepanel/kitepanel/internal/catalog"
 	"github.com/kitepanel/kitepanel/internal/spec"
+	"github.com/kitepanel/kitepanel/internal/updater"
 )
 
 // runtimeRoot holds KitePanel's runtimes and the PHP command folders (a variable for tests).
@@ -29,9 +30,9 @@ func runtimeBinFor(kind, version string) string {
 		return runtimeRoot + "/go/" + version + "/bin"
 	case "python":
 		m, _ := filepath.Glob(runtimeRoot + "/python/cpython-" + version + ".*/bin")
-		if len(m) > 0 {
-			sort.Strings(m)
-			return m[len(m)-1]
+		if len(m) > 0 { // newest patch release: 3.12.10 comes after 3.12.9
+			patch := func(p string) string { return strings.TrimPrefix(filepath.Base(filepath.Dir(p)), "cpython-") }
+			return slices.MaxFunc(m, func(a, b string) int { return updater.Compare(patch(a), patch(b)) })
 		}
 		return runtimeRoot + "/python/cpython-" + version + "/bin"
 	case "php":

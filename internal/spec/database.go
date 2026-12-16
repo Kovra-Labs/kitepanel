@@ -36,3 +36,22 @@ func (d *Database) Validate(needPassword bool) error {
 
 var reserved = map[string]bool{"mysql": true, "information_schema": true, "performance_schema": true, "sys": true,
 	"root": true, "postgres": true, "template0": true, "template1": true, "admin": true, "debian-sys-maint": true}
+
+// DBGrants lists the panel's MySQL databases whose grants are to be narrowed to exact names.
+type DBGrants struct {
+	Databases []DBGrant `json:"databases"`
+}
+
+type DBGrant struct {
+	Name string `json:"name"`
+	User string `json:"user"`
+}
+
+func (g DBGrants) Validate() error {
+	for _, d := range g.Databases {
+		if err := (&Database{Engine: "mysql", Name: d.Name, User: d.User}).Validate(false); err != nil {
+			return err
+		}
+	}
+	return nil
+}

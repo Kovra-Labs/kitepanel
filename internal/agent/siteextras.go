@@ -50,13 +50,19 @@ func extrasMaps(b *strings.Builder, s spec.Site) {
 	}
 }
 
-// pathRegex matches a path and everything below it.
+// pathRegex matches a path and everything below it, also with a PHP file in between:
+// PHP apps answer /index.php/admin with the same page as /admin.
 func pathRegex(p string) string {
-	p = strings.TrimSuffix(p, "/")
-	if p == "" {
+	var b strings.Builder
+	for _, seg := range strings.Split(p, "/") {
+		if seg != "" {
+			b.WriteString(`(?:/[^/]+\.php)?/` + regexp.QuoteMeta(seg))
+		}
+	}
+	if b.Len() == 0 {
 		return "/"
 	}
-	return regexp.QuoteMeta(p) + "(?:/|$)"
+	return b.String() + "(?:/|$)"
 }
 
 // extrasServer adds the server-level password and maintenance rules.
@@ -89,7 +95,15 @@ func redirects(b *strings.Builder, s spec.Site) {
 		}
 		from := strings.TrimSuffix(r.From, "/")
 		to := strings.TrimSuffix(r.To, "/")
-		fmt.Fprintf(b, "    location ~ \"^%s(/.*)?$\" {\n        return %d \"%s$1%s\";\n    }\n", regexp.QuoteMeta(from), r.Code, to, keepArgs)
+		// $1 is decoded: a line break would add response headers, and "/\" at the start
+		// is read by browsers as "//", another host.
+		const rest = `[^\x0d\x0a\x5c]*`
+		if to == "" {
+			// To the top of the website: the Location may not be empty.
+			fmt.Fprintf(b, "    location ~ \"^%s(?:/(%s))?$\" {\n        return %d \"/$1%s\";\n    }\n", regexp.QuoteMeta(from), rest, r.Code, keepArgs)
+			continue
+		}
+		fmt.Fprintf(b, "    location ~ \"^%s(/%s)?$\" {\n        return %d \"%s$1%s\";\n    }\n", regexp.QuoteMeta(from), rest, r.Code, to, keepArgs)
 	}
 }
 

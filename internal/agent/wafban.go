@@ -36,6 +36,7 @@ type wafBanner struct {
 	offsets map[string]int64
 	hits    map[string][]int64
 	bans    map[string]WAFBan
+	applyMu sync.Mutex // one apply at a time, so an older list never overwrites a newer one
 }
 
 var wafBans = &wafBanner{offsets: map[string]int64{}, hits: map[string][]int64{}, bans: map[string]WAFBan{}}
@@ -141,12 +142,17 @@ func (w *wafBanner) tick(now time.Time) bool {
 			}
 		}
 		_, _ = f.Seek(off, io.SeekStart)
-		sc := bufio.NewScanner(io.LimitReader(f, 32<<20))
-		sc.Buffer(make([]byte, 64<<10), 1<<20)
+		br := bufio.NewReaderSize(io.LimitReader(f, 32<<20), ingestLineCap)
 		read := off
-		for sc.Scan() {
-			line := sc.Bytes()
-			read += int64(len(line)) + 1
+		for {
+			line, ok, size, err := nextLineSized(br)
+			if err != nil {
+				break // end of file; a line still being written is read next time
+			}
+			read += int64(size)
+			if !ok {
+				continue
+			}
 			ev := parseWAFLine(line)
 			if ev.IP != "" && ev.Result != "" && wafFeed.room() {
 				wafFeed.push(liveEvent(ev, s.Domain, geo))
@@ -181,6 +187,8 @@ func (w *wafBanner) tick(now time.Time) bool {
 
 // apply writes bans.conf and reloads nginx, keeping the old file if nginx rejects it.
 func (w *wafBanner) apply(ctx context.Context) {
+	w.applyMu.Lock()
+	defer w.applyMu.Unlock()
 	list := w.list()
 	var b strings.Builder
 	for _, x := range list {

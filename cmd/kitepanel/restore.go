@@ -51,7 +51,12 @@ func restorePanel(args []string) error {
 	}
 	agentPath := envOr("KITE_AGENT_CONFIG", "/etc/kite-agent/agent.json")
 	agentID, agentErr := keepAgent(st, agentPath)
+	// Sessions that were ended after the backup must not come back.
+	_, err = st.DB.Exec(`DELETE FROM sessions`)
 	st.Close()
+	if err != nil {
+		return err
+	}
 
 	suffix := ".before-restore-" + time.Now().Format("20060102-150405")
 	var owner *syscall.Stat_t
@@ -78,6 +83,7 @@ func restorePanel(args []string) error {
 		}
 	}
 	fmt.Println("Restored. Previous files were kept with the suffix " + suffix + ".")
+	fmt.Println("Everyone has to sign in again. Users, passwords and API keys are those of the backup: remove any that should no longer have access.")
 	switch {
 	case agentErr != nil:
 		fmt.Println("warning: " + agentErr.Error())

@@ -32,6 +32,7 @@ type cleanState struct {
 }
 
 type cleanTracker struct {
+	op    sync.Mutex // held while a job is queued and saved, and while its result is stored
 	mu    sync.Mutex
 	state *cleanState
 }
@@ -79,6 +80,8 @@ func (s *Server) runClean(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	s.clean.op.Lock() // the job may end before its report is saved
+	defer s.clean.op.Unlock()
 	if cur := s.cleanGet(ctx); cur != nil && cur.Running && time.Since(time.Unix(cur.StartedAt, 0)) < 30*time.Minute {
 		writeErr(w, 409, "a clean-up is already running")
 		return
@@ -101,6 +104,8 @@ func (s *Server) runClean(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) cleanDone(ctx context.Context, j *store.Job, res protocol.JobResult) {
+	s.clean.op.Lock()
+	defer s.clean.op.Unlock()
 	st := s.cleanGet(ctx)
 	if st == nil || st.JobID != j.ID {
 		return

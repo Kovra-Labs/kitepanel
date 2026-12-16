@@ -172,6 +172,10 @@ func (s *Server) browserWS(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case <-ping.C:
+			if !s.sessionLive(ctx, sessHash) {
+				conn.Close(websocket.StatusPolicyViolation, "session expired")
+				return
+			}
 			if err := conn.Ping(ctx); err != nil {
 				return
 			}

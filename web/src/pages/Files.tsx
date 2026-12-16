@@ -34,6 +34,7 @@ import { ActionMenu, Alert, Button, Card, Checkbox, CodeArea, ConfirmModal, Empt
 import { DataTable, type Column } from '../components/datatable'
 import { tt, useT } from '../lib/i18n'
 import { useFileTabs } from '../lib/filetabs'
+import { holdPage } from '../lib/page'
 import { TerminalModal } from '../components/terminalview'
 
 interface FileEntry {
@@ -413,6 +414,7 @@ export default function Files() {
 
   const uploadFiles = async (files: FileList | File[], dir = path) => {
     if (!scope) return
+    const release = holdPage()
     for (const f of Array.from(files)) {
       const target = join(dir, f.name)
       setUploads((u) => [...u, { name: f.name, pct: 0 }])
@@ -432,6 +434,7 @@ export default function Files() {
         setUploads((u) => u.filter((x) => x.name !== f.name))
       }
     }
+    release()
     reload()
   }
 
