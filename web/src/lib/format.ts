@@ -4,7 +4,7 @@ const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']
 
 export function bytes(n: number, digits = 1): string {
   if (!Number.isFinite(n) || n <= 0) return '0 B'
-  const i = Math.min(units.length - 1, Math.floor(Math.log(n) / Math.log(1024)))
+  const i = Math.min(units.length - 1, Math.max(0, Math.floor(Math.log(n) / Math.log(1024)))) // 0 below 1 byte (chart ticks)
   const v = n / 1024 ** i
   return `${v >= 100 || i === 0 ? Math.round(v) : v.toFixed(digits)} ${units[i]}`
 }

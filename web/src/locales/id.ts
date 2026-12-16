@@ -852,7 +852,7 @@ const id: Record<string, string> = {
   'Pattern': 'Pola',
   'Pause {name}': 'Jeda {name}',
   'Paused': 'Dijeda',
-  'Permanently removes /www/wwwroot/{domain} and its Linux user. This cannot be undone.': 'Menghapus permanen /www/wwwroot/{domain} dan user Linux-nya. Tidak bisa dibatalkan.',
+  'Permanently removes /www/wwwroot/{domain}, its Linux user and its Let\'s Encrypt certificate. This cannot be undone.': 'Menghapus permanen /www/wwwroot/{domain}, user Linux-nya, dan sertifikat Let\'s Encrypt-nya. Tidak bisa dibatalkan.',
   'Permissions': 'Izin',
   'Permissions of {name}': 'Izin {name}',
   'Persistent data of containers.': 'Data permanen container.',
@@ -2206,6 +2206,9 @@ const id: Record<string, string> = {
   'this website uses its own nginx config, which decides who answers: switch back to the generated config in the Nginx tab first': 'website ini memakai config nginx sendiri, yang menentukan siapa yang menjawab: kembalikan dulu ke config otomatis di tab Nginx',
   'Apache is not installed: install it from the App Store first': 'Apache belum terpasang: pasang dulu dari App Store',
   'Caddy is not installed: install it from the App Store first': 'Caddy belum terpasang: pasang dulu dari App Store',
+  'Nginx passes visitors straight to your app, so there is no web server to choose. Apache and Caddy are for PHP and static websites.': 'Nginx meneruskan pengunjung langsung ke aplikasi Anda, jadi tidak ada web server yang perlu dipilih. Apache dan Caddy untuk website PHP dan statis.',
+  'no SSH key found of a user who may log in: add a key before turning off passwords': 'tidak ada kunci SSH milik user yang boleh login: tambahkan kunci dulu sebelum mematikan password',
+  'signature verification failed, nothing was installed: if this version uses a new signing key, run the installer from the README once': 'verifikasi tanda tangan gagal, tidak ada yang dipasang: jika versi ini memakai kunci tanda tangan baru, jalankan installer dari README satu kali',
 }
 
 export default id

@@ -307,6 +307,7 @@ export function SiteFields({
             </Field>
           </div>
         ))}
+      {!canChooseWeb(value.type) && <p className="text-[13px] text-muted">{tr('Nginx passes visitors straight to your app, so there is no web server to choose. Apache and Caddy are for PHP and static websites.')}</p>}
       {canChooseWeb(value.type) && <WebServerField value={value} set={set} server={server} isNew={isNew} />}
       {value.type === 'proxy' && (
         <Field label={tr('Forward to')} htmlFor="site-proxy" hint={tr('A local app such as Node.js, Python or Docker, e.g. http://127.0.0.1:3000. WebSockets are supported.')}>

@@ -383,6 +383,13 @@ export default function Files() {
     [scope?.site, setParams],
   )
 
+  // Tabs and the back button change the folder without go(): names ticked in the last folder
+  // must not be deleted or moved in this one.
+  useEffect(() => {
+    setSelected([])
+    setFilter('')
+  }, [scope?.site, path])
+
   useRealtimeEvent(
     useCallback(
       (e: RtEvent) => {
@@ -801,7 +808,7 @@ export default function Files() {
             ? run(async () => {
                 await api.post('/files/delete', body({ paths: dialog.names.map((n) => join(path, n)) }))
                 setSelected([])
-              }, 'Deleted')
+              }, t('Deleted'))
             : undefined
         }
       />

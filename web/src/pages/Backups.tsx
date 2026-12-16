@@ -560,7 +560,7 @@ export default function Backups() {
                               icon: <Play />,
                               onClick: async () => {
                                 try {
-                                  const r = await api.post<Job | { ok: boolean }>('/backups', { kind: s.kind, target_id: s.target_id })
+                                  const r = await api.post<Job | { ok: boolean }>('/backups', { kind: s.kind, target_id: s.target_id, format: s.format })
                                   if ('id' in r) setJobId(r.id)
                                   else toast('ok', t('Panel backup created'))
                                   reload()

@@ -6,6 +6,7 @@ describe('format', () => {
     expect(bytes(0)).toBe('0 B')
     expect(bytes(-5)).toBe('0 B')
     expect(bytes(NaN)).toBe('0 B')
+    expect(bytes(0.25)).toBe('0 B') // axis ticks of a chart without traffic
     expect(bytes(512)).toBe('512 B')
     expect(bytes(1536)).toBe('1.5 KB')
     expect(bytes(150 * 1024 ** 2)).toBe('150 MB')

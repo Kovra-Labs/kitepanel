@@ -88,7 +88,7 @@ export function DeleteSiteModal({ site, onClose, onDeleted }: { site: Site; onCl
         }}
       >
         {error && <Alert>{t(error)}</Alert>}
-        <Checkbox label={t('Also delete all files and logs')} description={t('Permanently removes /www/wwwroot/{domain} and its Linux user. This cannot be undone.', { domain: site.domain })} checked={files} onChange={(e) => setFiles(e.target.checked)} />
+        <Checkbox label={t('Also delete all files and logs')} description={t('Permanently removes /www/wwwroot/{domain}, its Linux user and its Let\'s Encrypt certificate. This cannot be undone.', { domain: site.domain })} checked={files} onChange={(e) => setFiles(e.target.checked)} />
         {canDb && choices.length > 0 && (
           <fieldset className="rounded-lg border border-border p-3">
             <legend className="px-1 text-[13px] font-medium">{t('Also delete databases')}</legend>

@@ -48,7 +48,8 @@ const ranges = [
   { value: '2592000', label: 'Last 30 days' },
 ]
 
-const since = (r: string) => (r ? String(Math.floor(Date.now() / 1000) - Number(r)) : '')
+/** Start of a time range, fixed when the range is picked: a new value is a new request, on every render. */
+const useSince = (r: string) => useMemo(() => (r ? String(Math.floor(Date.now() / 1000) - Number(r)) : ''), [r])
 
 function qs(params: Record<string, string | number | undefined>) {
   const p = new URLSearchParams()
@@ -208,7 +209,8 @@ function PanelLogs() {
   const [page, setPage] = useState(1)
   const dq = useDebounced(q)
   useEffect(() => setPage(1), [dq, action, range])
-  const res = useApi<{ items: AuditEntry[]; total: number; page: number; per_page: number }>(`/logs/panel?${qs({ q: dq, action, since: since(range), page, limit: 50 })}`)
+  const from = useSince(range)
+  const res = useApi<{ items: AuditEntry[]; total: number; page: number; per_page: number }>(`/logs/panel?${qs({ q: dq, action, since: from, page, limit: 50 })}`)
   const follow = useFollow(res.reload, { blocked: page !== 1, every: 30_000, on: (e) => e.type === 'audit.new' })
   const items = res.data?.items ?? []
   const cols: Column<AuditEntry>[] = [
@@ -368,7 +370,8 @@ function SiteLogs() {
   const dq = useDebounced(q)
   const dip = useDebounced(ip)
   const kind = site?.logs.includes(log) ? log : 'access'
-  const path = domain ? `/logs/sites/${domain}/${kind}?${qs({ q: dq, ip: dip, status: kind === 'access' ? status : '', method: kind === 'access' ? method : '', since: since(range), limit: 200 })}` : null
+  const from = useSince(range)
+  const path = domain ? `/logs/sites/${domain}/${kind}?${qs({ q: dq, ip: dip, status: kind === 'access' ? status : '', method: kind === 'access' ? method : '', since: from, limit: 200 })}` : null
   const res = useLogPages(path)
   const follow = useFollow(res.reload, { blocked: res.paged })
 
@@ -481,7 +484,7 @@ function RawLines({ entries, loading }: { entries: LogEntry[]; loading: boolean 
           atEnd.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 40
         }}
         className="max-h-[560px] min-h-40 overflow-auto rounded-lg bg-term p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all text-term-fg">
-        {entries.length ? [...entries].reverse().map((e) => (e.time ? `${dateTime(e.time)}  ` : '') + (e.unit ? `${e.unit}: ` : '') + (e.message ?? e.raw ?? '')).join('\n') : loading ? 'Loading…' : 'No lines.'}
+        {entries.length ? [...entries].reverse().map((e) => (e.time ? `${dateTime(e.time)}  ` : '') + (e.unit ? `${e.unit}: ` : '') + (e.message ?? e.raw ?? '')).join('\n') : loading ? tt('Loading…') : tt('No lines.')}
       </pre>
     </div>
   )
@@ -495,7 +498,8 @@ function SSHLogs() {
   const [ip, setIP] = useState('')
   const [range, setRange] = useState('604800')
   const dip = useDebounced(ip)
-  const res = useLogPages(`/logs/ssh?${qs({ status, ip: dip, since: since(range), limit: 300 })}`)
+  const from = useSince(range)
+  const res = useLogPages(`/logs/ssh?${qs({ status, ip: dip, since: from, limit: 300 })}`)
   const follow = useFollow(res.reload, { blocked: res.paged })
   const stats = useMemo(() => {
     const ok = res.entries.filter((e) => e.result === 'success').length

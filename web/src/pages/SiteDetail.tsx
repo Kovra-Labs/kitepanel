@@ -31,7 +31,10 @@ function SettingsTab({ site, server, onJob }: { site: Site; server?: Server; onJ
   const [form, setForm] = useState<SiteFormValue>(() => siteToForm(site))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  useEffect(() => setForm(siteToForm(site)), [site])
+  // Only when the saved settings changed: a finished job also reloads the website, and must not
+  // throw away what is being typed.
+  const saved = JSON.stringify(siteToForm(site))
+  useEffect(() => setForm(JSON.parse(saved) as SiteFormValue), [saved])
   const readOnly = !can('sites.manage')
   const save = async () => {
     setBusy(true)
@@ -306,7 +309,7 @@ function LogsTab({ site }: { site: Site }) {
         {res.error ? (
           <Alert>{res.error}</Alert>
         ) : (
-          <pre className="h-[420px] overflow-auto rounded-lg bg-term p-3 font-mono text-xs leading-relaxed whitespace-pre text-term-fg">{res.data?.text || (res.loading ? 'Loading…' : 'The log is empty.')}</pre>
+          <pre className="h-[420px] overflow-auto rounded-lg bg-term p-3 font-mono text-xs leading-relaxed whitespace-pre text-term-fg">{res.data?.text || (res.loading ? t('Loading…') : t('The log is empty.'))}</pre>
         )}
       </div>
     </Card>
@@ -416,7 +419,7 @@ function AppTab({ site, onJob, web = false, children }: { site: Site; onJob: (id
           }
         />
         <div className="p-4">
-          <pre className="h-[360px] overflow-auto rounded-lg bg-term p-3 font-mono text-xs leading-relaxed whitespace-pre text-term-fg">{log.data?.text || (log.loading ? 'Loading…' : 'No output yet.')}</pre>
+          <pre className="h-[360px] overflow-auto rounded-lg bg-term p-3 font-mono text-xs leading-relaxed whitespace-pre text-term-fg">{log.data?.text || (log.loading ? t('Loading…') : t('No output yet.'))}</pre>
         </div>
       </Card>
     </div>
