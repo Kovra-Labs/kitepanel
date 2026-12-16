@@ -21,7 +21,7 @@ const minSelfUpdateAgent = "0.6.4"
 
 var (
 	errAgentTooOld = errors.New("this agent is too old to update itself")
-	errAgentBusy   = conflict("an App Store job is still running: wait for it or stop it first")
+	errAgentBusy   = conflict("an App Store job is still running: wait for it or cancel it first")
 )
 
 // listDownloads returns App Store installs, updates and removals plus agent updates.
@@ -63,7 +63,7 @@ func (s *Server) controlJob(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 422, "invalid action")
 		return
 	case !store.JobOpen(j.Status), need != "" && j.Status != need:
-		writeErr(w, 409, "the job cannot be "+map[string]string{"pause": "paused", "resume": "resumed", "stop": "stopped"}[in.Action]+" now")
+		writeErr(w, 409, "the job cannot be "+map[string]string{"pause": "paused", "resume": "resumed", "stop": "cancelled"}[in.Action]+" now")
 		return
 	}
 	if err := s.hub.Control(j.ServerID, j.ID, in.Action); err != nil {

@@ -15,7 +15,7 @@ const statusMap: Record<JobStatus, { tone: 'neutral' | 'primary' | 'ok' | 'dange
   paused: { tone: 'warn', icon: CirclePause, label: 'Paused' },
   success: { tone: 'ok', icon: CheckCircle2, label: 'Success' },
   failed: { tone: 'danger', icon: XCircle, label: 'Failed' },
-  stopped: { tone: 'neutral', icon: CircleStop, label: 'Stopped' },
+  stopped: { tone: 'neutral', icon: CircleStop, label: 'Cancelled' },
 }
 
 export function JobStatusBadge({ status }: { status: JobStatus }) {
@@ -153,7 +153,7 @@ export function useJobToast() {
     (j: Job) => {
       const name = describeJob(j)
       if (j.status === 'success') toast('ok', t('{name}: done', { name }))
-      else if (j.status === 'stopped') toast('info', t('{name}: stopped', { name }))
+      else if (j.status === 'stopped') toast('info', t('{name}: cancelled', { name }))
       else toast('danger', j.error ? `${name}: ${j.error}` : t('{name}: failed. See Activity.', { name }))
     },
     [t, toast],

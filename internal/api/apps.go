@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"slices"
@@ -68,6 +69,7 @@ type appActionInput struct {
 	App     string   `json:"app"`
 	Version string   `json:"version"`
 	Options []string `json:"options"`
+	Purge   bool     `json:"purge,omitempty"` // remove only: delete settings and data too
 }
 
 func (s *Server) runAppAction(w http.ResponseWriter, r *http.Request) {
@@ -85,8 +87,53 @@ func (s *Server) runAppAction(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, code, err.Error())
 		return
 	}
-	s.audit(r, in.Action+" "+in.App, in.Version)
+	detail := in.Version
+	if in.Action == "remove" && in.Purge {
+		detail += " (with settings and data)"
+	}
+	s.audit(r, in.Action+" "+in.App, detail)
 	writeJSON(w, 202, job)
+}
+
+// appPurged forgets the records of what a removed app took with it.
+func (s *Server) appPurged(ctx context.Context, j *store.Job, res protocol.JobResult) {
+	var in appActionInput
+	var out struct {
+		Purged bool `json:"purged"`
+	}
+	if json.Unmarshal([]byte(j.Params), &in) != nil || json.Unmarshal(res.Data, &out) != nil || !out.Purged {
+		return // removed only, or by an older agent that keeps the data
+	}
+	switch in.App {
+	case "mariadb", "mysql":
+		s.forgetDatabases(ctx, "mysql")
+	case "postgresql":
+		sv, ok := s.local(ctx)
+		other := func(a store.InstalledApp) bool { return a.ID == in.App && a.Version != in.Version }
+		if ok && !slices.ContainsFunc(sv.Apps, other) { // another version may hold them
+			s.forgetDatabases(ctx, "postgresql")
+		}
+	case "pureftpd":
+		if err := s.store.DropFTPLogins(ctx); err != nil {
+			slog.Error("forget FTP accounts", "err", err)
+		}
+	case "nginx", "php", "phpmyadmin", "pgadmin":
+		s.dbToolsPurged(ctx, in.App, in.Version)
+	}
+}
+
+func (s *Server) forgetDatabases(ctx context.Context, engine string) {
+	dbs, err := s.store.ListDatabases(ctx, nil)
+	if err != nil {
+		slog.Error("forget databases", "err", err)
+		return
+	}
+	for _, d := range dbs {
+		if d.Engine == engine {
+			_ = s.store.DeleteBackupSchedulesFor(ctx, "database", d.ID)
+			_ = s.store.DeleteDatabase(ctx, d.ID)
+		}
+	}
 }
 
 // queueAppJob validates an app action against the catalog and the server state, then dispatches it.
@@ -133,12 +180,13 @@ func (s *Server) queueAppJob(ctx context.Context, sv *store.Server, userID *stri
 	if !s.hub.Online(sv.ID) {
 		return nil, 409, hub.ErrOffline
 	}
+	in.Purge = in.Purge && action == catalog.ActionRemove
 	params, _ := json.Marshal(in)
 	job := &store.Job{ServerID: sv.ID, UserID: userID, Action: action, Params: string(params)}
 	if err := s.store.CreateJob(ctx, job); err != nil {
 		return nil, 500, errors.New("internal error")
 	}
-	if err := s.hub.Dispatch(sv.ID, job.ID, protocol.Job{Action: action, App: app.ID, Version: in.Version, Options: in.Options}); err != nil {
+	if err := s.hub.Dispatch(sv.ID, job.ID, protocol.Job{Action: action, App: app.ID, Version: in.Version, Options: in.Options, Purge: in.Purge}); err != nil {
 		_ = s.store.FinishJob(ctx, job.ID, false, err.Error())
 		return nil, 409, err
 	}

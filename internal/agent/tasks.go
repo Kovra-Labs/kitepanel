@@ -31,7 +31,10 @@ func (e *Executor) Do(ctx context.Context, job protocol.Job) (json.RawMessage, e
 	}
 	switch job.Action {
 	case catalog.ActionInstall, catalog.ActionUpdate, catalog.ActionRemove:
-		return nil, e.Run(ctx, job)
+		if err := e.Run(ctx, job); err != nil || job.Action != catalog.ActionRemove || !job.Purge {
+			return nil, err
+		}
+		return json.RawMessage(`{"purged":true}`), nil // older agents ignore purge: the panel must know
 	case spec.ActionSiteApply, spec.ActionSiteSSL:
 		var s spec.Site
 		if err := decode(&s); err != nil {

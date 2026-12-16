@@ -130,7 +130,7 @@ function Palette({ onClose }: { onClose: () => void }) {
           />
         </div>
       </div>
-      <ul id={listId} ref={listRef} role="listbox" aria-label={t('Results')} className="-mx-2 mt-2 max-h-80 overflow-y-auto">
+      <ul id={listId} ref={listRef} role="listbox" aria-label={t('Results')} className="-mx-2 mt-2 h-80 overflow-y-auto">
         {results.map((c, i) => (
           <li
             key={c.id}

@@ -91,6 +91,7 @@ type Job struct {
 	App     string          `json:"app,omitempty"`
 	Version string          `json:"version,omitempty"`
 	Options []string        `json:"options,omitempty"`
+	Purge   bool            `json:"purge,omitempty"` // app.remove: delete settings and data too
 	Payload json.RawMessage `json:"payload,omitempty"`
 }
 

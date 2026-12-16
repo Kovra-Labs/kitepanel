@@ -74,6 +74,7 @@ type App struct {
 	Options     []Option  `json:"options,omitempty"`
 	Config      *Config   `json:"config,omitempty"`
 	Files       []File    `json:"files,omitempty"`
+	Data        []string  `json:"data,omitempty"` // settings, data and logs deleted when the app is removed with purge
 	Detect      Detect    `json:"-"`
 	Install     []Step    `json:"-"`
 	Update      []Step    `json:"-"`

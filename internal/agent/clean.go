@@ -135,7 +135,7 @@ func (e *Executor) cleanRun(ctx context.Context, id string, j spec.CleanJob) err
 		if err := e.cmd(ctx, "apt-get", "clean"); err != nil {
 			return err
 		}
-		// No --purge: configs of removed apps stay, as the App Store promises.
+		// No --purge: settings of apps removed with "keep settings and data" stay.
 		return e.cmd(ctx, "apt-get", "-y", "autoremove")
 	case "journal":
 		return e.cmd(ctx, "journalctl", "--vacuum-time=7d")

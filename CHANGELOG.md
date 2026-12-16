@@ -32,9 +32,14 @@ The single source of the version number is the `VERSION` file.
 - Saving an app's config file no longer follows a link prepared in a folder that the app's own user controls (such as `/etc/redis`).
 
 ### Changed
+- **Removing software from the App Store now removes all of it**: settings, data, logs, the packages only it needed, and its package source. The dialog lists the folders, names the databases that go with it and asks for the name before databases or Docker volumes are deleted; turn the option off to keep them. Files that websites still use (nginx and PHP configs, certificates) stay. API clients must send `"purge": true`; without it the data is kept as before.
+- Downloads lists only jobs that are running, waiting or paused, and Stop is now Cancel; cancelled jobs are in Activity. Every dialog opens in the middle of the screen.
 - Menu items, the quick search and Profile now load the page anew, so filters, tabs and dialogs start fresh, also when the open page is clicked again. The browser asks first while an upload is running.
 
 ### Fixed
+- Installing MySQL after removing MariaDB (or the reverse) stopped because the old data was still in `/var/lib/mysql`. That folder is now moved aside to `/var/lib/mysql.<name>-<date>.bak` and the new server starts empty.
+- Removed software could keep running where the system refuses service changes by package scripts (containers, some VPS images): the agent now stops every app itself, keeps its packages when it does not stop, and stops what an earlier removal left running before the same or a conflicting app is installed.
+- Removing MySQL or MariaDB left its client and server programs installed, which could block installing another version.
 - Restoring a full backup brought back the files but not the websites and databases in the panel when their records were larger than 4 KB; long repair reports were empty for the same reason.
 - A website could come back on the server without a record in the panel when it was changed while being deleted. Changes are now refused, and a change that was already running no longer hides the deletion.
 - A disabled owner could not be deleted or given another role while only one active owner was left, and two owners removing each other at the same moment could leave none.

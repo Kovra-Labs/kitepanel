@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"github.com/kitepanel/kitepanel/internal/auth"
+	"github.com/kitepanel/kitepanel/internal/catalog"
 	"github.com/kitepanel/kitepanel/internal/hub"
 	"github.com/kitepanel/kitepanel/internal/protocol"
 	"github.com/kitepanel/kitepanel/internal/spec"
@@ -681,6 +682,10 @@ func (s *Server) onJobDone(ctx context.Context, j *store.Job, res protocol.JobRe
 		s.noteBackupFailed(ctx, backupLabel(j), res.Error)
 	}
 	switch j.Action {
+	case catalog.ActionRemove:
+		if res.OK {
+			s.appPurged(ctx, j, res)
+		}
 	case spec.ActionSiteApply:
 		_ = s.store.SettleSite(ctx, siteID, map[bool]string{true: "active", false: "error"}[res.OK])
 	case spec.ActionSiteSSL:

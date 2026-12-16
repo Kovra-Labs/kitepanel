@@ -1,6 +1,8 @@
 package catalog
 
 import (
+	"path"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -77,4 +79,51 @@ func TestPlanMariaDBDebian(t *testing.T) {
 	if !found {
 		t.Fatal("mariadb source line not expanded")
 	}
+}
+
+// Every app, also one added later, must be removable without leftovers: its remove recipe
+// covers each package it installs, and it names the folders it leaves behind.
+func TestAppsCanBeRemovedCompletely(t *testing.T) {
+	for _, a := range Default.Apps {
+		env := Env{Distro: "ubuntu", Codename: "noble", Arch: "amd64", Version: a.Versions[0]}
+		install, _ := a.Plan(ActionInstall, env, nil)
+		remove, _ := a.Plan(ActionRemove, env, nil)
+		var removed []string
+		for _, s := range remove {
+			removed = append(removed, s.Packages...)
+		}
+		for _, s := range install {
+			if s.Op != "apt_install" {
+				continue
+			}
+			if len(a.Data) == 0 {
+				t.Errorf("%s installs packages but lists no data folders", a.ID)
+			}
+			for _, p := range s.Packages {
+				if !slices.ContainsFunc(removed, func(pat string) bool { ok, _ := path.Match(pat, p); return ok }) {
+					t.Errorf("%s: package %s is installed but never removed", a.ID, p)
+				}
+			}
+		}
+		if a.Config != nil && !inData(a, env, env.Expand(a.Config.File)) {
+			t.Errorf("%s: %s would be left behind", a.ID, a.Config.File)
+		}
+		for _, f := range a.Files {
+			if !inData(a, env, env.Expand(f.Path)) {
+				t.Errorf("%s: %s would be left behind", a.ID, f.Path)
+			}
+		}
+		for _, c := range a.Conflicts {
+			if !slices.Contains(Default.App(c).Conflicts, a.ID) {
+				t.Errorf("%s conflicts with %s, but not the other way round", a.ID, c)
+			}
+		}
+	}
+}
+
+func inData(a *App, env Env, file string) bool {
+	return slices.ContainsFunc(a.Data, func(d string) bool {
+		d = env.Expand(d)
+		return file == d || strings.HasPrefix(file, d+"/")
+	})
 }

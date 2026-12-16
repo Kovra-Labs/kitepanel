@@ -230,7 +230,7 @@ func (e *Executor) pgAdminStep(ctx context.Context, action string) error {
 		return nil
 	case "remove":
 		_ = e.cmd(ctx, "systemctl", "disable", "--now", "kp-pgadmin")
-		e.Log("remove " + pgaUnit + " and " + pgaVenv + " (data in " + pgaData + " is kept)")
+		e.Log("remove " + pgaUnit + " and " + pgaVenv)
 		if e.DryRun {
 			return nil
 		}

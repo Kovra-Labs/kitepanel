@@ -79,6 +79,12 @@ func (e *Executor) Run(ctx context.Context, job protocol.Job) error {
 	if e.DryRun {
 		e.Log("[dry-run] no changes will be made on this host")
 	}
+	if job.Action == catalog.ActionRemove {
+		return e.remove(ctx, app, env, steps, job.Purge)
+	}
+	if job.Action == catalog.ActionInstall {
+		e.stopOrphans(ctx, app, job.Version) // before a port is picked: they still hold it
+	}
 	needUpdate := true
 	port := 0
 	// PostgreSQL needs nothing: pg_createcluster already picks a free port for a new cluster.
@@ -192,6 +198,9 @@ func (e *Executor) step(ctx context.Context, app *catalog.App, env catalog.Env, 
 		switch s.Op {
 		case "apt_install":
 			if err := e.checkInstallable(ctx, app, env, pkgs); err != nil {
+				return err
+			}
+			if err := e.clearForeignData(app.ID); err != nil {
 				return err
 			}
 			return e.cmd(ctx, "apt-get", append([]string{"install", "-y", "--no-install-recommends"}, pkgs...)...)

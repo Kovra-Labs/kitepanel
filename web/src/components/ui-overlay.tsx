@@ -72,9 +72,10 @@ export function Modal({
   }, [open])
   if (!open) return null
   const width = { sm: 'max-w-md', md: 'max-w-lg', lg: 'max-w-2xl', xl: 'max-w-6xl' }[size]
+  // m-auto centers both ways, and unlike items-center keeps the top reachable when it is taller than the screen.
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4 pt-[10vh] backdrop-blur-[2px]" onMouseDown={(e) => keyboard && e.target === e.currentTarget && onClose()}>
-      <div ref={ref} role="dialog" aria-modal="true" aria-labelledby={titleId} className={cx('w-full rounded-xl border border-border bg-surface shadow-2xl', width)}>
+    <div className="fixed inset-0 z-50 flex overflow-y-auto bg-black/40 p-4 backdrop-blur-[2px]" onMouseDown={(e) => keyboard && e.target === e.currentTarget && onClose()}>
+      <div ref={ref} role="dialog" aria-modal="true" aria-labelledby={titleId} className={cx('m-auto w-full rounded-xl border border-border bg-surface shadow-2xl', width)}>
         <div className="flex items-start justify-between gap-4 border-b border-border px-5 py-4">
           <div>
             <h2 id={titleId} className="text-base font-semibold">
@@ -101,6 +102,7 @@ export function ConfirmModal({
   title,
   message,
   confirmLabel,
+  cancelLabel,
   danger,
   success,
   onConfirm,
@@ -110,6 +112,8 @@ export function ConfirmModal({
   title: string
   message?: ReactNode
   confirmLabel?: string
+  /** Replaces Cancel where cancelling is itself the action. */
+  cancelLabel?: string
   danger?: boolean
   /** Toast shown when onConfirm resolves. */
   success?: string
@@ -129,7 +133,7 @@ export function ConfirmModal({
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>
-            {t('Cancel')}
+            {cancelLabel ?? t('Cancel')}
           </Button>
           <Button
             variant={danger ? 'danger' : 'primary'}
