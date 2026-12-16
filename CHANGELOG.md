@@ -36,6 +36,19 @@ The single source of the version number is the `VERSION` file.
 - Backups: "Run now" on a ZIP schedule made a tar.gz.
 - Files: folders named `logs` or `tmp` inside websites of the new layout can be changed and deleted.
 - A failed signature check now says what to do, and website types without a web server choice say why.
+- **App config files: switching files quickly could save one file's text over another**, because a slow answer for the first file landed in the second.
+- **One failed background reload replaced the whole page with an error**, so an open dialog or a half-filled form was lost, for example while the panel restarted. The page now stays, and its "updated" time shows when data last arrived.
+- Security → SSH: the form went back to the saved values every 15 seconds while it was being edited.
+- Panel settings: saving one section threw away unsaved changes in the others.
+- Website config editor (Nginx, Apache, Caddy): edits were lost when the config failed its test. Error pages, redirects, Git and off-site settings keep unsaved changes too.
+- WAF: lifting a ban threw away unsaved changes to the block and allow lists.
+- Installing or updating an app opens its live log again.
+- Monitoring: alerts, uptime checks and channels that could not be loaded showed as "All clear" or as an empty list.
+- Copy buttons said "Copied", or nothing, when the browser blocked the clipboard, also for recovery codes.
+- Databases: a shown password stayed the old one after a reset.
+- Signing in again after the session ended returns to the page that was open, and a lost connection no longer shows the sign-in page.
+- Saving the profile could undo a theme chosen in the top bar.
+- Smaller fixes: the Enter key in "Add website" ignored the checks of its button, an expired certificate showed negative days, the terminal named the wrong website user, and several labels were not translated.
 
 ## [0.28.0] - 2026-12-16
 
