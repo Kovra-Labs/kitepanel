@@ -122,11 +122,8 @@ func (e *Executor) applyApp(ctx context.Context, s spec.Site, p SitePaths, sampl
 	}
 	if sample {
 		for name, body := range sampleApp(s) {
-			path := appDir(s) + "/" + name
-			if err := e.writeFile(path, []byte(body), 0o644); err != nil {
-				return err
-			}
-			if err := e.chown(path, owner); err != nil {
+			rel := strings.TrimPrefix(appDir(s)+"/"+name, p.Base+"/")
+			if err := e.writeOwned(p.Base, rel, []byte(body), 0o644, owner); err != nil {
 				return err
 			}
 		}

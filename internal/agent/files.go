@@ -262,17 +262,34 @@ func adopt(root *os.Root, s FSScope, p string) {
 	if os.Geteuid() != 0 {
 		return
 	}
+	uid, gid := 0, 0
 	if s.Site() {
-		if u, err := user.Lookup(s.Owner); err == nil {
-			uid, _ := strconv.Atoi(u.Uid)
-			gid, _ := strconv.Atoi(u.Gid)
-			_ = root.Lchown(p, uid, gid)
+		var err error
+		if uid, gid, err = lookupIDs(s.Owner); err != nil {
+			return
 		}
+	} else {
+		pfi, err := root.Stat(path.Dir(p))
+		if err != nil {
+			return
+		}
+		st, ok := pfi.Sys().(*syscall.Stat_t)
+		if !ok {
+			return
+		}
+		uid, gid = int(st.Uid), int(st.Gid)
+	}
+	// Through the handle: the name may have been swapped for a link since it was created.
+	lfi, err := root.Lstat(p)
+	if err != nil || !lfi.IsDir() && !lfi.Mode().IsRegular() {
 		return
 	}
-	if pfi, err := root.Stat(path.Dir(p)); err == nil {
-		if st, ok := pfi.Sys().(*syscall.Stat_t); ok {
-			_ = root.Lchown(p, int(st.Uid), int(st.Gid))
-		}
+	f, fi, err := openChecked(root, s, p)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	if os.SameFile(lfi, fi) {
+		_ = f.Chown(uid, gid)
 	}
 }

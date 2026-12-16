@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"github.com/kitepanel/kitepanel/internal/auth"
+	"github.com/kitepanel/kitepanel/internal/catalog"
 	"github.com/kitepanel/kitepanel/internal/hub"
 	"github.com/kitepanel/kitepanel/internal/protocol"
 	"github.com/kitepanel/kitepanel/internal/spec"
@@ -234,8 +235,27 @@ func (s *Server) loadSite(w http.ResponseWriter, r *http.Request) (*store.Site, 
 	return x, true
 }
 
+// errSiteDeleting: a change queued behind the delete job would put the website back on the
+// server without a record in the panel.
+const errSiteDeleting = "this website is being deleted"
+
+// loadSiteForChange is loadSite for handlers that change the website.
+func (s *Server) loadSiteForChange(w http.ResponseWriter, r *http.Request) (*store.Site, bool) {
+	x, ok := s.loadSite(w, r)
+	if ok && x.Status == "deleting" {
+		writeErr(w, 409, errSiteDeleting)
+		return nil, false
+	}
+	return x, ok
+}
+
 func (s *Server) getSite(w http.ResponseWriter, r *http.Request) {
 	if x, ok := s.loadSite(w, r); ok {
+		if !auth.Can(userFrom(r.Context()).Role, auth.PermSitesManage) { // values are often passwords and API keys
+			for k := range x.Env {
+				x.Env[k] = ""
+			}
+		}
 		writeJSON(w, 200, x)
 	}
 }
@@ -295,7 +315,7 @@ func (s *Server) updateSite(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	x, ok := s.loadSite(w, r)
+	x, ok := s.loadSiteForChange(w, r)
 	if !ok {
 		return
 	}
@@ -374,7 +394,7 @@ func (s *Server) issueSSL(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	x, ok := s.loadSite(w, r)
+	x, ok := s.loadSiteForChange(w, r)
 	if !ok {
 		return
 	}
@@ -443,14 +463,19 @@ func (s *Server) deleteSite(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 403, "you may not delete databases")
 		return
 	}
+	// Marked first: the job may finish before this request does. Deleting again stays possible.
+	if err := s.store.SetSiteStatus(r.Context(), x.ID, "deleting"); err != nil {
+		internalErr(w, r, err)
+		return
+	}
 	// Databases are deleted only after the website is gone (see onJobDone).
 	job, err := s.queueJobMeta(r.Context(), actorID(r), &x.ID, spec.ActionSiteDelete, "Delete website "+x.Domain, "",
 		spec.SiteDelete{Site: siteSpec(x), DeleteFiles: files}, map[string]any{"delete_databases": dbs, "delete_db_ids": dbIDs})
 	if err != nil {
+		_ = s.store.SetSiteStatus(context.WithoutCancel(r.Context()), x.ID, x.Status)
 		jobErr(w, r, err)
 		return
 	}
-	_ = s.store.SetSiteStatus(r.Context(), x.ID, "deleting")
 	note := ""
 	if files {
 		note += " (with files)"
@@ -554,7 +579,7 @@ func (s *Server) appControl(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	x, ok := s.loadSite(w, r)
+	x, ok := s.loadSiteForChange(w, r)
 	if !ok {
 		return
 	}
@@ -583,7 +608,7 @@ func (s *Server) appControl(w http.ResponseWriter, r *http.Request) {
 
 // buildApp runs the website's build command (npm ci, go build, pip install …) as the site user.
 func (s *Server) buildApp(w http.ResponseWriter, r *http.Request) {
-	x, ok := s.loadSite(w, r)
+	x, ok := s.loadSiteForChange(w, r)
 	if !ok {
 		return
 	}
@@ -657,8 +682,12 @@ func (s *Server) onJobDone(ctx context.Context, j *store.Job, res protocol.JobRe
 		s.noteBackupFailed(ctx, backupLabel(j), res.Error)
 	}
 	switch j.Action {
+	case catalog.ActionRemove:
+		if res.OK {
+			s.appPurged(ctx, j, res)
+		}
 	case spec.ActionSiteApply:
-		_ = s.store.SetSiteStatus(ctx, siteID, map[bool]string{true: "active", false: "error"}[res.OK])
+		_ = s.store.SettleSite(ctx, siteID, map[bool]string{true: "active", false: "error"}[res.OK])
 	case spec.ActionSiteSSL:
 		if m, ok := pendingCerts.LoadAndDelete(j.ID); ok && res.OK {
 			mode := m.(certMode)
@@ -675,7 +704,7 @@ func (s *Server) onJobDone(ctx context.Context, j *store.Job, res protocol.JobRe
 			}
 			_ = s.store.SetSiteSSL(ctx, siteID, true, exp)
 		}
-		_ = s.store.SetSiteStatus(ctx, siteID, "active")
+		_ = s.store.SettleSite(ctx, siteID, "active")
 	case spec.ActionSiteDelete:
 		if !res.OK {
 			_ = s.store.SetSiteStatus(ctx, siteID, "error")
@@ -720,6 +749,10 @@ func (s *Server) onJobDone(ctx context.Context, j *store.Job, res protocol.JobRe
 		}
 	case spec.ActionDBTools:
 		s.dbToolsDone(ctx, res)
+	case spec.ActionDBGrants:
+		if res.OK {
+			_ = s.store.SetSettings(ctx, map[string]string{dbGrantsFixedKey: "1"})
+		}
 	case spec.ActionLogRetention:
 		if res.OK {
 			s.logRetentionDone(ctx, j)
@@ -729,7 +762,7 @@ func (s *Server) onJobDone(ctx context.Context, j *store.Job, res protocol.JobRe
 			ID string `json:"id"`
 		}
 		_ = json.Unmarshal([]byte(j.Params), &p)
-		s.ftpDone(ctx, p.ID, res.OK)
+		s.ftpDone(ctx, p.ID, res)
 	case spec.ActionRepair:
 		s.repairDone(ctx, j, res)
 	case spec.ActionClean:
@@ -750,6 +783,10 @@ func (s *Server) onJobDone(ctx context.Context, j *store.Job, res protocol.JobRe
 		case j.Action == spec.ActionDBCreate && res.OK:
 			_ = s.store.SettleDatabasePassword(ctx, p.ID, true)
 			_ = s.store.SetDatabaseStatus(ctx, p.ID, "active")
+		case j.Action == spec.ActionDBCreate && res.Lost:
+			// It may exist on the server: keep the record, so it can be deleted from the panel.
+			_ = s.store.SettleDatabasePassword(ctx, p.ID, true)
+			_ = s.store.SetDatabaseStatus(ctx, p.ID, "error")
 		case j.Action == spec.ActionDBCreate:
 			_ = s.store.DeleteDatabase(ctx, p.ID) // nothing was created; allow retrying the name
 		case res.OK:

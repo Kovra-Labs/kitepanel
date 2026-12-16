@@ -282,6 +282,11 @@ func (e *Executor) ensureSiteData(domain, owner string) error {
 		if !e.DryRun {
 			if err := os.Rename(old, data); err != nil {
 				e.Log("not moved: " + err.Error())
+			} else if fi, err := os.Lstat(data); err == nil && !fi.IsDir() {
+				// Swapped by the website user after the check: never use it as our folder.
+				if err := os.Remove(data); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -298,11 +303,7 @@ func (e *Executor) ensureSiteData(domain, owner string) error {
 
 // writeStarterPage puts index.html in a new website's folder to show that it works.
 func (e *Executor) writeStarterPage(s spec.Site, p SitePaths) error {
-	path := p.Base + "/index.html"
-	if err := e.writeFile(path, []byte(PlaceholderPage(s.Domain)), 0o644); err != nil {
-		return err
-	}
-	return e.chown(path, s.User)
+	return e.writeOwned(p.Base, "index.html", []byte(PlaceholderPage(s.Domain)), 0o644, s.User)
 }
 
 // applyPool writes the site's PHP-FPM pool (or removes it) and drops pools left in other PHP versions.
@@ -517,42 +518,8 @@ func (e *Executor) SiteDelete(ctx context.Context, d spec.SiteDelete) error {
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
 
-func (e *Executor) mkdirOwned(path string, mode os.FileMode, owner string) error {
-	if e.DryRun {
-		e.Log(fmt.Sprintf("mkdir %s (%o, %s)", path, mode, owner))
-		return nil
-	}
-	if err := os.MkdirAll(path, mode); err != nil {
-		return err
-	}
-	// Never chmod through a symlink a website user placed (os.Chmod follows it).
-	if fi, err := os.Lstat(path); err != nil {
-		return err
-	} else if fi.Mode()&os.ModeSymlink != 0 {
-		e.Log("kept symlink " + path)
-		return nil
-	}
-	if err := os.Chmod(path, mode); err != nil {
-		return err
-	}
-	return e.chown(path, owner)
-}
-
-func (e *Executor) chown(path, owner string) error {
-	if e.DryRun {
-		return nil
-	}
-	u, err := user.Lookup(owner)
-	if err != nil {
-		return err
-	}
-	uid, _ := strconv.Atoi(u.Uid)
-	gid, _ := strconv.Atoi(u.Gid)
-	return os.Lchown(path, uid, gid)
-}
-
 func (e *Executor) removeFile(path string) error {
-	if !fileExists(path) && !e.DryRun {
+	if _, err := os.Lstat(path); err != nil && !e.DryRun { // Lstat: a dangling link is removed too
 		return nil
 	}
 	e.Log("remove " + path)

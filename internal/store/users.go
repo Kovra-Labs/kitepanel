@@ -113,6 +113,13 @@ func (s *Store) UpdateUser(ctx context.Context, u *User) error {
 	return err
 }
 
+// UpdateProfile changes only what users may edit themselves: role and status may have been
+// changed by an admin since the caller read the user.
+func (s *Store) UpdateProfile(ctx context.Context, id, email, theme string) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE users SET email=?, theme=? WHERE id=?`, email, theme, id)
+	return err
+}
+
 func (s *Store) SetPassword(ctx context.Context, id string, hash string) error {
 	_, err := s.DB.ExecContext(ctx, `UPDATE users SET password_hash=? WHERE id=?`, hash, id)
 	return err
@@ -253,7 +260,7 @@ func (s *Store) SetSessionReauth(ctx context.Context, tokenHash string) error {
 	return err
 }
 
-// AddMFAAttempt counts a wrong 2FA code and returns the new count.
+// AddMFAAttempt counts a 2FA attempt and returns the new count.
 func (s *Store) AddMFAAttempt(ctx context.Context, tokenHash string) (int, error) {
 	var n int
 	err := s.DB.QueryRowContext(ctx, `UPDATE sessions SET mfa_attempts=mfa_attempts+1 WHERE token_hash=? RETURNING mfa_attempts`, tokenHash).Scan(&n)

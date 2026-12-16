@@ -3,11 +3,15 @@ package agent
 import (
 	"bytes"
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -56,14 +60,10 @@ func (e *Executor) applyCompose(ctx context.Context, s spec.Site, p SitePaths, s
 	}
 	if sample && !hasComposeFile(p.Base) {
 		for name, body := range sampleCompose(s) {
-			path := p.Base + "/" + name
-			if fileExists(path) {
+			if fileExists(p.Base + "/" + name) {
 				continue
 			}
-			if err := e.writeFile(path, []byte(body), 0o644); err != nil {
-				return err
-			}
-			if err := e.chown(path, s.User); err != nil {
+			if err := e.writeOwned(p.Base, name, []byte(body), 0o644, s.User); err != nil {
 				return err
 			}
 		}
@@ -102,6 +102,24 @@ func (e *Executor) ComposeControl(ctx context.Context, s spec.Site, op string) e
 	case "stop":
 		return e.cmd(ctx, "docker", "compose", "-p", proj, "stop")
 	case "restart":
+		// Docker follows the bind mounts again: the website user may have swapped a checked
+		// folder for a link to the host since the start.
+		if !e.DryRun {
+			cfg, err := os.ReadFile(composeConfPath(s.Domain))
+			if err != nil {
+				return errors.New("restart failed: start the project first")
+			}
+			if err := checkCompose(cfg, spec.SiteBase(s.Domain), proj); err != nil {
+				return err
+			}
+			if err := composeOwnsNames(ctx, cfg, proj); err != nil {
+				return err
+			}
+			// After a failed start the saved copy is newer than the containers: check those too.
+			if err := checkContainerMounts(ctx, spec.SiteBase(s.Domain), proj); err != nil {
+				return err
+			}
+		}
 		if err := e.cmd(ctx, "docker", "compose", "-p", proj, "restart"); err != nil {
 			return errors.New("restart failed: start the project first")
 		}
@@ -121,7 +139,10 @@ func (e *Executor) composeUp(ctx context.Context, s spec.Site) error {
 		return err
 	}
 	if !e.DryRun {
-		if err := checkCompose(cfg, base); err != nil {
+		if err := checkCompose(cfg, base, spec.ComposeProject(s.Domain)); err != nil {
+			return err
+		}
+		if err := composeOwnsNames(ctx, cfg, spec.ComposeProject(s.Domain)); err != nil {
 			return err
 		}
 	}
@@ -175,17 +196,20 @@ func refuse(format string, a ...any) error { return composeRefusal{fmt.Sprintf(f
 
 // checkCompose refuses settings that give containers access to the host. base is the
 // website folder: every host path (bind mount, build context, env file) must be inside it.
-func checkCompose(cfg []byte, base string) error {
+// project is the Compose project name: volumes and networks of others are refused.
+func checkCompose(cfg []byte, base, project string) error {
 	var c struct {
 		Services map[string]map[string]json.RawMessage `json:"services"`
 		Volumes  map[string]struct {
+			Name       string            `json:"name"`
+			External   json.RawMessage   `json:"external"`
 			Driver     string            `json:"driver"`
 			DriverOpts map[string]string `json:"driver_opts"`
 		} `json:"volumes"`
 		Networks map[string]struct {
-			Driver   string `json:"driver"`
-			Name     string `json:"name"`
-			External any    `json:"external"`
+			Driver   string          `json:"driver"`
+			Name     string          `json:"name"`
+			External json.RawMessage `json:"external"`
 		} `json:"networks"`
 		Configs map[string]composeFileRef `json:"configs"`
 		Secrets map[string]composeFileRef `json:"secrets"`
@@ -210,7 +234,14 @@ func checkCompose(cfg []byte, base string) error {
 	if len(c.Models) > 0 && string(c.Models) != "null" {
 		return refuse("models are not allowed")
 	}
+	// Another project's volume or network holds that project's data and databases.
+	foreign := func(name string, external json.RawMessage) bool {
+		return !emptyJSON(external) || name != "" && !strings.HasPrefix(name, project+"_")
+	}
 	for name, v := range c.Volumes {
+		if foreign(v.Name, v.External) {
+			return refuse("volume %q: external volumes and custom volume names are not allowed", name)
+		}
 		if v.Driver != "" && v.Driver != "local" || len(v.DriverOpts) > 0 {
 			return refuse("volume %q: drivers and driver options are not allowed", name)
 		}
@@ -218,6 +249,9 @@ func checkCompose(cfg []byte, base string) error {
 	for name, n := range c.Networks {
 		if n.Driver == "host" || n.Driver == "macvlan" || n.Driver == "ipvlan" || n.Name == "host" {
 			return refuse("network %q: host networking is not allowed", name)
+		}
+		if foreign(n.Name, n.External) {
+			return refuse("network %q: external networks and custom network names are not allowed", name)
 		}
 	}
 	for kind, m := range map[string]map[string]composeFileRef{"config": c.Configs, "secret": c.Secrets} {
@@ -240,6 +274,116 @@ func checkCompose(cfg []byte, base string) error {
 	return nil
 }
 
+// composeOwnsNames refuses existing volumes and networks of another project. A name cannot tell:
+// volume "br_db" of shop.com and volume "db" of shop.com.br are both kp_shop_com_br_db.
+func composeOwnsNames(ctx context.Context, cfg []byte, project string) error {
+	type named struct {
+		Name string `json:"name"`
+	}
+	var c struct {
+		Volumes  map[string]named `json:"volumes"`
+		Networks map[string]named `json:"networks"`
+	}
+	if err := json.Unmarshal(cfg, &c); err != nil {
+		return errors.New("could not read the resolved compose file")
+	}
+	for kind, m := range map[string]map[string]named{"volume": c.Volumes, "network": c.Networks} {
+		if len(m) == 0 {
+			continue
+		}
+		all, err := dockerLines(ctx, kind, "ls", "--format", "{{.Name}}")
+		if err != nil {
+			return err
+		}
+		own, err := dockerLines(ctx, kind, "ls", "--format", "{{.Name}}", "--filter", "label=com.docker.compose.project="+project)
+		if err != nil {
+			return err
+		}
+		for key, v := range m {
+			name := v.Name
+			if name == "" {
+				name = project + "_" + key
+			}
+			if slices.Contains(all, name) && !slices.Contains(own, name) {
+				return refuse("%s %q belongs to another project: choose another name", kind, key)
+			}
+		}
+	}
+	return nil
+}
+
+// checkContainerMounts checks the host folders of the project's existing containers.
+func checkContainerMounts(ctx context.Context, base, project string) error {
+	root, err := filepath.EvalSymlinks(base)
+	if err != nil {
+		return err
+	}
+	ids, err := dockerLines(ctx, "ps", "-aq", "--filter", "label=com.docker.compose.project="+project)
+	if err != nil {
+		return err
+	}
+	if len(ids) == 0 {
+		return errors.New("restart failed: start the project first")
+	}
+	lines, err := dockerLines(ctx, append([]string{"inspect", "--format", "{{json .Mounts}}"}, ids...)...)
+	if err != nil {
+		return err
+	}
+	for _, l := range lines {
+		var mounts []struct{ Type, Source string }
+		if err := json.Unmarshal([]byte(l), &mounts); err != nil {
+			return errors.New("could not read the containers' mounts")
+		}
+		for _, m := range mounts {
+			if m.Type == "bind" && !pathInside(root, m.Source) {
+				return refuse("bind mount %q is outside the website folder", m.Source)
+			}
+		}
+	}
+	return nil
+}
+
+// dockerLines runs a docker query and returns its output lines.
+func dockerLines(ctx context.Context, args ...string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "docker", args...).Output()
+	if err != nil {
+		return nil, fmt.Errorf("docker %s failed: is Docker running?", args[0])
+	}
+	return strings.FieldsFunc(string(out), func(r rune) bool { return r == '\n' || r == '\r' }), nil
+}
+
+// remoteContext matches build contexts fetched from the network. A scheme further on in the
+// text is a path: /www/wwwroot/site/x://../../../root must not pass as remote.
+var remoteContext = regexp.MustCompile(`^(?i)(https?|git|ssh|docker-image)://`)
+
+// safeBuildCache allows only caches kept in an image or a registry. buildx ignores the case of
+// keys and spaces around them.
+func safeBuildCache(entry string) bool {
+	if strings.ContainsAny(entry, "\r\n") {
+		return false
+	}
+	fields, err := csv.NewReader(strings.NewReader(entry)).Read()
+	if err != nil {
+		return false
+	}
+	if len(fields) == 1 && !strings.Contains(fields[0], "=") {
+		return true // an image name
+	}
+	typed := false
+	for _, f := range fields {
+		k, v, _ := strings.Cut(f, "=")
+		if strings.EqualFold(strings.TrimSpace(k), "type") {
+			if v != "registry" && v != "inline" {
+				return false
+			}
+			typed = true
+		}
+	}
+	return typed
+}
+
 type composeFileRef struct {
 	File        string `json:"file"`
 	Environment string `json:"environment"`
@@ -247,13 +391,15 @@ type composeFileRef struct {
 
 // forbidden service keys: each gives a container powers over the host.
 var composeForbidden = []string{"privileged", "cap_add", "devices", "device_cgroup_rules", "cgroup_parent", "gpus", "runtime",
-	"use_api_socket", "provider", "userns_mode", "credential_spec"}
+	"use_api_socket", "provider", "userns_mode", "credential_spec", "external_links"}
 
 func checkService(name string, svc map[string]json.RawMessage, inside func(what, p string) error) error {
-	str := func(k string) string {
-		var v string
-		_ = json.Unmarshal(svc[k], &v)
-		return v
+	// A value in a form these checks do not know is refused, never skipped.
+	read := func(k string, v any) error {
+		if raw := svc[k]; !emptyJSON(raw) && json.Unmarshal(raw, v) != nil {
+			return refuse("service %q: %s has an unknown form", name, k)
+		}
+		return nil
 	}
 	for _, k := range composeForbidden {
 		if raw, ok := svc[k]; ok && !emptyJSON(raw) {
@@ -261,20 +407,31 @@ func checkService(name string, svc map[string]json.RawMessage, inside func(what,
 		}
 	}
 	for _, k := range []string{"network_mode", "pid", "ipc", "uts", "cgroup"} {
-		v := str(k)
+		var v string
+		if err := read(k, &v); err != nil {
+			return err
+		}
 		if v == "host" || strings.HasPrefix(v, "container:") {
+			return refuse("service %q: %s %q is not allowed", name, k, v)
+		}
+		// Any other network mode is the name of a network, maybe another project's.
+		if k == "network_mode" && v != "" && v != "none" && v != "bridge" && !strings.HasPrefix(v, "service:") {
 			return refuse("service %q: %s %q is not allowed", name, k, v)
 		}
 	}
 	var secOpt []string
-	_ = json.Unmarshal(svc["security_opt"], &secOpt)
+	if err := read("security_opt", &secOpt); err != nil {
+		return err
+	}
 	for _, o := range secOpt {
 		if o != "no-new-privileges" && o != "no-new-privileges:true" {
 			return refuse("service %q: security_opt %q is not allowed", name, o)
 		}
 	}
 	var from []string
-	_ = json.Unmarshal(svc["volumes_from"], &from)
+	if err := read("volumes_from", &from); err != nil {
+		return err
+	}
 	for _, f := range from {
 		if strings.HasPrefix(f, "container:") {
 			return refuse("service %q: volumes_from another container is not allowed", name)
@@ -285,7 +442,9 @@ func checkService(name string, svc map[string]json.RawMessage, inside func(what,
 	}
 	for _, k := range []string{"post_start", "pre_stop"} {
 		hooks = nil
-		_ = json.Unmarshal(svc[k], &hooks)
+		if err := read(k, &hooks); err != nil {
+			return err
+		}
 		for _, h := range hooks {
 			if h.Privileged {
 				return refuse("service %q: privileged %s hooks are not allowed", name, k)
@@ -296,7 +455,9 @@ func checkService(name string, svc map[string]json.RawMessage, inside func(what,
 		Type   string `json:"type"`
 		Source string `json:"source"`
 	}
-	_ = json.Unmarshal(svc["volumes"], &vols)
+	if err := read("volumes", &vols); err != nil {
+		return err
+	}
 	for _, v := range vols {
 		switch v.Type {
 		case "bind":
@@ -313,7 +474,9 @@ func checkService(name string, svc map[string]json.RawMessage, inside func(what,
 		Published string `json:"published"`
 		Target    int    `json:"target"`
 	}
-	_ = json.Unmarshal(svc["ports"], &ports)
+	if err := read("ports", &ports); err != nil {
+		return err
+	}
 	for _, p := range ports {
 		if p.HostIP != "127.0.0.1" {
 			return refuse("service %q: publish port %d on 127.0.0.1 only (e.g. \"127.0.0.1:8080:%d\"): Nginx serves the website, and Docker's public ports bypass the firewall", name, p.Target, p.Target)
@@ -325,23 +488,42 @@ func checkService(name string, svc map[string]json.RawMessage, inside func(what,
 	if err := checkFileList(svc["label_file"], "service "+name+": label file", inside); err != nil {
 		return err
 	}
-	if raw, ok := svc["build"]; ok {
+	if !emptyJSON(svc["build"]) {
 		var b struct {
 			Context            string            `json:"context"`
+			Dockerfile         string            `json:"dockerfile"`
+			CacheFrom          []string          `json:"cache_from"`
+			CacheTo            []string          `json:"cache_to"`
 			AdditionalContexts map[string]string `json:"additional_contexts"`
 			Network            string            `json:"network"`
 			Privileged         bool              `json:"privileged"`
 			Entitlements       []string          `json:"entitlements"`
 			SSH                json.RawMessage   `json:"ssh"`
 		}
-		_ = json.Unmarshal(raw, &b)
-		if b.Context != "" && !strings.Contains(b.Context, "://") {
+		if err := read("build", &b); err != nil {
+			return err
+		}
+		if b.Context != "" && !remoteContext.MatchString(b.Context) {
 			if err := inside("service "+name+": build context", b.Context); err != nil {
 				return err
 			}
+			// Docker reads it as root and quotes lines it cannot parse in the log.
+			if f := b.Dockerfile; f != "" {
+				if !filepath.IsAbs(f) {
+					f = filepath.Join(b.Context, f)
+				}
+				if err := inside("service "+name+": Dockerfile", f); err != nil {
+					return err
+				}
+			}
+		}
+		for _, c := range append(b.CacheFrom, b.CacheTo...) {
+			if !safeBuildCache(c) {
+				return refuse("service %q: only registry and inline build caches are allowed", name)
+			}
 		}
 		for k, v := range b.AdditionalContexts {
-			if !strings.Contains(v, "://") && !strings.HasPrefix(v, "service:") {
+			if !remoteContext.MatchString(v) && !strings.HasPrefix(v, "service:") {
 				if err := inside("service "+name+": build context "+k, v); err != nil {
 					return err
 				}
@@ -369,7 +551,9 @@ func checkFileList(raw json.RawMessage, what string, inside func(what, p string)
 			var o struct {
 				Path string `json:"path"`
 			}
-			_ = json.Unmarshal(it, &o)
+			if json.Unmarshal(it, &o) != nil {
+				return refuse("%s has an unknown form", what)
+			}
 			p = o.Path
 		}
 		if p != "" {

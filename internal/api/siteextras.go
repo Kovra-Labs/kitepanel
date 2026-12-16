@@ -129,7 +129,7 @@ func (s *Server) putExtras(w http.ResponseWriter, r *http.Request) {
 	if !readJSONLimit(w, r, &in, 256<<10) {
 		return
 	}
-	x, ok := s.loadSite(w, r)
+	x, ok := s.loadSiteForChange(w, r)
 	if !ok {
 		return
 	}

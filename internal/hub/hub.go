@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"slices"
 	"strconv"
 	"sync"
@@ -17,7 +18,10 @@ import (
 	"github.com/kitepanel/kitepanel/internal/store"
 )
 
-var ErrOffline = errors.New("server is offline")
+var (
+	ErrOffline  = errors.New("server is offline")
+	ErrTooLarge = errors.New("too much data for the server agent")
+)
 
 // Event is what browsers receive. SiteID/AdminOnly only control who receives it.
 type Event struct {
@@ -95,6 +99,7 @@ type Hub struct {
 	reqSeq  int64
 	pending map[string]chan protocol.Response
 	terms   map[string]*TermSink
+	sent    map[string]*agentConn // open jobs and the connection each was sent on
 	// OnJobDone runs after an agent reports a job result (used to update sites, databases…).
 	OnJobDone func(ctx context.Context, j *store.Job, res protocol.JobResult)
 	// OnWAFLive receives the number of requests the WAF just blocked (attack spike alerts).
@@ -106,7 +111,7 @@ type Hub struct {
 func New(s *store.Store) *Hub {
 	return &Hub{store: s, agents: map[string]*agentConn{}, clients: map[*Client]struct{}{},
 		latest: map[string]protocol.Metrics{}, agg: map[string]*minuteAgg{},
-		pending: map[string]chan protocol.Response{}, terms: map[string]*TermSink{}}
+		pending: map[string]chan protocol.Response{}, terms: map[string]*TermSink{}, sent: map[string]*agentConn{}}
 }
 
 func (h *Hub) Online(id string) bool {
@@ -136,7 +141,27 @@ func (h *Hub) Latest() map[string]protocol.Metrics {
 
 // Dispatch sends a job to an online agent.
 func (h *Hub) Dispatch(serverID, jobID string, job protocol.Job) error {
-	return h.send(serverID, protocol.TypeJob, jobID, job)
+	msg, err := encode(protocol.TypeJob, jobID, job)
+	if err != nil {
+		return err
+	}
+	h.mu.Lock()
+	a := h.agents[serverID]
+	if a != nil {
+		h.sent[jobID] = a // before it is queued: if this connection ends, its clean-up finds the job
+	}
+	h.mu.Unlock()
+	if err := a.queue(msg); err != nil {
+		h.forgetJob(jobID)
+		return err
+	}
+	return nil
+}
+
+func (h *Hub) forgetJob(jobID string) {
+	h.mu.Lock()
+	delete(h.sent, jobID)
+	h.mu.Unlock()
 }
 
 // Control asks the agent to pause, resume or stop a job.
@@ -162,14 +187,27 @@ func (h *Hub) AgentVersion(serverID string) string {
 	return ""
 }
 
-func (h *Hub) send(serverID string, typ string, id string, data any) error {
+func encode(typ string, id string, data any) ([]byte, error) {
 	msg, err := protocol.Encode(typ, id, data)
+	if err == nil && len(msg) > protocol.MaxMessage { // the agent would drop the connection and every job with it
+		return nil, ErrTooLarge
+	}
+	return msg, err
+}
+
+func (h *Hub) send(serverID string, typ string, id string, data any) error {
+	msg, err := encode(typ, id, data)
 	if err != nil {
 		return err
 	}
 	h.mu.RLock()
 	a := h.agents[serverID]
 	h.mu.RUnlock()
+	return a.queue(msg)
+}
+
+// queue hands a message to the connection's writer; a nil connection is an offline agent.
+func (a *agentConn) queue(msg []byte) error {
 	if a == nil {
 		return ErrOffline
 	}
@@ -271,11 +309,15 @@ func (h *Hub) ServeAgent(ctx context.Context, conn *websocket.Conn, serverID str
 	h.agents[serverID] = a
 	h.mu.Unlock()
 
-	conn.SetReadLimit(8 << 20)
+	conn.SetReadLimit(protocol.MaxMessage)
 	defer func() {
 		cancel()
 		conn.CloseNow()
+		lostBefore := time.Now().Unix() + 1 // every open job died with this connection
 		h.mu.Lock()
+		if cur := h.agents[serverID]; cur != nil && cur != a {
+			lostBefore = cur.since
+		}
 		if h.agents[serverID] == a {
 			delete(h.agents, serverID)
 			delete(h.latest, serverID)
@@ -288,9 +330,16 @@ func (h *Hub) ServeAgent(ctx context.Context, conn *websocket.Conn, serverID str
 		}
 		h.mu.Unlock()
 		bg := context.Background()
-		_ = h.store.FailRunningJobs(bg, serverID, "agent disconnected")
-		_ = h.store.TouchServer(bg, serverID)
-		h.Broadcast(Event{Type: "server.offline"})
+		h.failJobs(bg, serverID, lostBefore, "agent disconnected", func(_ string, on *agentConn) bool {
+			return on != nil && on != a // jobs sent on a newer connection go on
+		})
+		h.mu.Lock()
+		maps.DeleteFunc(h.sent, func(_ string, on *agentConn) bool { return on == a })
+		h.mu.Unlock()
+		if !h.Online(serverID) {
+			_ = h.store.TouchServer(bg, serverID)
+			h.Broadcast(Event{Type: "server.offline"})
+		}
 	}()
 
 	go func() {
@@ -333,6 +382,10 @@ func (h *Hub) ServeAgent(ctx context.Context, conn *websocket.Conn, serverID str
 	}
 }
 
+// maxJobData caps a job's result. A full restore returns the panel rows of every website,
+// and a repair the log tails of failed services: well over a few KB. Below the read limit.
+const maxJobData = 6 << 20
+
 func (h *Hub) handleAgent(ctx context.Context, a *agentConn, ip string, env protocol.Envelope) {
 	id := a.serverID
 	switch env.Type {
@@ -349,7 +402,7 @@ func (h *Hub) handleAgent(ctx context.Context, a *agentConn, ip string, env prot
 			IP: ip, CPUs: hello.CPUs, MemTotal: hello.MemTotal})
 		h.Broadcast(Event{Type: "server.online"})
 		if hello.ReportsJobs {
-			h.failLostJobs(ctx, id, a.since, hello.Jobs)
+			h.failLostJobs(ctx, a, hello.Jobs)
 		}
 		if h.OnConnect != nil {
 			go h.OnConnect(context.WithoutCancel(ctx), id)
@@ -413,9 +466,11 @@ func (h *Hub) handleAgent(ctx context.Context, a *agentConn, ip string, env prot
 		if h.activeJob(ctx, env.ID, id) == nil || json.Unmarshal(env.Data, &r) != nil {
 			return
 		}
-		if len(r.Data) > 4096 {
+		if len(r.Data) > maxJobData {
+			slog.Warn("job result dropped: too large", "job", env.ID, "bytes", len(r.Data))
 			r.Data = nil
 		}
+		h.forgetJob(env.ID)
 		switch {
 		case r.Stopped:
 			_ = h.store.FinishJobAs(ctx, env.ID, store.JobStopped, trunc(r.Error, 2048))
@@ -561,7 +616,6 @@ func (h *Hub) DisconnectSession(session string) {
 	}
 }
 
-// Broadcast delivers an event to every client allowed to see it; slow clients drop events.
 // lossy events may be dropped for a slow browser: a newer one follows soon.
 func lossy(typ string) bool {
 	return typ == "job.log" || typ == "metrics" || typ == "waf.live" || typ == "waf.updated" || typ == "audit.new"
@@ -570,6 +624,7 @@ func lossy(typ string) bool {
 // slowSend is how long a state event (job.done, …) waits for a slow browser's queue.
 const slowSend = 15 * time.Second
 
+// Broadcast delivers an event to every client allowed to see it; slow clients drop lossy events.
 func (h *Hub) Broadcast(ev Event) {
 	msg, err := json.Marshal(ev)
 	if err != nil {
@@ -630,22 +685,39 @@ func trunc(s string, n int) string {
 
 // failLostJobs ends the server's open jobs that its agent no longer runs: a restart of the
 // agent or the controller cut them off. Jobs sent on this connection are not touched.
-func (h *Hub) failLostJobs(ctx context.Context, serverID string, since int64, running []string) {
-	open, err := h.store.OpenJobsBefore(ctx, serverID, since)
+func (h *Hub) failLostJobs(ctx context.Context, a *agentConn, running []string) {
+	h.mu.RLock()
+	cur := h.agents[a.serverID]
+	h.mu.RUnlock()
+	if cur != nil && cur != a {
+		return // a late hello on a replaced connection knows nothing of the new one's jobs
+	}
+	h.failJobs(ctx, a.serverID, a.since, "interrupted: the agent or the panel restarted while this job ran; run it again",
+		func(id string, on *agentConn) bool { return on == a || slices.Contains(running, id) })
+}
+
+// failJobs ends the server's open jobs that were sent on a connection, or created before t,
+// except those keep wants to go on (it gets the connection the job was sent on, if known).
+// It settles the records that wait for them (a database "deleting", a website "pending").
+func (h *Hub) failJobs(ctx context.Context, serverID string, t int64, msg string, keep func(id string, on *agentConn) bool) {
+	open, err := h.store.OpenJobs(ctx, serverID)
 	if err != nil {
 		return
 	}
-	const msg = "interrupted: the agent or the panel restarted while this job ran; run it again"
 	for _, j := range open {
-		if slices.Contains(running, j.ID) {
+		h.mu.RLock()
+		on := h.sent[j.ID]
+		h.mu.RUnlock()
+		if keep(j.ID, on) || on == nil && j.CreatedAt >= t {
 			continue
 		}
-		if h.store.FinishJob(ctx, j.ID, false, msg) != nil {
-			continue
+		h.forgetJob(j.ID)
+		if ok, err := h.store.FailOpenJob(ctx, j.ID, msg); err != nil || !ok {
+			continue // another connection settled it
 		}
 		if j, err := h.store.JobByID(ctx, j.ID); err == nil {
 			if h.OnJobDone != nil {
-				h.OnJobDone(ctx, j, protocol.JobResult{OK: false, Error: msg})
+				h.OnJobDone(ctx, j, protocol.JobResult{OK: false, Error: msg, Lost: true})
 			}
 			j.Output = ""
 			h.Broadcast(JobEvent("job.done", j, j))

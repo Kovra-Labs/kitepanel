@@ -196,6 +196,30 @@ func (s *Server) dbToolsDone(ctx context.Context, res protocol.JobResult) {
 	_ = s.saveDBTools(ctx, t)
 }
 
+// dbToolsPurged forgets what was published through an app that is now gone with its files.
+func (s *Server) dbToolsPurged(ctx context.Context, app, version string) {
+	dbToolsMu.Lock()
+	defer dbToolsMu.Unlock()
+	t, err := s.loadDBTools(ctx)
+	if err != nil {
+		return
+	}
+	switch app {
+	case "nginx":
+		t.Active = dbToolsState{}
+	case "php":
+		if t.Active.PHP != version {
+			return
+		}
+		t.Active.PhpMyAdmin = false
+	case "phpmyadmin":
+		t.Active.PhpMyAdmin = false
+	case "pgadmin":
+		t.Active.PgAdmin, t.PgLogin = false, false // its logins are deleted too
+	}
+	_ = s.saveDBTools(ctx, t)
+}
+
 const dbToolsSyncedKey = "dbtools.synced_version"
 
 // resyncDBTools republishes the active database tools once per panel version, so a fix in

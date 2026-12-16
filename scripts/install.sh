@@ -57,9 +57,15 @@ install -o kitepanel -g kitepanel -m 0755 "$TMP/kitepanel" /opt/kitepanel/panel/
 install -o root -g root -m 0755 "$TMP/kite-agent-linux-$ARCH" /opt/kitepanel/bin/kite-agent
 rm -f /opt/kitepanel/bin/kitepanel /opt/kitepanel/bin/kite-agent-linux-*  # layout of v0.1
 
-# Port: explicit > kept from a previous install > random free port (harder to find by scanners).
-if [ -z "$PORT" ] && [ -f /etc/kitepanel/env ]; then
-  PORT="$(sed -n 's/^KITEPANEL_ADDR=.*:\([0-9]*\)$/\1/p' /etc/kitepanel/env)"
+# Port: kept from a previous install > explicit > random free port (harder to find by scanners).
+if [ -f /etc/kitepanel/env ]; then
+  CUR="$(sed -n 's/^KITEPANEL_ADDR=.*:\([0-9]*\)$/\1/p' /etc/kitepanel/env)"
+  if [ -n "$CUR" ]; then
+    if [ -n "$PORT" ] && [ "$PORT" != "$CUR" ]; then
+      say "The panel keeps port $CUR (KITEPANEL_PORT=$PORT is only used by a new install)"
+    fi
+    PORT="$CUR"
+  fi
 fi
 if [ -z "$PORT" ]; then
   for _ in $(seq 1 50); do
@@ -120,7 +126,8 @@ LimitNOFILE=65535
 WantedBy=multi-user.target
 UNIT
 systemctl daemon-reload
-systemctl enable --now kitepanel
+systemctl enable kitepanel
+systemctl restart kitepanel  # a re-run of the installer must start the new binary
 sleep 2
 
 # Connect the root agent that applies changes on this host.
@@ -146,6 +153,8 @@ WantedBy=multi-user.target
 UNIT
   systemctl daemon-reload
   systemctl enable --now kite-agent
+else
+  systemctl restart kite-agent || say "kite-agent did not restart: check 'systemctl status kite-agent'"  # load the new binary
 fi
 
 if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then ufw allow "$PORT/tcp" >/dev/null; fi

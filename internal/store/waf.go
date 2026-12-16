@@ -6,15 +6,19 @@ import (
 	"strings"
 )
 
-// WAF history: events and counters copied from the websites' logs, kept for good.
+// WAF history copied from the websites' logs, kept for good: counters of every block, and the
+// details of the first WAFKeepEvents per website and day.
 
 const (
 	WAFFine   = 300   // fresh series rows
 	WAFHour   = 3600  // series after two days; fresh key rows
 	WAFDay    = 86400 // key rows after two days
 	wafFoldAt = 2 * WAFDay
-	// WAFKeepIPs caps the IPs kept per website and day in the folded summary (events keep every IP).
+	// WAFKeepIPs caps the IPs kept per website and day in the folded summary.
 	WAFKeepIPs = 1000
+	// WAFKeepEvents caps the stored details per website and day: visitors decide how many blocks
+	// there are, and must not be able to fill the disk. The counters still count all of them.
+	WAFKeepEvents = 20_000
 	// WAFMaxSeek is the deepest row an event page may reach, and the cap of a filtered count.
 	WAFMaxSeek = 10_000
 )
@@ -117,9 +121,22 @@ func (s *Store) SaveWAFChunk(ctx context.Context, site, kind string, ch WAFChunk
 			return err
 		}
 		defer ins.Close()
+		stored := map[int64]int{} // rows per day
 		for _, e := range ch.Events {
-			if _, err := ins.ExecContext(ctx, site, e.Time, e.IP, e.Country, e.Rule, e.Method, e.Path, e.Status, e.UA, e.Hits); err != nil {
-				return err
+			day := e.Time - e.Time%WAFDay
+			n, known := stored[day]
+			if !known {
+				if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM (SELECT 1 FROM waf_events WHERE site=? AND t>=? AND t<? LIMIT ?)`,
+					site, day, day+WAFDay, WAFKeepEvents).Scan(&n); err != nil {
+					return err
+				}
+				stored[day] = n
+			}
+			if n < WAFKeepEvents {
+				if _, err := ins.ExecContext(ctx, site, e.Time, e.IP, e.Country, e.Rule, e.Method, e.Path, e.Status, e.UA, e.Hits); err != nil {
+					return err
+				}
+				stored[day] = n + 1
 			}
 			blocked[e.Time-e.Time%WAFFine] += e.Hits
 			h := e.Time - e.Time%WAFHour

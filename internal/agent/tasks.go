@@ -31,7 +31,10 @@ func (e *Executor) Do(ctx context.Context, job protocol.Job) (json.RawMessage, e
 	}
 	switch job.Action {
 	case catalog.ActionInstall, catalog.ActionUpdate, catalog.ActionRemove:
-		return nil, e.Run(ctx, job)
+		if err := e.Run(ctx, job); err != nil || job.Action != catalog.ActionRemove || !job.Purge {
+			return nil, err
+		}
+		return json.RawMessage(`{"purged":true}`), nil // older agents ignore purge: the panel must know
 	case spec.ActionSiteApply, spec.ActionSiteSSL:
 		var s spec.Site
 		if err := decode(&s); err != nil {
@@ -137,6 +140,12 @@ func (e *Executor) Do(ctx context.Context, job protocol.Job) (json.RawMessage, e
 			return nil, err
 		}
 		return nil, e.Database(ctx, job.Action, d)
+	case spec.ActionDBGrants:
+		var g spec.DBGrants
+		if err := decode(&g); err != nil {
+			return nil, err
+		}
+		return nil, e.FixDBGrants(ctx, g)
 	case spec.ActionCronSync:
 		var c spec.CronSync
 		if err := decode(&c); err != nil {
@@ -333,9 +342,16 @@ func (e *Executor) Database(ctx context.Context, action string, d spec.Database)
 		// Neither existed before (dbNotTaken), so drop whatever a partial run left behind:
 		// the name can then simply be used again.
 		e.Log("cleaning up after the failed create")
-		_ = e.sqlExec(ctx, name, args, dbStatements(spec.ActionDBDelete, d))
+		cctx, cancel := cleanupContext(ctx)
+		defer cancel()
+		_ = e.sqlExec(cctx, name, args, dbStatements(spec.ActionDBDelete, d))
 	}
 	return err
+}
+
+// cleanupContext outlives a job that was stopped or cut off, so its leftovers can still be removed.
+func cleanupContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 }
 
 // dbClient is the command that runs SQL as the database superuser over the local socket.
@@ -344,6 +360,49 @@ func dbClient(engine string) (string, []string) {
 		return "runuser", []string{"-u", "postgres", "--", "psql", "-v", "ON_ERROR_STOP=1", "-q"}
 	}
 	return mysqlCLI(), []string{"--protocol=socket", "-uroot"}
+}
+
+// mysqlGrant gives a user one database. "_" and "%" are wildcards in the database name of a
+// GRANT (shop_1 would also match shopX1), so they are escaped.
+func mysqlGrant(db, user string) string {
+	return fmt.Sprintf("GRANT ALL PRIVILEGES ON `%s`.* TO '%s'@'localhost';", strings.NewReplacer("_", `\_`, "%", `\%`).Replace(db), user)
+}
+
+// FixDBGrants narrows the grants made before names were escaped: those also matched every
+// other database whose name differs only where the name has an underscore.
+func (e *Executor) FixDBGrants(ctx context.Context, g spec.DBGrants) error {
+	if err := g.Validate(); err != nil {
+		return err
+	}
+	if e.DryRun {
+		e.Log("would re-grant databases with exact names")
+		return nil
+	}
+	if mysqlCLI() == "" {
+		e.Log("MySQL/MariaDB is not installed: nothing to do")
+		return nil
+	}
+	var failed []string
+	for _, d := range g.Databases {
+		// Names are validated identifiers; "=" compares the stored pattern literally.
+		out, err := dbQuery(ctx, "mysql", fmt.Sprintf("SELECT COUNT(*) FROM mysql.db WHERE Host='localhost' AND User='%s' AND Db='%s'", d.User, d.Name))
+		if err != nil {
+			return errors.New("cannot reach the database server: " + err.Error())
+		}
+		if !strings.Contains(d.Name, "_") || strings.TrimSpace(out) == "0" {
+			continue
+		}
+		name, args := dbClient("mysql")
+		// The exact grant goes in first, so the website never loses its access in between.
+		if err := e.sqlExec(ctx, name, args, []string{mysqlGrant(d.Name, d.User),
+			fmt.Sprintf("REVOKE ALL PRIVILEGES ON `%s`.* FROM '%s'@'localhost';", d.Name, d.User)}); err != nil {
+			failed = append(failed, d.Name)
+		}
+	}
+	if len(failed) > 0 {
+		return errors.New("could not narrow the access of: " + strings.Join(failed, ", "))
+	}
+	return nil
 }
 
 func dbStatements(action string, d spec.Database) []string {
@@ -355,7 +414,7 @@ func dbStatements(action string, d spec.Database) []string {
 			sql = []string{
 				fmt.Sprintf("CREATE DATABASE `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;", d.Name),
 				fmt.Sprintf("CREATE USER %s IDENTIFIED BY '%s';", u, d.Password),
-				fmt.Sprintf("GRANT ALL PRIVILEGES ON `%s`.* TO %s;", d.Name, u),
+				mysqlGrant(d.Name, d.User),
 			}
 		case spec.ActionDBPassword:
 			sql = []string{fmt.Sprintf("ALTER USER %s IDENTIFIED BY '%s';", u, d.Password)}

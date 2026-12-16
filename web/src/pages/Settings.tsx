@@ -389,7 +389,7 @@ export default function Settings() {
 
       <Section
         title={t('Monitoring')}
-        description={t('How long metric history and the websites\' raw log files are kept. The WAF history is kept for good.')}
+        description={t('How long metric history and the websites\' raw log files are kept. WAF history is kept for good: totals of every block, and details of up to 20,000 blocks per website and day.')}
         onSave={save('monitoring', ['metrics_retention_days', 'log_retention_days'])}
         saving={saving === 'monitoring'}
         dirty={dirty(['metrics_retention_days', 'log_retention_days'])}

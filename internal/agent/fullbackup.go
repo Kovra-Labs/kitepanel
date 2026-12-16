@@ -371,7 +371,7 @@ func (e *Executor) ensureDatabase(ctx context.Context, d spec.FullDB, users []db
 		}
 		sql = append(sql,
 			fmt.Sprintf("CREATE DATABASE IF NOT EXISTS `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;", d.Name),
-			fmt.Sprintf("GRANT ALL PRIVILEGES ON `%s`.* TO '%s'@'localhost';", d.Name, d.User), "FLUSH PRIVILEGES;")
+			mysqlGrant(d.Name, d.User), "FLUSH PRIVILEGES;")
 		return e.sqlExec(ctx, mysqlCLI(), []string{"--protocol=socket", "-uroot"}, sql)
 	}
 	psql := []string{"-u", "postgres", "--", "psql", "-v", "ON_ERROR_STOP=1", "-q"}
@@ -569,8 +569,7 @@ func (e *Executor) restoreDatabaseFrom(ctx context.Context, b spec.BackupJob, r 
 		if err != nil {
 			return errors.New("the dump is not a valid gzip file")
 		}
-		c = exec.CommandContext(ctx, mysqlCLI(), "--protocol=socket", "-uroot", "--default-character-set=utf8mb4", b.DBName)
-		c.Stdin = gz
+		c = mysqlImport(ctx, b.DBName, gz)
 	} else {
 		c = exec.CommandContext(ctx, "runuser", "-u", "postgres", "--", "pg_restore", "--clean", "--if-exists", "--no-owner",
 			"--no-privileges", "--role="+b.DBUser, "--single-transaction", "-d", b.DBName)

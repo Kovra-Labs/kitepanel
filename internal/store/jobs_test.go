@@ -49,7 +49,12 @@ func TestAppJobsAndStates(t *testing.T) {
 	}
 
 	// A disconnect also closes paused jobs.
-	_ = st.FailRunningJobs(ctx, sv.ID, "agent disconnected")
+	if ok, err := st.FailOpenJob(ctx, install.ID, "agent disconnected"); !ok || err != nil {
+		t.Fatalf("open job not failed: %v %v", ok, err)
+	}
+	if ok, _ := st.FailOpenJob(ctx, agent.ID, "agent disconnected"); ok {
+		t.Fatal("a finished job was failed again")
+	}
 	if j, _ := st.JobByID(ctx, install.ID); j.Status != JobFailed {
 		t.Fatalf("paused job after disconnect: %q", j.Status)
 	}

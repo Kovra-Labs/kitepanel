@@ -3,9 +3,14 @@ package hub
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
 
 	"github.com/kitepanel/kitepanel/internal/protocol"
 	"github.com/kitepanel/kitepanel/internal/store"
@@ -161,5 +166,162 @@ func TestWAFLiveGoesToAdmins(t *testing.T) {
 	}
 	if _, ok := cleanWAFLive(protocol.WAFLive{}); ok {
 		t.Error("empty batch broadcast")
+	}
+}
+
+// A lost connection settles its jobs' records, but not jobs sent on a newer connection.
+func TestDisconnectSettlesJobs(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	sv := &store.Server{Name: "a"}
+	_ = st.CreateServer(ctx, sv)
+	j := &store.Job{ServerID: sv.ID, Action: "db.delete", Params: "{}"}
+	_ = st.CreateJob(ctx, j)
+	h := New(st)
+	done := make(chan string, 4)
+	h.OnJobDone = func(_ context.Context, j *store.Job, r protocol.JobResult) {
+		if !r.OK {
+			done <- j.ID
+		}
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		h.ServeAgent(r.Context(), c, sv.ID, "")
+	}))
+	defer srv.Close()
+	c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; !h.Online(sv.ID) && i < 100; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	c.CloseNow()
+	select {
+	case id := <-done:
+		if id != j.ID {
+			t.Fatalf("settled %s", id)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the job's record was not settled")
+	}
+	if got, _ := st.JobByID(ctx, j.ID); got.Status != store.JobFailed {
+		t.Fatalf("status %s", got.Status)
+	}
+}
+
+// A full restore's result holds the records of every website: far more than 4 KB.
+func TestLargeJobResultIsKept(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	sv := &store.Server{Name: "a"}
+	_ = st.CreateServer(ctx, sv)
+	j := &store.Job{ServerID: sv.ID, Action: "full.restore", Params: "{}"}
+	_ = st.CreateJob(ctx, j)
+	h := New(st)
+	got := 0
+	h.OnJobDone = func(_ context.Context, _ *store.Job, r protocol.JobResult) { got = len(r.Data) }
+	data, _ := json.Marshal(strings.Repeat("x", 200_000))
+	raw, _ := json.Marshal(protocol.JobResult{OK: true, Data: data})
+	h.handleAgent(ctx, &agentConn{serverID: sv.ID}, "", protocol.Envelope{Type: protocol.TypeJobResult, ID: j.ID, Data: raw})
+	if got != len(data) {
+		t.Fatalf("got %d of %d bytes", got, len(data))
+	}
+}
+
+// A message the agent cannot read would end its connection and every running job.
+func TestTooLargeMessageIsRefused(t *testing.T) {
+	h := New(nil)
+	a := &agentConn{serverID: "s", send: make(chan []byte, 1)}
+	h.agents["s"] = a
+	big, _ := json.Marshal(strings.Repeat("x", protocol.MaxMessage))
+	if err := h.Dispatch("s", "j", protocol.Job{Action: "site.apply", Payload: big}); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("got %v", err)
+	}
+	if len(a.send) != 0 {
+		t.Fatal("the message was queued")
+	}
+	if err := h.Dispatch("s", "j", protocol.Job{Action: "site.apply"}); err != nil || len(a.send) != 1 {
+		t.Fatalf("a small message: %v", err)
+	}
+}
+
+// A job sent on the old connection in the same second the agent reconnects must not stay open,
+// and one sent on the new connection must go on.
+func TestReconnectInTheSameSecond(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	sv := &store.Server{Name: "a"}
+	_ = st.CreateServer(ctx, sv)
+	h := New(st)
+	lost := make(chan bool, 4)
+	h.OnJobDone = func(_ context.Context, _ *store.Job, r protocol.JobResult) { lost <- r.Lost }
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if c, err := websocket.Accept(w, r, nil); err == nil {
+			h.ServeAgent(r.Context(), c, sv.ID, "")
+		}
+	}))
+	defer srv.Close()
+	conn := func() *agentConn { h.mu.RLock(); defer h.mu.RUnlock(); return h.agents[sv.ID] }
+	dial := func() {
+		old := conn()
+		c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.CloseNow() })
+		for i := 0; conn() == old && i < 200; i++ {
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	dispatch := func(at int64) *store.Job {
+		j := &store.Job{ServerID: sv.ID, Action: "site.apply", Params: "{}"}
+		_ = st.CreateJob(ctx, j)
+		if err := h.Dispatch(sv.ID, j.ID, protocol.Job{Action: "site.apply"}); err != nil {
+			t.Fatal(err)
+		}
+		_, _ = st.DB.Exec(`UPDATE jobs SET created_at=? WHERE id=?`, at, j.ID)
+		return j
+	}
+	dial()
+	at := time.Now().Unix() + 5 // not before the new connection opens: the time cannot tell
+	onOld := dispatch(at)
+	dial()
+	onNew := dispatch(at)
+	select {
+	case l := <-lost:
+		if !l {
+			t.Fatal("not marked as lost")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the job on the old connection stays open")
+	}
+	time.Sleep(100 * time.Millisecond)
+	a, _ := st.JobByID(ctx, onOld.ID)
+	b, _ := st.JobByID(ctx, onNew.ID)
+	if a.Status != store.JobFailed || b.Status != store.JobQueued {
+		t.Fatalf("old %s, new %s", a.Status, b.Status)
+	}
+	// The new connection's own hello must not end its job either, nor a late one on the old.
+	raw, _ := json.Marshal(protocol.Hello{ReportsJobs: true})
+	h.handleAgent(ctx, conn(), "", protocol.Envelope{Type: protocol.TypeHello, Data: raw})
+	h.handleAgent(ctx, &agentConn{serverID: sv.ID, since: at + 10}, "", protocol.Envelope{Type: protocol.TypeHello, Data: raw})
+	if b, _ = st.JobByID(ctx, onNew.ID); b.Status != store.JobQueued {
+		t.Fatalf("after hello: %s", b.Status)
 	}
 }

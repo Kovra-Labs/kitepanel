@@ -48,6 +48,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       realtime.stop()
       setMe(null)
     })
+    realtime.onExpired = () => void refresh() // shows the sign-in page
     refresh()
   }, [refresh])
 

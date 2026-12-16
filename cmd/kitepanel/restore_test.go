@@ -127,3 +127,44 @@ func TestKeepAgentOnNewServer(t *testing.T) {
 		t.Fatalf("same server: %q %v", id, err)
 	}
 }
+
+// A session that was signed out after the backup must not work again after a restore.
+func TestRestoreEndsSessions(t *testing.T) {
+	ctx := context.Background()
+	src := t.TempDir()
+	st, err := store.Open(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := &store.User{Username: "alice", PasswordHash: "x", Role: "owner"}
+	if err := st.CreateUser(ctx, u); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(`INSERT INTO sessions(token_hash, user_id, csrf, created_at, expires_at) VALUES('h', ?, 'c', 1, 9999999999)`, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	snap := filepath.Join(t.TempDir(), "snap.db")
+	if _, err := st.DB.Exec(`VACUUM INTO ?`, snap); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	db, _ := os.ReadFile(snap)
+	file := filepath.Join(t.TempDir(), "panel_20261208-101010.tar.gz")
+	writeTar(t, file, map[string]string{"kitepanel.db": string(db), "secret.key": "k"}, []string{"kitepanel.db", "secret.key"})
+
+	t.Setenv("KITE_AGENT_CONFIG", filepath.Join(t.TempDir(), "none.json"))
+	data := t.TempDir()
+	if err := restorePanel([]string{file, "-data", data, "-addr", "127.0.0.1:0"}); err != nil {
+		t.Fatal(err)
+	}
+	if st, err = store.Open(data); err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	var sessions, users int
+	st.DB.QueryRow(`SELECT COUNT(*) FROM sessions`).Scan(&sessions)
+	st.DB.QueryRow(`SELECT COUNT(*) FROM users WHERE username='alice'`).Scan(&users)
+	if sessions != 0 || users != 1 {
+		t.Fatalf("%d sessions, %d users after the restore", sessions, users)
+	}
+}

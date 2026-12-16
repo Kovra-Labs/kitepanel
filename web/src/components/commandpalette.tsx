@@ -1,9 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { useNavigate } from 'react-router'
 import { CornerDownLeft, Globe, Search, UserCircle } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { useApi } from '../lib/hooks'
 import { useT } from '../lib/i18n'
+import { openPage } from '../lib/page'
 import type { Site } from '../lib/types'
 import { navGroups } from '../layout/nav'
 import { cx, Modal } from './ui'
@@ -59,7 +59,6 @@ export function CommandPalette() {
 function Palette({ onClose }: { onClose: () => void }) {
   const t = useT()
   const { can } = useAuth()
-  const navigate = useNavigate()
   const sites = useApi<Site[]>('/sites')
   const [q, setQ] = useState('')
   const [active, setActive] = useState(0)
@@ -99,7 +98,7 @@ function Palette({ onClose }: { onClose: () => void }) {
   const go = (c?: Command) => {
     if (!c) return
     onClose()
-    navigate(c.to)
+    openPage(c.to)
   }
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
     const n = results.length
@@ -131,7 +130,7 @@ function Palette({ onClose }: { onClose: () => void }) {
           />
         </div>
       </div>
-      <ul id={listId} ref={listRef} role="listbox" aria-label={t('Results')} className="-mx-2 mt-2 max-h-80 overflow-y-auto">
+      <ul id={listId} ref={listRef} role="listbox" aria-label={t('Results')} className="-mx-2 mt-2 h-80 overflow-y-auto">
         {results.map((c, i) => (
           <li
             key={c.id}

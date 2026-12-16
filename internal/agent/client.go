@@ -118,7 +118,7 @@ func (a *Agent) session(ctx context.Context) error {
 			slog.Warn("could not save the controller key pin", "err", err)
 		}
 	}
-	conn.SetReadLimit(8 << 20)
+	conn.SetReadLimit(protocol.MaxMessage)
 	slog.Info("connected to controller", "url", a.cfg.URL, "server_id", a.cfg.ServerID, "dry_run", a.dryRun)
 
 	ctx, stop := context.WithCancel(ctx)
@@ -126,8 +126,9 @@ func (a *Agent) session(ctx context.Context) error {
 	defer a.terms.CloseAll()
 	out := make(chan []byte, 256)
 	send := func(typ string, id string, data any) {
-		b, err := protocol.Encode(typ, id, data)
+		b, err := encodeMessage(typ, id, data)
 		if err != nil {
+			slog.Warn("message not sent", "type", typ, "err", err)
 			return
 		}
 		select {
@@ -224,6 +225,23 @@ func (a *Agent) session(ctx context.Context) error {
 		}
 		a.handle(ctx, env, send)
 	}
+}
+
+// encodeMessage encodes a message and keeps it below what the controller reads: an answer
+// that is too big becomes an error, and a job result loses its data but not its outcome.
+func encodeMessage(typ, id string, data any) ([]byte, error) {
+	b, err := protocol.Encode(typ, id, data)
+	if err != nil || len(b) <= protocol.MaxMessage {
+		return b, err
+	}
+	switch d := data.(type) {
+	case protocol.Response:
+		return protocol.Encode(typ, id, protocol.Response{Error: "the answer is too large: ask for fewer lines or a smaller file"})
+	case protocol.JobResult:
+		d.Data = nil
+		return protocol.Encode(typ, id, d)
+	}
+	return nil, fmt.Errorf("%d bytes is too large", len(b))
 }
 
 func (a *Agent) handle(ctx context.Context, env protocol.Envelope, send func(string, string, any)) {

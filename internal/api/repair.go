@@ -35,6 +35,8 @@ type repairState struct {
 }
 
 type repairTracker struct {
+	run   sync.Mutex // held while a request checks the panel and queues the job
+	op    sync.Mutex // held while a job is queued and saved, and while its result is stored
 	mu    sync.Mutex
 	state *repairState
 }
@@ -79,6 +81,11 @@ func (s *Server) runRepair(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
+	if !s.repair.run.TryLock() { // a second click while the first one is still starting
+		writeErr(w, 409, "a repair is already running")
+		return
+	}
+	defer s.repair.run.Unlock()
 	if cur := s.repairGet(r.Context()); cur != nil && cur.Running && time.Since(time.Unix(cur.StartedAt, 0)) < 30*time.Minute {
 		writeErr(w, 409, "a repair is already running")
 		return
@@ -94,6 +101,7 @@ func (s *Server) runRepair(w http.ResponseWriter, r *http.Request) {
 		st.Panel = append(st.Panel, it)
 	}
 
+	s.repair.op.Lock() // the job may end before its report is saved
 	job, err := s.queueRepairJob(ctx, actorID(r))
 	switch {
 	case err != nil:
@@ -107,6 +115,7 @@ func (s *Server) runRepair(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.repairSave(ctx, st)
+	s.repair.op.Unlock()
 	s.audit(r, "system.repair", fmt.Sprintf("binary=%v", in.Binary))
 	writeJSON(w, 202, map[string]any{"report": st})
 	if replaced && job == nil {
@@ -142,6 +151,8 @@ func (s *Server) queueRepairJob(ctx context.Context, userID *string) (*store.Job
 
 // repairDone stores the agent's report; websites that check out are marked active again.
 func (s *Server) repairDone(ctx context.Context, j *store.Job, res protocol.JobResult) {
+	s.repair.op.Lock()
+	defer s.repair.op.Unlock()
 	st := s.repairGet(ctx)
 	if st == nil || st.JobID != j.ID {
 		return
@@ -158,7 +169,7 @@ func (s *Server) repairDone(ctx context.Context, j *store.Job, res protocol.JobR
 		}
 		for _, it := range items {
 			if x := byDomain[it.Name]; x != nil && it.Area == "websites" && x.Status == "error" && (it.Status == spec.RepairOK || it.Status == spec.RepairFixed) {
-				_ = s.store.SetSiteStatus(ctx, x.ID, "active")
+				_ = s.store.SettleSite(ctx, x.ID, "active")
 			}
 		}
 	} else {

@@ -35,7 +35,10 @@ func (s *Server) latestRelease(ctx context.Context, force bool) (*updater.Releas
 	if !force && channel == c.channel && !c.checkedAt.IsZero() && time.Since(c.checkedAt) < updateCheckEvery {
 		return c.rel, c.err
 	}
-	rel, err := s.updater.Latest(ctx, channel)
+	// The answer is shared: a browser leaving the page must not turn it into a cached error.
+	uctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	rel, err := s.updater.Latest(uctx, channel)
 	c.channel, c.rel, c.err, c.checkedAt = channel, rel, err, time.Now()
 	if err == nil && s.updater.Newer(rel.Version) && c.announced != rel.Version {
 		c.announced = rel.Version

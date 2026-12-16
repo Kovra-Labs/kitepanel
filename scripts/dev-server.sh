@@ -23,7 +23,8 @@ HTTP="${KP_DEV_HTTP:-8080}"
 HTTPS="${KP_DEV_HTTPS:-8443}"
 TOOLS="${KP_DEV_TOOLS:-8888}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-ARCH="$(go env GOARCH)"
+# sudo often has no Go in its PATH: the machine name tells the same.
+ARCH="$(go env GOARCH 2>/dev/null || uname -m | sed 's/^x86_64$/amd64/; s/^aarch64$/arm64/')"
 TARBALL="$ROOT/dist-dev/kitepanel_linux_$ARCH.tar.gz"
 
 say() { printf '\033[1;35m==>\033[0m %s\n' "$*"; }

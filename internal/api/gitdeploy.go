@@ -3,7 +3,10 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"io"
+	"mime"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/kitepanel/kitepanel/internal/protocol"
@@ -64,7 +67,7 @@ func (s *Server) putGit(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	x, ok := s.loadSite(w, r)
+	x, ok := s.loadSiteForChange(w, r)
 	if !ok {
 		return
 	}
@@ -98,6 +101,9 @@ func (s *Server) gitKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) queueGitDeploy(r *http.Request, x *store.Site, userID *string) (*store.Job, int, string) {
+	if x.Status == "deleting" { // webhooks come here without loadSiteForChange
+		return nil, 409, errSiteDeleting
+	}
 	g := siteGit(x)
 	if g.Repo == "" {
 		return nil, 409, "set up Git deploy first"
@@ -119,7 +125,7 @@ func (s *Server) queueGitDeploy(r *http.Request, x *store.Site, userID *string) 
 }
 
 func (s *Server) gitDeploy(w http.ResponseWriter, r *http.Request) {
-	x, ok := s.loadSite(w, r)
+	x, ok := s.loadSiteForChange(w, r)
 	if !ok {
 		return
 	}
@@ -134,7 +140,7 @@ func (s *Server) gitDeploy(w http.ResponseWriter, r *http.Request) {
 
 // newGitHook makes a webhook address; the token is shown once and stored as a hash.
 func (s *Server) newGitHook(w http.ResponseWriter, r *http.Request) {
-	x, ok := s.loadSite(w, r)
+	x, ok := s.loadSiteForChange(w, r)
 	if !ok {
 		return
 	}
@@ -168,6 +174,49 @@ func (s *Server) deleteGitHook(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
+// hookIgnored says why a webhook call needs no deploy: it is not a push to branch, or it
+// deletes it. A call without any of the known fields (curl, other services) deploys.
+func hookIgnored(h http.Header, raw []byte, branch string) string {
+	if ev := h.Get("X-GitHub-Event"); ev != "" && ev != "push" { // Gitea and Forgejo send it too
+		return "not a push"
+	}
+	// GitHub's default content type is a form with the JSON in "payload".
+	if ct, _, _ := mime.ParseMediaType(h.Get("Content-Type")); ct == "application/x-www-form-urlencoded" {
+		if v, err := url.ParseQuery(string(raw)); err == nil && v.Get("payload") != "" {
+			raw = []byte(v.Get("payload"))
+		}
+	}
+	var body struct {
+		Ref     string `json:"ref"`
+		After   string `json:"after"`
+		Deleted bool   `json:"deleted"`
+		Push    struct {
+			Changes []struct {
+				New *struct {
+					Type string `json:"type"`
+					Name string `json:"name"`
+				} `json:"new"`
+			} `json:"changes"`
+		} `json:"push"` // Bitbucket
+	}
+	_ = json.Unmarshal(raw, &body)
+	if body.Ref != "" && body.Ref != "refs/heads/"+branch {
+		return "another branch"
+	}
+	if body.Deleted || body.After != "" && strings.Trim(body.After, "0") == "" {
+		return "the branch was deleted"
+	}
+	if len(body.Push.Changes) > 0 {
+		for _, c := range body.Push.Changes {
+			if c.New != nil && c.New.Type == "branch" && c.New.Name == branch {
+				return ""
+			}
+		}
+		return "another branch"
+	}
+	return ""
+}
+
 // gitHook is called by GitHub, GitLab, Gitea… on push. It needs no session: the secret
 // address is the credential. Wrong tokens count against the caller's IP.
 func (s *Server) gitHook(w http.ResponseWriter, r *http.Request) {
@@ -176,7 +225,6 @@ func (s *Server) gitHook(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 429, "too many attempts")
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	id, token := r.PathValue("id"), r.PathValue("token")
 	x, err := s.store.SiteByID(r.Context(), id)
 	g := gitConfig{}
@@ -188,13 +236,14 @@ func (s *Server) gitHook(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "not found")
 		return
 	}
-	// Pushes to other branches do nothing (GitHub, GitLab and Gitea send "ref").
-	var body struct {
-		Ref string `json:"ref"`
+	// GitHub sends up to 25 MB; a cut body would hide the branch.
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 25<<20))
+	if err != nil {
+		writeErr(w, 413, "request body too large")
+		return
 	}
-	_ = json.NewDecoder(r.Body).Decode(&body)
-	if body.Ref != "" && body.Ref != "refs/heads/"+g.Branch {
-		writeJSON(w, 200, map[string]string{"status": "ignored: another branch"})
+	if why := hookIgnored(r.Header, raw, g.Branch); why != "" {
+		writeJSON(w, 200, map[string]string{"status": "ignored: " + why})
 		return
 	}
 	job, code, msg := s.queueGitDeploy(r, x, nil)

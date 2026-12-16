@@ -68,7 +68,10 @@ func (e *Executor) FilesCompress(ctx context.Context, a FilesArchive) error {
 			if err != nil {
 				return err
 			}
-			name := strings.TrimPrefix(strings.TrimPrefix(x, dir), "/")
+			name := x
+			if dir != "." { // trimming "." would eat the dot of .env
+				name = strings.TrimPrefix(x, dir+"/")
+			}
 			if !fi.IsDir() && !fi.Mode().IsRegular() {
 				return nil
 			}
@@ -105,12 +108,16 @@ func (e *Executor) FilesCompress(ctx context.Context, a FilesArchive) error {
 			if fi.IsDir() {
 				return nil
 			}
-			f, _, err := openChecked(root, a.Scope, x)
+			f, now, err := openChecked(root, a.Scope, x)
 			if err != nil {
 				return err
 			}
 			defer f.Close()
-			_, err = io.Copy(w, f)
+			if !now.Mode().IsRegular() {
+				return errors.New(name + " changed while it was being read: try again")
+			}
+			// A log may grow meanwhile: a tar entry holds exactly the size in its header.
+			_, err = io.Copy(w, io.LimitReader(f, fi.Size()))
 			return err
 		})
 		if err != nil {
@@ -143,12 +150,13 @@ func (e *Executor) FilesExtract(ctx context.Context, a FilesArchive) error {
 		return errors.New("invalid archive")
 	}
 	src := path.Join(dir, a.Name)
-	fi, err := root.Stat(src)
+	f, fi, err := openChecked(root, a.Scope, src)
 	if err != nil {
 		return fsErr(err)
 	}
-	if err := checkFile(a.Scope, fi); err != nil {
-		return err
+	defer f.Close()
+	if !fi.Mode().IsRegular() {
+		return errors.New("not a regular file")
 	}
 	var total int64
 	count := 0
@@ -195,11 +203,6 @@ func (e *Executor) FilesExtract(ctx context.Context, a FilesArchive) error {
 	lower := strings.ToLower(a.Name)
 	switch {
 	case strings.HasSuffix(lower, ".zip"):
-		f, err := root.Open(src)
-		if err != nil {
-			return fsErr(err)
-		}
-		defer f.Close()
 		zr, err := zip.NewReader(f, fi.Size())
 		if err != nil {
 			return errors.New("not a valid zip file")
@@ -219,11 +222,6 @@ func (e *Executor) FilesExtract(ctx context.Context, a FilesArchive) error {
 			}
 		}
 	case strings.HasSuffix(lower, ".tar.gz") || strings.HasSuffix(lower, ".tgz") || strings.HasSuffix(lower, ".tar"):
-		f, err := root.Open(src)
-		if err != nil {
-			return fsErr(err)
-		}
-		defer f.Close()
 		var rd io.Reader = f
 		if !strings.HasSuffix(lower, ".tar") {
 			gz, err := gzip.NewReader(f)

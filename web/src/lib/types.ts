@@ -101,6 +101,7 @@ export interface CatalogApp {
   options?: AppOption[]
   config?: { apply: string; fields: ConfigField[] }
   files?: { path: string; label: string }[]
+  data?: string[] // deleted when the app is removed with its data; {version} is filled in
 }
 
 export interface ConfigField {

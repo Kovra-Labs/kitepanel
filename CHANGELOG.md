@@ -9,6 +9,55 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.28.0] - 2026-12-15
+
+### Security
+- **MySQL/MariaDB: a database user could reach other databases.** `_` is a wildcard in the database name of a `GRANT`, so the user of `shop_pro_` could also open `shop_prod`, and a suitable name even matched the server's own `mysql` database. Names are now escaped, and the access of existing databases is narrowed once after the update (job "Limit database users to their own database").
+- Importing a MySQL dump no longer runs client commands hidden in it (`\! command` ran as root).
+- Docker Compose websites: Restart checks the project again (a folder could be swapped for a link to the server after the start), and other projects' volumes and networks, Dockerfiles outside the website folder, local build caches and values in an unknown form are refused. External or custom volume and network names no longer work in Compose websites.
+- Docker Compose websites: a project could attach the volumes and networks of another website whose domain starts the same (`shop.com` and `shop.com.br`), and a build could read or write folders of the server through a cache entry in other letter case or a build folder written like a web address. Restart now also checks the folders of the containers that exist. Only `registry` and `inline` build caches are allowed.
+- Files and folders that the agent creates in a website folder can no longer be redirected by a link the website user prepared.
+- Password-protected folders could be opened through `/index.php/<folder>`. Prefix redirects no longer pass line breaks or a leading backslash on to the new address.
+- **Visitors could cut the panel off from its server.** Long blocked requests made the WAF history larger than one message may be, so the agent lost its connection and every running job failed, again on each retry. Log pages and container logs could do the same when opened. Answers are now split by size, and neither side sends a message the other cannot read.
+- Viewers could read the values of an app website's environment variables. They now only see the names.
+- Parallel 2FA guesses could get more than 5 tries out of one sign-in: an attempt is now counted before the code is checked.
+- Limits per IP address count an IPv6 visitor by /64 network, not by single address.
+- Sign-in: wrong 2FA codes add up across sign-ins, parallel guesses stay within the limits, password checks have a memory limit, and turning on 2FA cannot be repeated to get new recovery codes without the password.
+- Live connections and terminals close when their session expires, not only when it is ended by hand.
+- Behind a proxy that adds its own `X-Forwarded-For` line, the client's made-up address is no longer used.
+- **A website user could block work on every website.** Any program or container named `nginx` was taken for another control panel's web server, so website changes were refused. Only root's processes on the server itself count now.
+- **Visitors could fill the disk through the WAF history.** Details (path, browser) are now stored for up to 20,000 blocked requests per website and day. The totals, rules, countries and IPs still count every block, and the website's log files still hold every request. Details stored earlier are kept.
+- The signature of a release now covers its version number: an old signed release offered as a new one is refused.
+- Restoring a panel backup signs everyone out: sessions ended after the backup no longer come back.
+- Saving an app's config file no longer follows a link prepared in a folder that the app's own user controls (such as `/etc/redis`).
+
+### Changed
+- **Removing software from the App Store now removes all of it**: settings, data, logs, the packages only it needed, and its package source. The dialog lists the folders, names the databases that go with it and asks for the name before databases or Docker volumes are deleted; turn the option off to keep them. Files that websites still use (nginx and PHP configs, certificates) stay. API clients must send `"purge": true`; without it the data is kept as before.
+- Downloads lists only jobs that are running, waiting or paused, and Stop is now Cancel; cancelled jobs are in Activity. Every dialog opens in the middle of the screen.
+- Menu items, the quick search and Profile now load the page anew, so filters, tabs and dialogs start fresh, also when the open page is clicked again. The browser asks first while an upload is running.
+
+### Fixed
+- Installing MySQL after removing MariaDB (or the reverse) stopped because the old data was still in `/var/lib/mysql`. That folder is now moved aside to `/var/lib/mysql.<name>-<date>.bak` and the new server starts empty.
+- Removed software could keep running where the system refuses service changes by package scripts (containers, some VPS images): the agent now stops every app itself, keeps its packages when it does not stop, and stops what an earlier removal left running before the same or a conflicting app is installed.
+- Removing MySQL or MariaDB left its client and server programs installed, which could block installing another version.
+- Restoring a full backup brought back the files but not the websites and databases in the panel when their records were larger than 4 KB; long repair reports were empty for the same reason.
+- A website could come back on the server without a record in the panel when it was changed while being deleted. Changes are now refused, and a change that was already running no longer hides the deletion.
+- A disabled owner could not be deleted or given another role while only one active owner was left, and two owners removing each other at the same moment could leave none.
+- WAF auto-ban and the live attack map could read a website's whole log again when nginx was in the middle of writing a line.
+- A job cut off by a lost agent connection left its website or database stuck on "pending" or "deleting", also when the agent reconnected within the same second. A database or FTP account whose creation was cut off now shows "error" and can be deleted, and the agent removes what a failed or stopped creation left behind.
+- Turning 2FA off and on again within half a minute refused the new authenticator's code.
+- Git webhooks: GitHub's default form format was not understood, so a push to any branch started a deploy; ping and branch-deleted calls did too. Bitbucket's branch is now read as well.
+- Compressing files in a top folder dropped the dot of names such as `.env`.
+- Unpacking a named pipe blocked every later job, and a terminal program that does not read its input could freeze the agent.
+- Redirecting a path prefix to `/` sent an empty address.
+- Saving the theme or email could undo a role change made by an admin at the same moment.
+- Clean-up and repair could show "running" for up to 30 minutes after a very quick run, and leaving the page during an update check showed "could not reach the release server" for 15 minutes.
+- Running the installer again now restarts the panel and the agent with the new version. It keeps the panel's port and says so when another one is asked for, instead of showing an address that does not work.
+- Two quick clicks on Repair started two repairs, and the result of the first was lost.
+- Lifting a WAF ban while nginx was being reloaded could bring the ban back.
+- Python websites could use 3.12.9 although 3.12.10 was installed.
+- A full disk or a crash while the agent saved its settings could lose its connection to the panel.
+
 ## [0.27.0] - 2026-12-12
 
 ### Added

@@ -34,6 +34,8 @@ func TestApplyUpdateReportsSteps(t *testing.T) {
 	gz := gzip.NewWriter(&tgz)
 	tw := tar.NewWriter(gz)
 	bin := []byte("#!new kitepanel")
+	tw.WriteHeader(&tar.Header{Name: "VERSION", Mode: 0o644, Size: 6, Typeflag: tar.TypeReg})
+	tw.Write([]byte("9.9.9\n"))
 	tw.WriteHeader(&tar.Header{Name: "kitepanel", Mode: 0o755, Size: int64(len(bin)), Typeflag: tar.TypeReg})
 	tw.Write(bin)
 	tw.Close()

@@ -83,6 +83,16 @@ func (s *Store) DeleteFTP(ctx context.Context, id string) error {
 	return err
 }
 
+// DropFTPLogins forgets every FTP login after the FTP server's own data is gone. Accounts
+// that also have SFTP keep that.
+func (s *Store) DropFTPLogins(ctx context.Context) error {
+	if _, err := s.DB.ExecContext(ctx, `DELETE FROM ftp_accounts WHERE ftp=1 AND sftp=0`); err != nil {
+		return err
+	}
+	_, err := s.DB.ExecContext(ctx, `UPDATE ftp_accounts SET ftp=0 WHERE ftp=1`)
+	return err
+}
+
 // Backup schedules
 
 type BackupSchedule struct {

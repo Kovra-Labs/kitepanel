@@ -109,6 +109,11 @@
           ]
         }
       ],
+      "data": [
+        "/etc/nginx",
+        "/var/cache/nginx",
+        "/var/log/nginx"
+      ],
       "config": {
         "file": "/etc/nginx/conf.d/kitepanel-01-tuning.conf",
         "format": "nginx",
@@ -255,6 +260,12 @@
           ]
         }
       ],
+      "data": [
+        "/etc/apache2",
+        "/var/lib/apache2",
+        "/var/cache/apache2",
+        "/var/log/apache2"
+      ],
       "files": [
         {
           "path": "/etc/apache2/apache2.conf",
@@ -339,6 +350,9 @@
           ]
         }
       ],
+      "data": [
+        "/usr/local/lsws"
+      ],
       "files": [
         {
           "path": "/usr/local/lsws/conf/httpd_config.conf",
@@ -413,6 +427,11 @@
             "caddy"
           ]
         }
+      ],
+      "data": [
+        "/etc/caddy",
+        "/var/lib/caddy",
+        "/var/log/caddy"
       ],
       "files": [
         {
@@ -639,6 +658,11 @@
           ]
         }
       ],
+      "data": [
+        "/etc/php/{version}",
+        "/var/lib/php/modules/{version}",
+        "/var/log/php{version}-fpm.log*"
+      ],
       "config": {
         "file": "/etc/php/{version}/fpm/conf.d/99-kitepanel.ini",
         "also": [
@@ -803,9 +827,17 @@
           "op": "apt_remove",
           "packages": [
             "mariadb-server",
-            "mariadb-client"
+            "mariadb-client",
+            "mariadb-server-*",
+            "mariadb-client-*",
+            "mariadb-plugin-*"
           ]
         }
+      ],
+      "data": [
+        "/var/lib/mysql",
+        "/etc/mysql",
+        "/var/log/mysql"
       ],
       "config": {
         "file": "/etc/mysql/conf.d/99-kitepanel.cnf",
@@ -929,9 +961,19 @@
           "op": "apt_remove",
           "packages": [
             "mysql-server",
-            "mysql-client"
+            "mysql-client",
+            "mysql-community-*",
+            "mysql-server-*",
+            "mysql-client-*"
           ]
         }
+      ],
+      "data": [
+        "/var/lib/mysql",
+        "/var/lib/mysql-files",
+        "/var/lib/mysql-keyring",
+        "/etc/mysql",
+        "/var/log/mysql"
       ],
       "config": {
         "file": "/etc/mysql/conf.d/99-kitepanel.cnf",
@@ -1065,6 +1107,11 @@
           ]
         }
       ],
+      "data": [
+        "/var/lib/postgresql/{version}",
+        "/etc/postgresql/{version}",
+        "/var/log/postgresql/postgresql-{version}-*"
+      ],
       "config": {
         "file": "/etc/postgresql/{version}/main/conf.d/99-kitepanel.conf",
         "format": "pg",
@@ -1182,9 +1229,15 @@
           "op": "apt_remove",
           "packages": [
             "redis",
-            "redis-server"
+            "redis-server",
+            "redis-tools"
           ]
         }
+      ],
+      "data": [
+        "/var/lib/redis",
+        "/etc/redis",
+        "/var/log/redis"
       ],
       "config": {
         "file": "/etc/redis/kitepanel.conf",
@@ -1285,6 +1338,9 @@
             "memcached"
           ]
         }
+      ],
+      "data": [
+        "/etc/memcached.conf"
       ],
       "files": [
         {
@@ -1510,6 +1566,9 @@
           "op": "remove_dir",
           "path": "/opt/kitepanel/apps/phpmyadmin"
         }
+      ],
+      "data": [
+        "/var/lib/kitepanel-tools/phpmyadmin"
       ]
     },
     {
@@ -1562,6 +1621,10 @@
           "op": "pgadmin",
           "action": "remove"
         }
+      ],
+      "data": [
+        "/var/lib/pgadmin",
+        "/var/log/pgadmin"
       ]
     },
     {
@@ -1628,9 +1691,16 @@
             "docker-ce",
             "docker-ce-cli",
             "docker-buildx-plugin",
-            "docker-compose-plugin"
+            "docker-compose-plugin",
+            "containerd.io"
           ]
         }
+      ],
+      "data": [
+        "/var/lib/docker",
+        "/var/lib/containerd",
+        "/etc/docker",
+        "/etc/containerd"
       ],
       "files": [
         {
@@ -1685,6 +1755,10 @@
           ]
         }
       ],
+      "data": [
+        "/etc/supervisor",
+        "/var/log/supervisor"
+      ],
       "files": [
         {
           "path": "/etc/supervisor/supervisord.conf",
@@ -1735,6 +1809,11 @@
             "certbot"
           ]
         }
+      ],
+      "data": [
+        "/etc/letsencrypt",
+        "/var/lib/letsencrypt",
+        "/var/log/letsencrypt"
       ]
     },
     {
@@ -1779,6 +1858,11 @@
             "fail2ban"
           ]
         }
+      ],
+      "data": [
+        "/etc/fail2ban",
+        "/var/lib/fail2ban",
+        "/var/log/fail2ban.log*"
       ],
       "files": [
         {
@@ -1844,6 +1928,11 @@
             "pure-ftpd-common"
           ]
         }
+      ],
+      "data": [
+        "/etc/pure-ftpd",
+        "/etc/ssl/private/pure-ftpd.pem",
+        "/var/log/pure-ftpd"
       ]
     },
     {
@@ -1882,6 +1971,10 @@
             "ufw"
           ]
         }
+      ],
+      "data": [
+        "/etc/ufw",
+        "/var/lib/ufw"
       ]
     }
   ]

@@ -2,6 +2,8 @@
 //
 // A release must carry kitepanel_linux_<arch>.tar.gz and kitepanel_linux_<arch>.tar.gz.sig,
 // where .sig is the base64 ed25519 signature of the tarball made with the release key.
+// The tarball holds a VERSION file, so the signature covers the version too: an old signed
+// release offered under a newer tag is refused.
 // The public key is compiled in (-ldflags "-X .../updater.PublicKey=<base64>"); without it
 // updates are refused, so an unsigned build can never auto-update.
 package updater
@@ -233,6 +235,13 @@ func (u *Updater) verified(ctx context.Context, r *Release, progress func(pct in
 	sig, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(sigB64)))
 	if err != nil || !ed25519.Verify(pub, tarball, sig) {
 		return nil, errors.New("signature verification failed")
+	}
+	v, err := extract(tarball, "VERSION")
+	if err != nil {
+		return nil, errors.New("the signed release does not state its version")
+	}
+	if got := strings.TrimSpace(string(v)); got != r.Version {
+		return nil, fmt.Errorf("the signed release is version %.40q, not %s", got, r.Version)
 	}
 	return extract(tarball, u.Member)
 }

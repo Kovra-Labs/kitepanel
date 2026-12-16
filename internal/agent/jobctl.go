@@ -9,7 +9,7 @@ import (
 )
 
 // errStopped is returned by a job that was stopped from the panel.
-var errStopped = errors.New("stopped by user")
+var errStopped = errors.New("cancelled by user")
 
 // jobCtl pauses, resumes and stops one job. Each command of the job runs in its own
 // process group, so a signal reaches apt, dpkg and the package scripts they start.

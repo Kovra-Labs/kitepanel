@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ArrowLeft, FileCode2, Package, Play, RefreshCw, RotateCcw, RotateCw, SlidersHorizontal, Square, Trash2 } from 'lucide-react'
 import { api, errorMessage } from '../lib/api'
-import type { AppConfig, Catalog, CatalogApp, InstalledApp, Server } from '../lib/types'
+import type { AppConfig, Catalog, CatalogApp, Database, InstalledApp, Server } from '../lib/types'
 import { Alert, Badge, Button, Checkbox, CodeArea, cx, Field, Input, Loading, Modal, Select, useConfirmDiscard, useToast } from './ui'
 import { tt, useT } from '../lib/i18n'
 
@@ -295,6 +295,80 @@ function ConfigFiles({ app, version, onBack, onJob }: { app: CatalogApp; version
   )
 }
 
+/** Confirms a removal: by default the app's settings, data and logs go with it. */
+function RemoveForm({ app, version, busy, onCancel, onRemove }: { app: CatalogApp; version: string; busy: boolean; onCancel: () => void; onRemove: (purge: boolean) => void }) {
+  const t = useT()
+  const [purge, setPurge] = useState(true)
+  const [confirm, setConfirm] = useState('')
+  const [dbs, setDbs] = useState<string[]>([])
+  const engine = app.category !== 'database' ? '' : app.id === 'postgresql' ? 'postgresql' : 'mysql'
+  useEffect(() => {
+    if (!engine) return
+    api
+      .get<{ databases: Database[] }>('/databases')
+      .then((r) => setDbs(r.databases.filter((d) => d.engine === engine).map((d) => d.name)))
+      .catch(() => {}) // the list is extra information; the warning stands without it
+  }, [engine])
+
+  const paths = (app.data ?? []).map((p) => p.replaceAll('{version}', version))
+  // Databases and container volumes cannot be installed again: ask for the name.
+  const typed = purge && (engine !== '' || app.id === 'docker')
+  const ready = !typed || confirm.trim().toLowerCase() === app.name.toLowerCase()
+  return (
+    <form
+      className="mt-3 space-y-3 rounded-lg bg-surface-2 p-3 text-[13px]"
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (ready && !busy) onRemove(purge)
+      }}
+    >
+      <p className="text-danger-text">{t('Remove {name} {version}? Websites using it stop working.', { name: app.name, version })}</p>
+      {paths.length > 0 && (
+        <Checkbox
+          label={t('Also delete its settings, data and logs')}
+          description={t('Turn this off to keep them, for example to install another version over the same data.')}
+          checked={purge}
+          onChange={(e) => setPurge(e.target.checked)}
+        />
+      )}
+      {purge && paths.length > 0 && (
+        <div>
+          <p className="text-muted">{t('Deleted for good:')}</p>
+          <ul className="mt-1 font-mono text-xs break-all text-muted">
+            {paths.map((p) => (
+              <li key={p}>{p}</li>
+            ))}
+          </ul>
+          {['nginx', 'php', 'certbot'].includes(app.id) && (
+            <p className="mt-1 text-xs text-muted">{t('Files in /etc stay while websites on this server still use them.')}</p>
+          )}
+        </div>
+      )}
+      {purge && engine !== '' && (
+        <Alert tone="warn">
+          {dbs.length > 0
+            ? t('All its databases are deleted, with their users: {names}. Make a backup first if you need them.', { names: dbs.join(', ') })
+            : t('All its databases are deleted, with their users. Make a backup first if you need them.')}
+        </Alert>
+      )}
+      {purge && app.id === 'docker' && <Alert tone="warn">{t('All containers, images and volumes are deleted, with the data in them.')}</Alert>}
+      {typed && (
+        <Field label={t('Type {name} to confirm', { name: app.name })} htmlFor="remove-confirm">
+          <Input id="remove-confirm" value={confirm} autoComplete="off" onChange={(e) => setConfirm(e.target.value)} />
+        </Field>
+      )}
+      <div className="flex justify-end gap-2">
+        <Button type="button" size="sm" variant="secondary" onClick={onCancel}>
+          {t('Cancel')}
+        </Button>
+        <Button type="submit" size="sm" variant="danger" loading={busy} disabled={!ready}>
+          {t('Remove')}
+        </Button>
+      </div>
+    </form>
+  )
+}
+
 type Pending = { kind: 'update' | 'remove'; version: string } | null
 
 export function ManageModal({ app, server, catalog, onClose, onJob }: { app: CatalogApp; server: Server; catalog: Catalog; onClose: () => void; onJob: (id: string) => void }) {
@@ -410,24 +484,28 @@ export function ManageModal({ app, server, catalog, onClose, onJob }: { app: Cat
                   </Button>
                 </div>
               </div>
-              {pending?.version === a.version && (
+              {pending?.version === a.version && pending.kind === 'remove' && (
+                <RemoveForm
+                  app={app}
+                  version={a.version}
+                  busy={busy === 'remove'}
+                  onCancel={() => setPending(null)}
+                  onRemove={(purge) => run('remove', '/apps/action', { action: 'remove', app: app.id, version: a.version, options: [], purge })}
+                />
+              )}
+              {pending?.version === a.version && pending.kind === 'update' && (
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-surface-2 p-3 text-[13px]">
-                  <span className={pending.kind === 'remove' ? 'text-danger-text' : 'text-muted'}>
-                    {pending.kind === 'remove'
-                      ? t('Remove the packages? Configuration and data (e.g. databases) are kept; websites using it stop working.')
-                      : t('Install the latest patch release of this branch from the official source?')}
-                  </span>
+                  <span className="text-muted">{t('Install the latest patch release of this branch from the official source?')}</span>
                   <div className="flex gap-2">
                     <Button size="sm" variant="secondary" onClick={() => setPending(null)}>
                       {t('Cancel')}
                     </Button>
                     <Button
                       size="sm"
-                      variant={pending.kind === 'remove' ? 'danger' : 'primary'}
-                      loading={busy === pending.kind}
-                      onClick={() => run(pending.kind, '/apps/action', { action: pending.kind, app: app.id, version: a.version, options: [] })}
+                      loading={busy === 'update'}
+                      onClick={() => run('update', '/apps/action', { action: 'update', app: app.id, version: a.version, options: [] })}
                     >
-                      {pending.kind === 'remove' ? t('Remove') : t('Update now')}
+                      {t('Update now')}
                     </Button>
                   </div>
                 </div>

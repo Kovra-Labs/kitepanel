@@ -141,3 +141,36 @@ func TestWAFFoldKeepsTopIPs(t *testing.T) {
 		t.Fatalf("events lost: %d", total)
 	}
 }
+
+// Visitors decide how many blocks there are: stored details are capped per website and day, counters are not.
+func TestWAFEventsAreCapped(t *testing.T) {
+	st, ctx := wafStore(t), context.Background()
+	day := int64(20_000 * WAFDay)
+	flood := func(site string, at int64, n int) {
+		ev := make([]WAFEvent, n)
+		for i := range ev {
+			ev[i] = WAFEvent{Time: at, IP: "198.51.100.1", Rule: "sqli", Path: fmt.Sprintf("/%d", i), Hits: 2}
+		}
+		if err := st.SaveWAFChunk(ctx, site, "waf", WAFChunk{Events: ev}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows := func(site string, from int64) (n int) {
+		st.DB.QueryRow(`SELECT COUNT(*) FROM waf_events WHERE site=? AND t>=? AND t<?`, site, from, from+WAFDay).Scan(&n)
+		return
+	}
+	flood("a.test", day+10, WAFKeepEvents-5)
+	flood("a.test", day+20, 100) // crosses the cap
+	flood("a.test", day+30, 100) // past it
+	flood("a.test", day+WAFDay, 10)
+	flood("b.test", day+30, 10)
+	if a, next, b := rows("a.test", day), rows("a.test", day+WAFDay), rows("b.test", day); a != WAFKeepEvents || next != 10 || b != 10 {
+		t.Fatalf("stored %d, next day %d, other website %d", a, next, b)
+	}
+	want := 2 * (WAFKeepEvents - 5 + 100 + 100 + 10)
+	top, _ := st.WAFTop(ctx, []string{"a.test"}, "rule", 0, false, 5)
+	sites, _ := st.WAFSiteTotals(ctx, []string{"a.test"}, 0, 5)
+	if top[0].Count != want || sites[0].Count != want {
+		t.Fatalf("counted %d and %d, want %d", top[0].Count, sites[0].Count, want)
+	}
+}

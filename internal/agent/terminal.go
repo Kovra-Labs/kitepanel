@@ -25,7 +25,11 @@ var sessionRe = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
 type terminal struct {
 	pty *os.File
 	cmd *exec.Cmd
+	in  chan []byte // keystrokes waiting for the shell
 }
+
+// termQueue is how many input messages may wait for a shell that does not read.
+const termQueue = 128
 
 // Terminals manages interactive shells (PTY) opened from the panel's Terminal page.
 type Terminals struct {
@@ -130,9 +134,24 @@ func (t *Terminals) Open(o protocol.TermOpen, onOut func([]byte), onExit func())
 	}
 	s.Close()
 	t.mu.Lock()
-	t.list[session] = &terminal{pty: m, cmd: cmd}
+	in, done := make(chan []byte, termQueue), make(chan struct{})
+	t.list[session] = &terminal{pty: m, cmd: cmd, in: in}
 	t.mu.Unlock()
 
+	// A write blocks while the program does not read its input, so it has its own goroutine:
+	// the caller is the agent's connection loop, which must never wait for a shell.
+	go func() {
+		for {
+			select {
+			case b := <-in:
+				if _, err := m.Write(b); err != nil {
+					return
+				}
+			case <-done:
+				return
+			}
+		}
+	}()
 	go func() {
 		buf := make([]byte, 16*1024)
 		for {
@@ -145,6 +164,7 @@ func (t *Terminals) Open(o protocol.TermOpen, onOut func([]byte), onExit func())
 			}
 		}
 		_ = cmd.Wait()
+		close(done)
 		m.Close()
 		t.mu.Lock()
 		delete(t.list, session)
@@ -206,9 +226,13 @@ func (t *Terminals) get(session string) *terminal {
 	return nil
 }
 
+// Input queues keystrokes; they are dropped while the queue is full, as a real terminal does.
 func (t *Terminals) Input(session string, data []byte) {
 	if x := t.get(session); x != nil {
-		_, _ = x.pty.Write(data)
+		select {
+		case x.in <- data:
+		default:
+		}
 	}
 }
 

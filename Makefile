@@ -57,7 +57,7 @@ dev-server-update: dev-tarball
 dev-server-down:
 	scripts/dev-server.sh down
 
-# Release tarballs for amd64/arm64 (sign each with scripts/sign-release.sh)
+# Release tarballs for amd64/arm64; the updater checks the VERSION file inside (sign each with scripts/sign-release.sh)
 release:
 	@test -n "$(PUBKEY)" || { echo "error: PUBKEY is required (make release PUBKEY=<base64>)" >&2; exit 1; }
 	@$(MAKE) --no-print-directory web
@@ -65,7 +65,8 @@ release:
 		mkdir -p dist/$$arch; \
 		GOARCH=$$arch go build $(GOFLAGS) -ldflags "$(LDFLAGS)" -o dist/$$arch/kitepanel ./cmd/kitepanel; \
 		GOARCH=$$arch go build $(GOFLAGS) -ldflags "$(LDFLAGS)" -o dist/$$arch/kite-agent-linux-$$arch ./cmd/kite-agent; \
-		tar -C dist/$$arch -czf dist/kitepanel_linux_$$arch.tar.gz kitepanel kite-agent-linux-$$arch; \
+		echo "$(VERSION)" > dist/$$arch/VERSION; \
+		tar -C dist/$$arch -czf dist/kitepanel_linux_$$arch.tar.gz VERSION kitepanel kite-agent-linux-$$arch; \
 	done
 
 clean:

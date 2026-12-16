@@ -126,27 +126,27 @@ func TestRunStepsKeepsSourcesAfterPackagesInstalled(t *testing.T) {
 	}
 }
 
-func TestForeignDataDir(t *testing.T) {
+func TestForeignData(t *testing.T) {
 	old := mysqlDataDir
 	defer func() { mysqlDataDir = old }()
 	mysqlDataDir = t.TempDir()
-	if foreignDataDir("mysql") != nil || foreignDataDir("mariadb") != nil {
+	if foreignData("mysql") != "" || foreignData("mariadb") != "" {
 		t.Fatal("empty data folder must pass")
 	}
 	os.WriteFile(filepath.Join(mysqlDataDir, "aria_log_control"), nil, 0o600)
-	if err := foreignDataDir("mysql"); err == nil || !strings.Contains(err.Error(), "MariaDB") {
-		t.Fatalf("mysql over mariadb data: %v", err)
+	if got := foreignData("mysql"); got != "MariaDB" {
+		t.Fatalf("mysql over mariadb data: %q", got)
 	}
-	if err := foreignDataDir("mariadb"); err != nil {
-		t.Fatalf("mariadb reinstall over its own data must pass: %v", err)
+	if foreignData("mariadb") != "" || foreignData("nginx") != "" {
+		t.Fatal("mariadb reinstall over its own data must pass")
 	}
 	os.Remove(filepath.Join(mysqlDataDir, "aria_log_control"))
 	os.WriteFile(filepath.Join(mysqlDataDir, "mysql.ibd"), nil, 0o600)
-	if err := foreignDataDir("mariadb"); err == nil || !strings.Contains(err.Error(), "MySQL") {
-		t.Fatalf("mariadb over mysql data: %v", err)
+	if got := foreignData("mariadb"); got != "MySQL" {
+		t.Fatalf("mariadb over mysql data: %q", got)
 	}
-	if err := foreignDataDir("mysql"); err != nil {
-		t.Fatalf("mysql reinstall over its own data must pass: %v", err)
+	if foreignData("mysql") != "" {
+		t.Fatal("mysql reinstall over its own data must pass")
 	}
 }
 
