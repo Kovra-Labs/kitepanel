@@ -202,6 +202,8 @@ export interface Site {
   /** Files live in the website folder itself; the panel's data is in .kp/. */
   flat?: boolean
   docker_access?: boolean
+  /** Linux user the website runs as. */
+  sys_user: string
   /** nginx itself, or a web server of its own behind it on 127.0.0.1:web_port. */
   web_server: WebServerID
   web_port?: number

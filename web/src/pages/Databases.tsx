@@ -12,7 +12,7 @@ import { ago } from '../lib/format'
 import type { Database, Job, Site } from '../lib/types'
 import { JobProgress } from '../components/jobs'
 import { AppLogo } from '../components/applogo'
-import { Alert, Badge, Button, Card, ConfirmModal, EmptyState, Field, IconButton, Input, Loading, Modal, PageHeader, Select, Table, useToast } from '../components/ui'
+import { Alert, Badge, Button, Card, ConfirmModal, EmptyState, Field, IconButton, Input, Loading, Modal, PageHeader, Select, Table, useCopy, useToast } from '../components/ui'
 import { useT } from '../lib/i18n'
 import { freeDbName, siteDbBase } from '../lib/dbname'
 import { Credentials } from '../components/dbcredentials'
@@ -249,6 +249,7 @@ export default function Databases() {
   const [jobId, setJobId] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<Database | null>(null)
   const [resetting, setResetting] = useState<Database | null>(null)
+  const [pwReset, setPwReset] = useState(0) // a shown password is the old one after a reset
   const [setup, setSetup] = useState(false)
   const tools = useApi<DbTools>('/dbtools')
   const navigate = useNavigate()
@@ -259,7 +260,7 @@ export default function Databases() {
   useLive(reload, { every: 60_000 }) // databases made outside this tab or by another admin
 
   if (list.loading && !list.data) return <Loading />
-  if (list.error || !list.data) return <Alert>{list.error ?? tr('Could not load databases')}</Alert>
+  if (!list.data) return <Alert>{list.error ?? tr('Could not load databases')}</Alert>
   const { databases, engines } = list.data
   const anyEngine = Object.values(engines).some(Boolean)
   const manage = can('sites.manage') && (can('sites.create') || (sites.data?.length ?? 0) > 0)
@@ -347,7 +348,7 @@ export default function Databases() {
                   <td className="font-mono text-[13px]">{d.username}</td>
                   {manage && (
                     <td>
-                      <PasswordCell db={d} />
+                      <PasswordCell key={pwReset} db={d} />
                     </td>
                   )}
                   <td className="text-muted">{engineName[d.engine]}</td>
@@ -410,6 +411,7 @@ export default function Databases() {
           try {
             const r = await api.post<{ password: string }>(`/databases/${resetting!.id}/password`, { password: '' })
             setCreds({ db: resetting!, password: r.password, port: list.data?.ports?.[resetting!.engine] })
+            setPwReset((n) => n + 1)
             toast('ok', tr('Password reset'))
           } catch (e) {
             toast('danger', errorMessage(e))
@@ -443,7 +445,7 @@ function PasswordCell({ db }: { db: Database }) {
   const tr = useT()
   const toast = useToast()
   const [shown, setShown] = useState<string | null>(null)
-  const [copied, setCopied] = useState(false)
+  const { copied, copy: copyText } = useCopy()
   const [busy, setBusy] = useState(false)
   if (!db.has_password) {
     return (
@@ -469,14 +471,7 @@ function PasswordCell({ db }: { db: Database }) {
   }
   const copy = async () => {
     const pw = shown ?? (await fetchPw())
-    if (pw === null) return
-    try {
-      await navigator.clipboard.writeText(pw)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    } catch {
-      toast('danger', tr('The browser blocked the clipboard.'))
-    }
+    if (pw !== null) await copyText(pw)
   }
   return (
     <div className="flex items-center gap-0.5 whitespace-nowrap">

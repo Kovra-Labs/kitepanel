@@ -256,7 +256,7 @@ export default function Dashboard() {
   useLive(reload, { every: 60_000 })
 
   if (server.loading && !server.data) return <Loading />
-  if (server.error) return <Alert>{server.error}</Alert>
+  if (server.error && !server.data) return <Alert>{server.error}</Alert>
   const s = server.data
   if (!s || !('id' in s)) {
     return (

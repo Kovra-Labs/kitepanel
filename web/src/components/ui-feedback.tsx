@@ -1,9 +1,10 @@
 /** Loading, alerts, meters and copy fields. */
-import { useState, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { timeOnly } from '../lib/format'
 import { tt, useT } from '../lib/i18n'
 import { AlertTriangle, Check, CheckCircle2, Copy, Info, Loader2, XCircle } from 'lucide-react'
 import { cx, Button } from './ui-core'
+import { useCopy } from './ui-overlay'
 
 /* ---------- Feedback ---------- */
 
@@ -108,16 +109,7 @@ export function ProgressBar({ value, label, tone = 'primary' }: { value: number;
 
 export function CopyField({ value, multiline }: { value: string; multiline?: boolean }) {
   const t = useT()
-  const [copied, setCopied] = useState(false)
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(value)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    } catch {
-      /* clipboard blocked */
-    }
-  }
+  const { copied, copy } = useCopy()
   return (
     <div className="flex items-stretch gap-2">
       <code
@@ -128,7 +120,7 @@ export function CopyField({ value, multiline }: { value: string; multiline?: boo
       >
         {value}
       </code>
-      <Button variant="secondary" size="sm" className="h-auto" onClick={copy} icon={copied ? <Check className="size-4" /> : <Copy className="size-4" />}>
+      <Button variant="secondary" size="sm" className="h-auto" onClick={() => copy(value)} icon={copied ? <Check className="size-4" /> : <Copy className="size-4" />}>
         {t(copied ? 'Copied' : 'Copy')}
       </Button>
     </div>

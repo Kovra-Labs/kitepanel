@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CheckCircle2, CircleDashed, CirclePause, CircleStop, Loader2, XCircle } from 'lucide-react'
-import { api } from '../lib/api'
+import { api, errorMessage } from '../lib/api'
 import { useApi } from '../lib/hooks'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import { ago, dateTime } from '../lib/format'
 import type { Job, JobStatus } from '../lib/types'
-import { Badge, EmptyState, Loading, Modal, Table, useToast } from './ui'
+import { Alert, Badge, EmptyState, Loading, Modal, Table, useToast } from './ui'
 import { tt, useT } from '../lib/i18n'
 import { rowProps } from './datatable'
 
@@ -57,16 +57,26 @@ export function JobLogModal({ jobId, onClose }: { jobId: string | null; onClose:
   const t = useT()
   const [job, setJob] = useState<Job | null>(null)
   const [lines, setLines] = useState<string[]>([])
+  const [error, setError] = useState('')
   const box = useRef<HTMLPreElement>(null)
 
   useEffect(() => {
     if (!jobId) return
+    let live = true
     setJob(null)
     setLines([])
-    api.get<Job>(`/jobs/${jobId}`).then((j) => {
-      setJob(j)
-      setLines((j.output ?? '').split('\n').filter(Boolean))
-    })
+    setError('')
+    api.get<Job>(`/jobs/${jobId}`).then(
+      (j) => {
+        if (!live) return
+        setJob(j)
+        setLines((j.output ?? '').split('\n').filter(Boolean))
+      },
+      (e) => live && setError(errorMessage(e)),
+    )
+    return () => {
+      live = false
+    }
   }, [jobId])
 
   const onEvent = useCallback(
@@ -94,7 +104,7 @@ export function JobLogModal({ jobId, onClose }: { jobId: string | null; onClose:
   return (
     <Modal open={!!jobId} onClose={onClose} title={job ? describeJob(job) : t('Job')} description={job ? t('Job #{id} · started {dateTime}', { id: job.id, dateTime: dateTime(job.created_at) }) : undefined} size="lg">
       {!job ? (
-        <Loading />
+        error ? <Alert>{error}</Alert> : <Loading />
       ) : (
         <div className="space-y-3">
           <div className="flex items-center gap-2">
@@ -102,7 +112,7 @@ export function JobLogModal({ jobId, onClose }: { jobId: string | null; onClose:
             {job.error && <span className="text-[13px] text-danger-text">{job.error}</span>}
           </div>
           <pre ref={box} className="h-[360px] overflow-auto rounded-lg bg-term p-3 font-mono text-xs leading-relaxed text-term-fg" aria-live="polite">
-            {lines.length ? lines.join('\n') : 'Waiting for output…'}
+            {lines.length ? lines.join('\n') : t('Waiting for output…')}
           </pre>
         </div>
       )}
@@ -111,7 +121,7 @@ export function JobLogModal({ jobId, onClose }: { jobId: string | null; onClose:
 }
 
 // Installs, updates and Git deploys open the live log; every task reports with a toast when done.
-const logActions = new Set(['install', 'update', 'agent.update', 'site.git_deploy'])
+const logActions = new Set(['app.install', 'app.update', 'agent.update', 'site.git_deploy'])
 export const jobFinished = (s: JobStatus) => s === 'success' || s === 'failed' || s === 'stopped'
 const pollEvery = 3000
 
@@ -195,7 +205,7 @@ export function JobProgress({ jobId, onClose }: { jobId: string | null; onClose:
 
 export function JobsTable({ siteId }: { siteId?: string }) {
   const t = useT()
-  const { data, loading, reload } = useApi<Job[]>(siteId ? `/jobs?site_id=${siteId}` : '/jobs')
+  const { data, loading, error, reload } = useApi<Job[]>(siteId ? `/jobs?site_id=${siteId}` : '/jobs')
   const [open, setOpen] = useState<string | null>(null)
   const onEvent = useCallback(
     (e: RtEvent) => {
@@ -206,6 +216,7 @@ export function JobsTable({ siteId }: { siteId?: string }) {
   useRealtimeEvent(onEvent)
 
   if (loading && !data) return <Loading />
+  if (error && !data) return <Alert>{error}</Alert>
   if (!data?.length) return <EmptyState icon={<CircleDashed className="size-6" />} title={t('No activity yet')} description={t('Installs, website changes, SSL requests and other tasks appear here.')} />
   return (
     <>

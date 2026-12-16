@@ -1,7 +1,7 @@
-import { useEffect, useId, useState } from 'react'
+import { useId, useState } from 'react'
 import { CloudDownload, PlugZap, RefreshCw, Save, Trash2 } from 'lucide-react'
 import { api, errorMessage } from '../lib/api'
-import { useApi } from '../lib/hooks'
+import { useApi, useSavedForm } from '../lib/hooks'
 import { useT } from '../lib/i18n'
 import { bytes, dateTime } from '../lib/format'
 import type { Job } from '../lib/types'
@@ -52,12 +52,10 @@ export function OffsiteTab({ onJob }: { onJob: (id: string) => void }) {
   const [listErr, setListErr] = useState('')
   const id = useId()
 
-  useEffect(() => {
-    if (res.data) setF({ ...res.data, secret_key: '', passphrase: '' })
-  }, [res.data])
+  const saved = useSavedForm(res.data, (d) => setF({ ...d, secret_key: '', passphrase: '' }))
 
   if (res.loading && !res.data) return <Loading />
-  if (res.error || !f) return <Alert>{res.error ?? t('Could not load these settings')}</Alert>
+  if (!f) return <Alert>{res.error ?? t('Could not load these settings')}</Alert>
   const set = (p: Partial<OffsiteSettings>) => setF({ ...f, ...p })
 
   const run = async (what: 'save' | 'test') => {
@@ -69,6 +67,7 @@ export function OffsiteTab({ onJob }: { onJob: (id: string) => void }) {
       } else {
         await api.put('/backups/offsite', f)
         toast('ok', t('Off-site storage saved'))
+        saved()
         res.reload()
       }
     } catch (e) {

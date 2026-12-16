@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { CheckCircle2, Info, Plus, Trash2, TriangleAlert } from 'lucide-react'
 import { api, errorMessage } from '../lib/api'
 import { useBranding } from '../lib/branding'
-import { useApi, useDocumentTitle } from '../lib/hooks'
+import { useApi, useDocumentTitle, useSavedForm } from '../lib/hooks'
 import { jobDone, useLive } from '../lib/live'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import type { Job } from '../lib/types'
@@ -338,7 +338,8 @@ function SSHTab({ o, run }: { o: Overview['status']; run: ReturnType<typeof useS
   const s = o.ssh
   const [v, setV] = useState({ port: String(s.port), permit_root_login: s.permit_root_login, password_auth: s.password_auth, max_auth_tries: String(s.max_auth_tries) })
   const [confirm, setConfirm] = useState(false)
-  useEffect(() => setV({ port: String(s.port), permit_root_login: s.permit_root_login, password_auth: s.password_auth, max_auth_tries: String(s.max_auth_tries) }), [s])
+  // The page reloads by itself every few seconds: keep what is being edited.
+  useSavedForm(s, (d) => setV({ port: String(d.port), permit_root_login: d.permit_root_login, password_auth: d.password_auth, max_auth_tries: String(d.max_auth_tries) }))
   const portChanged = Number(v.port) !== s.port
   const risky = portChanged || (!v.password_auth && s.password_auth)
   const body = { port: Number(v.port), permit_root_login: v.permit_root_login, password_auth: v.password_auth, max_auth_tries: Number(v.max_auth_tries) }
@@ -431,7 +432,7 @@ function Fail2banTab({ o, run, reload }: { o: Overview['status']; run: ReturnTyp
             <Select id="j-find" value={String(v.find_time)} onChange={(e) => setV({ ...v, find_time: Number(e.target.value) })}>
               {durations.slice(0, 4).map(([s, l]) => (
                 <option key={s} value={s}>
-                  {l}
+                  {t(l)}
                 </option>
               ))}
             </Select>
@@ -440,7 +441,7 @@ function Fail2banTab({ o, run, reload }: { o: Overview['status']; run: ReturnTyp
             <Select id="j-ban" value={String(v.ban_time)} onChange={(e) => setV({ ...v, ban_time: Number(e.target.value) })}>
               {durations.map(([s, l]) => (
                 <option key={s} value={s}>
-                  {l}
+                  {t(l)}
                 </option>
               ))}
             </Select>

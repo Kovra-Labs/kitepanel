@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, errorMessage } from './api'
+import { api, ApiError, errorMessage } from './api'
 
-/** Loads a GET endpoint; `reload` refetches without clearing current data. */
+/**
+ * Loads a GET endpoint; `reload` refetches without clearing current data and resolves false when it failed.
+ * A failed reload keeps the data next to the error, so pages show the error alone only without data.
+ */
 export function useApi<T>(path: string | null) {
   const [data, setData] = useState<T | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -9,7 +12,7 @@ export function useApi<T>(path: string | null) {
   const seq = useRef(0)
 
   const reload = useCallback(async () => {
-    if (!path) return
+    if (!path) return false
     const n = ++seq.current
     setLoading(true)
     try {
@@ -18,8 +21,13 @@ export function useApi<T>(path: string | null) {
         setData(d)
         setError(null)
       }
+      return true
     } catch (e) {
-      if (n === seq.current) setError(errorMessage(e))
+      if (n === seq.current) {
+        setError(errorMessage(e))
+        if (e instanceof ApiError && e.status === 404) setData(null) // gone, not just unreachable
+      }
+      return false
     } finally {
       if (n === seq.current) setLoading(false)
     }
@@ -36,6 +44,26 @@ export function useDocumentTitle(title: string, panelName = 'KitePanel') {
   useEffect(() => {
     document.title = title ? `${title} · ${panelName}` : panelName
   }, [title, panelName])
+}
+
+/**
+ * Fills a form from loaded data: at first, and again only when the saved values changed, so a
+ * background reload keeps what is being typed. Call the result after a save to take over the next load.
+ */
+export function useSavedForm<T>(data: T | null, fill: (d: T) => void) {
+  const last = useRef<string | null>(null)
+  const cb = useRef(fill)
+  cb.current = fill
+  useEffect(() => {
+    if (data === null) return
+    const json = JSON.stringify(data)
+    if (json === last.current) return
+    last.current = json
+    cb.current(data)
+  }, [data])
+  return useCallback(() => {
+    last.current = null
+  }, [])
 }
 
 /** Calls reload every ms while busy is true (a fallback for missed realtime events). */

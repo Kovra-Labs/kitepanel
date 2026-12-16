@@ -1,7 +1,7 @@
-import { useEffect, useId, useState } from 'react'
+import { useId, useState } from 'react'
 import { Plus, Save, Trash2 } from 'lucide-react'
 import { api, errorMessage } from '../lib/api'
-import { useApi } from '../lib/hooks'
+import { useApi, useSavedForm } from '../lib/hooks'
 import { useT } from '../lib/i18n'
 import type { Job, Site, SiteExtras } from '../lib/types'
 import { Alert, Button, Card, CardHeader, Checkbox, Field, IconButton, Input, Loading, Select, Textarea, useToast } from './ui'
@@ -18,14 +18,13 @@ export function ExtrasTab({ site, onJob, canEdit }: { site: Site; onJob: (id: st
   const [busy, setBusy] = useState(false)
   const id = useId()
 
-  useEffect(() => {
-    if (!res.data) return
-    setF(res.data)
-    setIps(res.data.maintenance.allow_ips.join('\n'))
-  }, [res.data])
+  const saved = useSavedForm(res.data, (d) => {
+    setF(d)
+    setIps(d.maintenance.allow_ips.join('\n'))
+  })
 
   if (res.loading && !res.data) return <Loading />
-  if (res.error || !f || !res.data) return <Alert>{res.error ?? t('Could not load these settings')}</Alert>
+  if (!f || !res.data) return <Alert>{res.error ?? t('Could not load these settings')}</Alert>
   const php = site.type === 'php'
   const allowIPs = ips.split(/[\s,]+/).filter(Boolean)
   const dirty = JSON.stringify({ ...f, maintenance: { ...f.maintenance, allow_ips: allowIPs } }) !== JSON.stringify(res.data)
@@ -42,6 +41,7 @@ export function ExtrasTab({ site, onJob, canEdit }: { site: Site; onJob: (id: st
       const body = { ...f, maintenance: { ...f.maintenance, allow_ips: allowIPs } }
       const r = await api.put<{ job: Job }>(`/sites/${site.id}/extras`, body)
       onJob(r.job.id)
+      saved()
       res.reload()
       toast('info', t('Testing the config with nginx -t…'))
     } catch (e) {

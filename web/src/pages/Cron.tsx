@@ -126,7 +126,7 @@ export default function CronPage() {
   const [jobId, setJobId] = useState<string | null>(null)
 
   if (crons.loading && !crons.data) return <Loading />
-  if (crons.error) return <Alert>{crons.error}</Alert>
+  if (crons.error && !crons.data) return <Alert>{crons.error}</Alert>
   const manage = can('sites.manage') && (can('sites.create') || (sites.data?.length ?? 0) > 0)
 
   return (

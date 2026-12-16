@@ -272,7 +272,7 @@ function ModeDialog({ entry, onClose, onSubmit }: { entry: FileEntry; onClose: (
                   <td className="py-1 text-left text-muted">{tt(who)}</td>
                   {[4, 2, 1].map((b) => (
                     <td key={b}>
-                      <input type="checkbox" aria-label={`${who} ${b === 4 ? 'read' : b === 2 ? 'write' : 'execute'}`} className="size-4 accent-[var(--kp-primary)]" checked={bit(w, b)} onChange={() => flip(w, b)} />
+                      <input type="checkbox" aria-label={`${tt(who)}: ${t(b === 4 ? 'Read' : b === 2 ? 'Write' : 'Execute')}`} className="size-4 accent-[var(--kp-primary)]" checked={bit(w, b)} onChange={() => flip(w, b)} />
                     </td>
                   ))}
                 </tr>

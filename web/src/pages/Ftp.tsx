@@ -149,7 +149,7 @@ export default function Ftp() {
   useRealtimeEvent(useCallback((e: RtEvent) => (e.type === 'server.apps' || (e.type === 'job.done' && (e.data as Job).action === 'ftp.account')) && reload(), [reload]))
 
   if (list.loading && !list.data) return <Loading />
-  if (list.error || !list.data) return <Alert>{list.error ?? t('Could not load FTP accounts')}</Alert>
+  if (!list.data) return <Alert>{list.error ?? t('Could not load FTP accounts')}</Alert>
   const { accounts, pureftpd } = list.data
   const manage = can('sites.manage') && (sites.data?.length ?? 0) > 0
 

@@ -386,7 +386,7 @@ export default function Backups() {
   const updatedAt = useLive(reload, { every: 30_000, on: jobDone('backup.') })
 
   if (res.loading && !res.data) return <Loading />
-  if (res.error || !res.data) return <Alert>{res.error ?? t('Could not load backups')}</Alert>
+  if (!res.data) return <Alert>{res.error ?? t('Could not load backups')}</Alert>
   const data = res.data
   const shown = data.backups.filter((b) => filter === 'all' || b.kind === filter)
   const total = data.backups.reduce((n, b) => n + b.size, 0)
@@ -467,7 +467,7 @@ export default function Backups() {
                         <div className="flex items-center gap-2.5">
                           <Icon className="size-4 shrink-0 text-muted" aria-label={tt(kindLabel[b.kind])} />
                           <span className="font-medium">{noTarget(b.kind) ? targetLabel(data, b.kind, '') : b.kind === 'site' ? b.name : targetLabel(data, 'database', b.target_id, b.name)}</span>
-                          {gone && <Badge>deleted</Badge>}
+                          {gone && <Badge>{t('deleted')}</Badge>}
                           {b.uploaded && <Badge>{t('uploaded')}</Badge>}
                         </div>
                         <div className="mt-0.5 pl-[26px] text-xs text-muted sm:hidden">
@@ -541,16 +541,16 @@ export default function Backups() {
                         <div className="flex items-center gap-2.5">
                           <Icon className="size-4 shrink-0 text-muted" aria-label={tt(kindLabel[s.kind])} />
                           <span className="font-medium">{targetLabel(data, s.kind, s.target_id, tt('(deleted)'))}</span>
-                          {!s.enabled && <Badge>paused</Badge>}
+                          {!s.enabled && <Badge>{t('paused')}</Badge>}
                         </div>
                         <div className="mt-0.5 pl-[26px] text-xs text-muted sm:hidden">
                           {s.frequency === 'daily' ? t('Daily') : t('Weekly, {v0}', { v0: tt(weekdays[s.weekday].slice(0, 3)) })} {t('at {hh} · keep {keep}', { hh: hh(s.hour), keep: s.keep })}
                         </div>
                       </td>
                       <td className="hidden text-muted sm:table-cell">
-                        {s.frequency === 'daily' ? t('Daily') : t('Weekly, {v0}', { v0: tt(weekdays[s.weekday].slice(0, 3)) })} at {hh(s.hour)}
+                        {s.frequency === 'daily' ? t('Daily') : t('Weekly, {v0}', { v0: tt(weekdays[s.weekday].slice(0, 3)) })} {t('at {hh}', { hh: hh(s.hour) })}
                       </td>
-                      <td className="hidden text-muted md:table-cell">{s.keep} newest</td>
+                      <td className="hidden text-muted md:table-cell">{t('{keep} newest', { keep: s.keep })}</td>
                       <td className="hidden text-muted md:table-cell">{s.last_run ? ago(s.last_run) : t('Not yet')}</td>
                       <td>
                         <ActionMenu
@@ -622,7 +622,7 @@ export default function Backups() {
       <ConfirmModal
         open={!!restoring}
         danger
-        title={t('Restore {v0} from this backup?', { v0: restoring?.kind === 'site' ? restoring?.name : 'database' })}
+        title={t('Restore {v0} from this backup?', { v0: restoring?.kind === 'site' ? restoring?.name : t('database') })}
         message={
           restoring?.kind === 'site' ? (
             <div className="space-y-3">

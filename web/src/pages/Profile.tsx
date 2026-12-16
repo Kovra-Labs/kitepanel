@@ -6,8 +6,9 @@ import { useAuth } from '../lib/auth'
 import { useBranding } from '../lib/branding'
 import { useApi, useDocumentTitle } from '../lib/hooks'
 import { dateTime } from '../lib/format'
+import { themeMode } from '../lib/theme'
 import type { SessionInfo } from '../lib/types'
-import { Alert, Badge, Button, Card, CardHeader, Checkbox, Field, Input, PageHeader, useConfirm, useToast } from '../components/ui'
+import { Alert, Badge, Button, Card, CardHeader, Checkbox, Field, Input, PageHeader, useConfirm, useCopy, useToast } from '../components/ui'
 import { useT } from '../lib/i18n'
 
 /** Shows freshly created recovery codes once, with copy and download. */
@@ -45,18 +46,10 @@ function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void 
 
 function CopyButton({ text }: { text: string }) {
   const t = useT()
-  const [done, setDone] = useState(false)
+  const { copied, copy } = useCopy()
   return (
-    <Button
-      variant="secondary"
-      icon={<Copy className="size-4" />}
-      onClick={async () => {
-        await navigator.clipboard?.writeText(text).catch(() => undefined)
-        setDone(true)
-        setTimeout(() => setDone(false), 1500)
-      }}
-    >
-      {done ? t('Copied') : t('Copy')}
+    <Button variant="secondary" icon={<Copy className="size-4" />} onClick={() => copy(text)}>
+      {copied ? t('Copied') : t('Copy')}
     </Button>
   )
 }
@@ -321,7 +314,8 @@ export default function Profile() {
   const [pw, setPw] = useState({ current: '', next: '', confirm: '' })
   const [pwError, setPwError] = useState('')
   const [busy, setBusy] = useState('')
-  useEffect(() => setEmail(me?.user.email ?? ''), [me])
+  const savedEmail = me?.user.email ?? ''
+  useEffect(() => setEmail(savedEmail), [savedEmail])
   if (!me) return null
 
   return (
@@ -341,7 +335,7 @@ export default function Profile() {
               e.preventDefault()
               setBusy('email')
               try {
-                await api.put('/auth/me', { email, theme: me.user.theme })
+                await api.put('/auth/me', { email, theme: themeMode() })
                 await refresh()
                 toast('ok', t('Profile saved'))
               } catch (err) {
@@ -369,7 +363,7 @@ export default function Profile() {
             onSubmit={async (e) => {
               e.preventDefault()
               setPwError('')
-              if (pw.next !== pw.confirm) return setPwError('New passwords do not match')
+              if (pw.next !== pw.confirm) return setPwError(t('New passwords do not match'))
               setBusy('pw')
               try {
                 await api.post('/auth/password', { current: pw.current, new: pw.next })

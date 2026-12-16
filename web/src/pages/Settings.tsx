@@ -197,7 +197,7 @@ export default function Settings() {
   const server = useApi<Server>('/server')
 
   useEffect(() => {
-    if (data) setForm(data)
+    if (data) setForm((f) => (Object.keys(f).length ? f : data))
   }, [data])
 
   // Live preview while picking a colour; revert if the page is left unsaved.
@@ -207,7 +207,7 @@ export default function Settings() {
   useEffect(() => () => applyPrimary(branding.primary), [branding.primary])
 
   if (loading && !data) return <Loading />
-  if (error) return <Alert>{error}</Alert>
+  if (error && !data) return <Alert>{error}</Alert>
 
   const set = (k: string, v: string) => setForm((f) => ({ ...f, [k]: v }))
   const dirty = (keys: string[]) => keys.some((k) => form[k] !== data?.[k])
@@ -217,6 +217,7 @@ export default function Settings() {
       const body = Object.fromEntries(keys.map((k) => [k, form[k] ?? '']))
       const next = await api.put<SettingsMap>('/settings', body)
       setData(next)
+      setForm((f) => ({ ...f, ...Object.fromEntries(keys.map((k) => [k, next[k]])) })) // other sections keep unsaved edits
       await branding.reload()
       toast('ok', t('Settings saved'))
     } catch (e) {
@@ -280,7 +281,7 @@ export default function Settings() {
       >
         <Field label={t('Security entrance')} htmlFor="s-entry" hint={form.entry_path ? t('Visit {origin}/{entry_path} once to unlock the panel in a browser. Keep it secret.', { origin: location.origin, entry_path: form.entry_path }) : t('Optional secret path (6–32 letters, digits, - or _). Without it, the login page is public.')}>
           <div className="flex gap-2">
-            <Input id="s-entry" className="font-mono" value={form.entry_path ?? ''} onChange={(e) => set('entry_path', e.target.value.trim())} placeholder="disabled" />
+            <Input id="s-entry" className="font-mono" value={form.entry_path ?? ''} onChange={(e) => set('entry_path', e.target.value.trim())} placeholder={t('disabled')} />
             <Button
               variant="secondary"
               icon={<Shuffle className="size-4" />}

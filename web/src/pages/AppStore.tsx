@@ -145,6 +145,7 @@ export default function AppStore() {
   const { panelName } = useBranding()
   useDocumentTitle(t('App Store'), panelName)
   const { can } = useAuth()
+  const manage = can('apps.manage')
   const toast = useToast()
   const rt = useRealtime()
   const [params, setParams] = useSearchParams()
@@ -173,13 +174,13 @@ export default function AppStore() {
     if (!wanted || !catalog.data || !server.data) return
     const app = catalog.data.apps.find((a) => a.id === wanted)
     setParams({}, { replace: true })
-    if (!app) return
+    if (!app || !manage) return
     if (server.data.apps?.some((x) => x.id === app.id) && !app.multi) setManaging(app)
     else setInstalling(app)
-  }, [wanted, catalog.data, server.data, setParams])
+  }, [wanted, manage, catalog.data, server.data, setParams])
 
   if ((catalog.loading && !catalog.data) || (server.loading && !server.data)) return <Loading />
-  if (catalog.error) return <Alert>{catalog.error}</Alert>
+  if (catalog.error && !catalog.data) return <Alert>{catalog.error}</Alert>
   if (!catalog.data) return null
   const cat = catalog.data
   const needle = q.trim().toLowerCase()
@@ -189,7 +190,6 @@ export default function AppStore() {
       (filter === 'all' || server.data?.apps?.some((x) => x.id === a.id)) &&
       (!needle || [a.name, a.id, a.description, tt(a.description), catName(a.category)].some((v) => v.toLowerCase().includes(needle))),
   )
-  const manage = can('apps.manage')
   const live = server.data?.id ? { ...server.data, online: rt.online ?? server.data.online } : undefined
 
   return (
@@ -207,7 +207,7 @@ export default function AppStore() {
                 setRefreshing(true)
                 try {
                   const r = await api.post<{ updated: number; errors: number }>('/apps/refresh')
-                  toast(r.errors ? 'info' : 'ok', t('Checked {updated} versions{v1}', { updated: r.updated, v1: r.errors ? `, ${r.errors} sources unreachable` : '' }))
+                  toast(r.errors ? 'info' : 'ok', t('Checked {updated} versions{v1}', { updated: r.updated, v1: r.errors ? t(', {n} sources unreachable', { n: r.errors }) : '' }))
                   catalog.reload()
                 } catch (e) {
                   toast('danger', errorMessage(e))
@@ -243,7 +243,7 @@ export default function AppStore() {
             </button>
           ))}
         </div>
-        <span className="text-xs text-subtle sm:ml-auto">{t('Upstream versions checked')} {cat.checked_at ? ago(cat.checked_at) : 'never'}</span>
+        <span className="text-xs text-subtle sm:ml-auto">{t('Upstream versions checked')} {cat.checked_at ? ago(cat.checked_at) : t('never')}</span>
       </div>
       <Card>
         {apps.length === 0 ? (

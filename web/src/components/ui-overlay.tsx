@@ -174,6 +174,7 @@ const ConfirmContext = createContext<(o: ConfirmOptions) => Promise<boolean>>(()
 export function ConfirmProvider({ children }: { children: ReactNode }) {
   const [opts, setOpts] = useState<ConfirmOptions | null>(null)
   const resolver = useRef<((ok: boolean) => void) | null>(null)
+  const agreed = useRef(false)
   const settle = useCallback((ok: boolean) => {
     resolver.current?.(ok)
     resolver.current = null
@@ -197,8 +198,13 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
         message={opts?.message}
         confirmLabel={opts?.confirmLabel}
         danger={opts?.danger}
-        onConfirm={() => settle(true)}
-        onClose={() => settle(false)}
+        // Answered once, when the dialog closes: a question asked right after stays open.
+        onConfirm={() => void (agreed.current = true)}
+        onClose={() => {
+          const ok = agreed.current
+          agreed.current = false
+          settle(ok)
+        }}
       />
     </ConfirmContext.Provider>
   )
@@ -253,3 +259,20 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 }
 
 export const useToast = () => useContext(ToastContext)
+
+/** Copies text: `copied` is true for a moment, and only when it worked (plain HTTP has no clipboard). */
+export function useCopy() {
+  const toast = useToast()
+  const t = useT()
+  const [copied, setCopied] = useState(false)
+  const copy = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    } catch {
+      toast('danger', t('The browser blocked the clipboard.'))
+    }
+  }
+  return { copied, copy }
+}

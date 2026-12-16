@@ -9,7 +9,7 @@ function ServiceBadge({ status }: { status?: string }) {
   const t = useT()
   if (!status) return null
   const tone = status === 'active' ? 'ok' : status === 'failed' ? 'danger' : 'neutral'
-  return <Badge tone={tone}>{status === 'active' ? t('Running') : status === 'inactive' ? t('Stopped') : status}</Badge>
+  return <Badge tone={tone}>{status === 'active' ? t('Running') : status === 'inactive' ? t('Stopped') : t(status)}</Badge>
 }
 
 interface AppOptionState {
@@ -201,16 +201,21 @@ function ConfigFiles({ app, version, onBack, onJob }: { app: CatalogApp; version
 
   useEffect(() => {
     if (!path) return
+    let live = true // a slow answer for the file opened before must not land in this one
     setOrig(null)
     setError('')
     api
       .get<{ content: string; exists: boolean }>(`${base}/file?${new URLSearchParams({ path })}`)
       .then((r) => {
+        if (!live) return
         setOrig(r.content)
         setText(r.content)
         setExists(r.exists)
       })
-      .catch((e) => setError(errorMessage(e)))
+      .catch((e) => live && setError(errorMessage(e)))
+    return () => {
+      live = false
+    }
   }, [base, path])
 
   const meta = files?.find((f) => f.path === path)
@@ -440,7 +445,7 @@ export function ManageModal({ app, server, catalog, onClose, onJob }: { app: Cat
                     {app.name} {a.version}
                   </span>
                   <ServiceBadge status={a.status} />
-                  {up[a.version] && <span className="text-xs text-muted">latest {up[a.version].latest}</span>}
+                  {up[a.version] && <span className="text-xs text-muted">{t('latest {v}', { v: up[a.version].latest })}</span>}
                   {up[a.version]?.eol && <Badge tone="danger">{t('End of life')}</Badge>}
                 </div>
                 <div className="flex flex-wrap gap-2">

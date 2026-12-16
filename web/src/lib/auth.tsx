@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
-import { api, setCsrf, setUnauthorizedHandler } from './api'
+import { api, ApiError, setCsrf, setUnauthorizedHandler } from './api'
 import { realtime } from './realtime'
 import { applyThemeMode } from './theme'
 import type { Me } from './types'
@@ -27,9 +27,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (m.must_setup_2fa) realtime.stop()
       else realtime.start()
       return m
-    } catch {
-      setMe(null)
-      realtime.stop()
+    } catch (e) {
+      // Signed out only when the panel says so: a restart or a lost connection keeps the open page.
+      if (e instanceof ApiError && e.status === 401) {
+        setMe(null)
+        realtime.stop()
+      }
       return null
     } finally {
       setLoading(false)

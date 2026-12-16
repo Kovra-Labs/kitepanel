@@ -34,7 +34,7 @@ function RequireAuth({ children }: { children: ReactNode }) {
   const { me, loading } = useAuth()
   const loc = useLocation()
   if (loading) return <Loading />
-  if (!me) return <Navigate to="/login" replace state={{ from: loc.pathname }} />
+  if (!me) return <Navigate to="/login" replace state={{ from: loc.pathname + loc.search }} />
   // "Require 2FA" policy: everything else stays locked until it is set up.
   if (me.must_setup_2fa && loc.pathname !== '/profile') return <Navigate to="/profile" replace />
   return children

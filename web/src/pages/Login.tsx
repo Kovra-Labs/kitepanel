@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { Navigate, useNavigate } from 'react-router'
+import { Navigate, useLocation, useNavigate } from 'react-router'
 import { RefreshCw, ShieldCheck } from 'lucide-react'
 import { api, ApiError, errorMessage } from '../lib/api'
 import { useAuth } from '../lib/auth'
@@ -14,6 +14,8 @@ export default function Login() {
   const { me, refresh } = useAuth()
   const { panelName, recaptchaSiteKey } = useBranding()
   const navigate = useNavigate()
+  // The page that asked for the sign-in, e.g. after the session ended.
+  const from = (useLocation().state as { from?: string } | null)?.from ?? '/'
   const { lang, setLang, t } = useI18n()
   const [step, setStep] = useState<'password' | 'mfa'>('password')
   const [username, setUsername] = useState('')
@@ -40,7 +42,7 @@ export default function Login() {
     if (recaptchaSiteKey) loadRecaptcha(recaptchaSiteKey).catch(() => {})
   }, [recaptchaSiteKey])
 
-  if (me) return <Navigate to="/" replace />
+  if (me) return <Navigate to={from} replace />
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
@@ -53,6 +55,8 @@ export default function Login() {
         const r = await api.post<{ mfa: boolean }>('/auth/login', { username, password, captcha_id: captcha?.id ?? '', captcha: captchaCode, recaptcha })
         if (r.mfa) {
           setStep('mfa')
+          setCode('')
+          setUseRecovery(false)
           setPassword('')
           return
         }
@@ -60,7 +64,7 @@ export default function Login() {
         await api.post('/auth/2fa/verify', { code })
       }
       await refresh()
-      navigate('/', { replace: true })
+      navigate(from, { replace: true })
     } catch (err) {
       setError(errorMessage(err))
       if (step === 'password' && err instanceof ApiError && err.data?.captcha) await loadCaptcha()

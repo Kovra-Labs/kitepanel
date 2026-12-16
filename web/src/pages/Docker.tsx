@@ -216,14 +216,14 @@ function Compose() {
       cell: (p) => (
         <span className="flex items-center gap-2">
           <span className="font-medium">{p.name}</span>
-          {!p.managed && <Badge>external</Badge>}
+          {!p.managed && <Badge>{t('external')}</Badge>}
         </span>
       ),
     },
     {
       key: 'state',
       header: 'Containers',
-      cell: (p) => (p.containers ? <Badge tone={p.running === p.containers ? 'ok' : p.running ? 'warn' : 'neutral'}>{`${p.running}/${p.containers} running`}</Badge> : <span className="text-muted">{t('Not started')}</span>),
+      cell: (p) => (p.containers ? <Badge tone={p.running === p.containers ? 'ok' : p.running ? 'warn' : 'neutral'}>{t('{n}/{total} running', { n: p.running, total: p.containers })}</Badge> : <span className="text-muted">{t('Not started')}</span>),
     },
     { key: 'modified', header: 'Edited', cell: (p) => <span className="text-muted">{p.modified ? ago(p.modified) : '-'}</span> },
     {

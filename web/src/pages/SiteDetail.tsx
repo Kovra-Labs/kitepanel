@@ -660,8 +660,9 @@ export default function SiteDetail() {
   useRealtimeEvent(useCallback((e: RtEvent) => e.type === 'job.done' && (e.data as Job).site_id === id && (e.data as Job).action !== 'site.delete' && reload(), [id, reload]))
   usePollWhile(site.data?.status === 'pending', reload)
 
-  if (site.loading && !site.data) return <Loading />
-  if (site.error || !site.data) return <Alert>{site.error ?? t('Website not found')}</Alert>
+  // The data of the website opened before stays until the new one has loaded.
+  if (site.data?.id !== id && site.loading) return <Loading />
+  if (!site.data || site.data.id !== id) return <Alert>{site.error ?? t('Website not found')}</Alert>
   const s = site.data
   const url = `${s.ssl ? 'https' : 'http'}://${s.domain}`
   const tabs: { value: Tab; label: string }[] = [

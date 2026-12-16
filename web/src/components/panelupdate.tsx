@@ -131,7 +131,7 @@ function WhatsNew() {
             <div className="mb-2 flex items-baseline gap-2">
               <span className="font-semibold tabular-nums">v{r.version}</span>
               {r.date && <span className="text-xs text-subtle">{r.date}</span>}
-              {r.version === res.data?.current && <span className="rounded bg-primary-soft px-1.5 text-[11px] text-primary-text">installed</span>}
+              {r.version === res.data?.current && <span className="rounded bg-primary-soft px-1.5 text-[11px] text-primary-text">{t('Installed')}</span>}
             </div>
             {r.sections.map((sec) => (
               <div key={sec.title} className="mb-2">

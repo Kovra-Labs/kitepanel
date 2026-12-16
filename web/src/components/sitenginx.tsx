@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Eye, RotateCcw, Save } from 'lucide-react'
 import { api, errorMessage } from '../lib/api'
-import { useApi } from '../lib/hooks'
+import { useApi, useSavedForm } from '../lib/hooks'
 import { useT } from '../lib/i18n'
 import type { Job, Site } from '../lib/types'
 import { webServerName } from './siteform'
@@ -23,12 +23,11 @@ export function ConfigEditor({ site, onJob, web = false }: { site: Site; onJob: 
   useEffect(() => {
     if (site.status !== 'pending') reload()
   }, [site.status, reload])
-  useEffect(() => {
-    if (res.data) setText(res.data.config)
-  }, [res.data])
+  // A config that failed its test stays in the editor, to be corrected.
+  useSavedForm(res.data, (d) => setText(d.config))
 
   if (res.loading && !res.data) return <Loading />
-  if (res.error) return <Alert>{res.error}</Alert>
+  if (!res.data) return <Alert>{res.error ?? t('Could not load these settings')}</Alert>
   const title = web ? t('{name} configuration', { name }) : t('Nginx configuration')
   const value = text ?? ''
   const dirty = !!res.data && value !== res.data.config
@@ -121,16 +120,15 @@ export function ErrorPagesTab({ site, onJob, canEdit }: { site: Site; onJob: (id
   const [busy, setBusy] = useState(false)
   const [preview, setPreview] = useState(false)
 
-  useEffect(() => {
-    if (!res.data) return
-    setMode(res.data.mode)
-    setPages(res.data.pages)
-  }, [res.data])
+  const saved = useSavedForm(res.data, (d) => {
+    setMode(d.mode)
+    setPages(d.pages)
+  })
 
   const d = res.data
   const body = useMemo(() => pages[code] ?? d?.defaults[code] ?? '', [pages, code, d])
   if (res.loading && !d) return <Loading />
-  if (res.error || !d) return <Alert>{res.error ?? t('Could not load the error pages')}</Alert>
+  if (!d) return <Alert>{res.error ?? t('Could not load the error pages')}</Alert>
   const dirty = mode !== d.mode || JSON.stringify(pages) !== JSON.stringify(d.pages)
 
   const save = async () => {
@@ -139,6 +137,7 @@ export function ErrorPagesTab({ site, onJob, canEdit }: { site: Site; onJob: (id
       const custom = Object.fromEntries(Object.entries(pages).filter(([c, html]) => html.trim() && html !== d.defaults[c]))
       const r = await api.put<{ job: Job }>(`/sites/${site.id}/error-pages`, { mode, pages: mode === 'custom' ? custom : {} })
       onJob(r.job.id)
+      saved()
       res.reload()
     } catch (e) {
       toast('danger', errorMessage(e))

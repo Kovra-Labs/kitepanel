@@ -23,7 +23,7 @@ export default function TerminalPage() {
   const siteData = site.data
   const query = params.toString()
   const folder = siteId ? (siteData ? `/www/wwwroot/${siteData.domain}${sub ? '/' + sub.replace(/^\/+|\/+$/g, '') : ''}` : '…') : path || tt('home folder')
-  const shellUser = siteId && asSite ? `kp${siteId}` : 'root'
+  const shellUser = siteId && asSite ? 'site' : 'root'
 
   return (
     <>
@@ -55,7 +55,7 @@ export default function TerminalPage() {
               setParams(next, { replace: true })
             }}
             options={[
-              { value: 'site', label: t('Website user (kp{siteId})', { siteId }) },
+              { value: 'site', label: t('Website user ({user})', { user: siteData?.sys_user ?? '…' }) },
               { value: 'root', label: 'root' },
             ]}
           />

@@ -49,7 +49,7 @@ function AlertsTab() {
   const { can } = useAuth()
   const [status, setStatus] = useState<'firing' | ''>('firing')
   const [page, setPage] = useState(1)
-  const { data, reload, loading } = useApi<{ items: PanelAlert[]; total: number; per_page: number }>(`/alerts?status=${status}&page=${page}`)
+  const { data, reload, loading, error } = useApi<{ items: PanelAlert[]; total: number; per_page: number }>(`/alerts?status=${status}&page=${page}`)
   useLive(reload, { on: (e) => e.type === 'alert', every: 30_000 })
   useEffect(() => setPage(1), [status])
   const pages = data ? Math.max(1, Math.ceil(data.total / data.per_page)) : 1
@@ -62,6 +62,8 @@ function AlertsTab() {
       />
       {loading && !data ? (
         <Loading />
+      ) : error && !data ? (
+        <div className="p-5"><Alert>{error}</Alert></div>
       ) : !data?.items.length ? (
         <EmptyState icon={<CheckCircle2 />} title={status === 'firing' ? t('All clear') : t('No alerts yet')} description={t('Alerts appear here and go to your notification channels.')} />
       ) : (
@@ -220,7 +222,7 @@ function UptimeForm({ check, sites, onClose, onSaved }: { check: UptimeCheck | '
 function UptimeHistory({ check, onClose }: { check: UptimeCheck; onClose: () => void }) {
   const t = useT()
   const [hours, setHours] = useState<'24' | '168'>('24')
-  const { data } = useApi<UptimePoint[]>(`/uptime/${check.id}/history?hours=${hours}`)
+  const { data, error } = useApi<UptimePoint[]>(`/uptime/${check.id}/history?hours=${hours}`)
   const stats = useMemo(() => {
     const pts = data ?? []
     const up = pts.filter((p) => p.up).length
@@ -261,7 +263,7 @@ function UptimeHistory({ check, onClose }: { check: UptimeCheck; onClose: () => 
             ))}
           </div>
         ) : (
-          <p className="text-[13px] text-muted">{t('No results yet.')}</p>
+          <p className="text-[13px] text-muted">{error ?? t('No results yet.')}</p>
         )}
       </div>
     </Modal>
@@ -273,7 +275,7 @@ function UptimeTab() {
   const toast = useToast()
   const confirm = useConfirm()
   const { can } = useAuth()
-  const { data, reload, loading } = useApi<UptimeCheck[]>('/uptime')
+  const { data, reload, loading, error } = useApi<UptimeCheck[]>('/uptime')
   const sites = useApi<Site[]>('/sites')
   const [editing, setEditing] = useState<UptimeCheck | 'new' | null>(null)
   const [history, setHistory] = useState<UptimeCheck | null>(null)
@@ -377,7 +379,7 @@ function UptimeTab() {
         rowKey={(c) => c.id}
         loading={loading}
         onRowClick={(c) => setHistory(c)}
-        empty={sites.data && !sites.data.length ? t('Add a website first.') : t('No uptime checks yet.')}
+        empty={error && !data ? error : sites.data && !sites.data.length ? t('Add a website first.') : t('No uptime checks yet.')}
       />
       {editing && sites.data && (
         <UptimeForm
@@ -642,9 +644,9 @@ function ThresholdRow({ label, value, onChange, unit, max }: { label: string; va
 function RulesCard() {
   const t = useT()
   const toast = useToast()
-  const { data, setData } = useApi<AlertRules>('/alerts/rules')
+  const { data, setData, error } = useApi<AlertRules>('/alerts/rules')
   const [busy, setBusy] = useState(false)
-  if (!data) return <Card><Loading /></Card>
+  if (!data) return <Card className="p-5">{error ? <Alert>{error}</Alert> : <Loading />}</Card>
   const set = <K extends keyof AlertRules>(k: K, v: AlertRules[K]) => setData({ ...data, [k]: v })
   const num = (k: 'ssl_days' | 'login_failed' | 'waf_spike' | 'repeat', label: string, hint: string, max: number) => (
     <Field label={label} htmlFor={`r-${k}`} hint={hint}>
@@ -701,7 +703,7 @@ function NotificationsTab() {
   const t = useT()
   const toast = useToast()
   const confirm = useConfirm()
-  const { data, reload, loading } = useApi<NotifyChannel[]>('/notify/channels')
+  const { data, reload, loading, error } = useApi<NotifyChannel[]>('/notify/channels')
   const [editing, setEditing] = useState<NotifyChannel | ChannelKind | null>(null)
   const [testing, setTesting] = useState('')
   const test = useCallback(
@@ -741,6 +743,8 @@ function NotificationsTab() {
         />
         {loading && !data ? (
           <Loading />
+        ) : error && !data ? (
+          <div className="p-5"><Alert>{error}</Alert></div>
         ) : !data?.length ? (
           <EmptyState icon={<BellRing />} title={t('No channels yet')} description={t('Add email, Telegram or a webhook to hear about problems right away.')} />
         ) : (

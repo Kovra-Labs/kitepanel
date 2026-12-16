@@ -72,7 +72,7 @@ export function WorldMap({ counts, label = 'Blocked requests', overlay }: { coun
   const bounds = STEPS.map((_, i) => Math.round(10 ** ((Math.log10(max + 1) * (i + 1)) / STEPS.length) - 1))
   return (
     <figure className="relative m-0">
-      <svg viewBox={`0 0 ${map.w} ${map.h}`} className="block h-auto w-full" role="img" aria-label={t('{label} by country', { label })} onMouseLeave={() => setHover(null)}>
+      <svg viewBox={`0 0 ${map.w} ${map.h}`} className="block h-auto w-full" role="img" aria-label={t('{label} by country', { label: t(label) })} onMouseLeave={() => setHover(null)}>
         {Object.entries(map.countries).map(([cc, d]) => (
           <path
             key={cc}
@@ -98,7 +98,7 @@ export function WorldMap({ counts, label = 'Blocked requests', overlay }: { coun
             {flag(hover.cc)} {countryName(hover.cc)}
           </div>
           <div className="text-muted tabular-nums">
-            {(counts[hover.cc] ?? 0).toLocaleString()} {label.toLowerCase()}
+            {(counts[hover.cc] ?? 0).toLocaleString()} {t(label).toLowerCase()}
           </div>
         </div>
       )}
@@ -115,7 +115,7 @@ export function WorldMap({ counts, label = 'Blocked requests', overlay }: { coun
           ))}
       </figcaption>
       <table className="sr-only">
-        <caption>{label} {t('by country')}</caption>
+        <caption>{t('{label} by country', { label: t(label) })}</caption>
         <tbody>
           {Object.entries(counts)
             .sort((a, b) => b[1] - a[1])

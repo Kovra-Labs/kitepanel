@@ -1174,7 +1174,6 @@ const id: Record<string, string> = {
   'Website not found': 'Website tidak ditemukan',
   'Website settings': 'Pengaturan website',
   'Website type': 'Jenis website',
-  'Website user (kp{siteId})': 'User website (kp{siteId})',
   'Website: {domain}': 'Website: {domain}',
   'Websites and their logs': 'Website dan log-nya',
   'Wednesday': 'Rabu',
@@ -2209,6 +2208,24 @@ const id: Record<string, string> = {
   'Nginx passes visitors straight to your app, so there is no web server to choose. Apache and Caddy are for PHP and static websites.': 'Nginx meneruskan pengunjung langsung ke aplikasi Anda, jadi tidak ada web server yang perlu dipilih. Apache dan Caddy untuk website PHP dan statis.',
   'no SSH key found of a user who may log in: add a key before turning off passwords': 'tidak ada kunci SSH milik user yang boleh login: tambahkan kunci dulu sebelum mematikan password',
   'signature verification failed, nothing was installed: if this version uses a new signing key, run the installer from the README once': 'verifikasi tanda tangan gagal, tidak ada yang dipasang: jika versi ini memakai kunci tanda tangan baru, jalankan installer dari README satu kali',
+
+  // Found by the 0.28.1 page audit
+  '10 minutes': '10 menit',
+  '1 hour': '1 jam',
+  '1 day': '1 hari',
+  '1 week': '1 minggu',
+  'external': 'eksternal',
+  '{n}/{total} running': '{n}/{total} berjalan',
+  ', {n} sources unreachable': ', {n} sumber tidak bisa dijangkau',
+  'latest {v}': 'terbaru {v}',
+  'deleted': 'dihapus',
+  'paused': 'dijeda',
+  '{keep} newest': '{keep} terbaru',
+  'at {hh}': 'pukul {hh}',
+  'disabled': 'nonaktif',
+  'database': 'database',
+  'KitePanel {version} is running. Done.': 'KitePanel {version} sudah berjalan. Selesai.',
+  'Website user ({user})': 'User website ({user})',
 }
 
 export default id

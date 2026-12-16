@@ -27,7 +27,7 @@ export function useLive(reload: () => unknown, { on, every = 15_000, minGap = 20
     clearTimeout(timer.current)
     timer.current = undefined
     last.current = Date.now()
-    Promise.resolve(fn.current()).then(() => setUpdatedAt(Date.now()))
+    Promise.resolve(fn.current()).then((ok) => ok !== false && setUpdatedAt(Date.now()))
   }, [])
 
   useRealtimeEvent(

@@ -38,8 +38,8 @@ export function SSLBadge({ site }: { site: Site }) {
     )
   const days = site.ssl_expires_at ? Math.floor((site.ssl_expires_at - Date.now() / 1000) / 86400) : null
   return (
-    <span className={cx('inline-flex items-center gap-1 text-xs font-medium', days !== null && days < 14 ? 'text-warn-text' : 'text-ok-text')} title={site.ssl_expires_at ? t('Expires {date}', { date: dateTime(site.ssl_expires_at) }) : undefined}>
-      <Lock className="size-3.5" aria-hidden /> {days !== null ? t('{n} days left', { n: days }) : 'SSL'}
+    <span className={cx('inline-flex items-center gap-1 text-xs font-medium', days !== null && days < 14 ? (days < 0 ? 'text-danger-text' : 'text-warn-text') : 'text-ok-text')} title={site.ssl_expires_at ? t('Expires {date}', { date: dateTime(site.ssl_expires_at) }) : undefined}>
+      <Lock className="size-3.5" aria-hidden /> {days === null ? 'SSL' : days < 0 ? t('Expired') : t('{n} days left', { n: days })}
     </span>
   )
 }
@@ -80,6 +80,7 @@ function CreateSite({
   const taken = (existing.data?.databases ?? []).flatMap((d) => [d.name, d.username])
   const dbName = db.edited ? db.name : form.domain.trim() ? freeDbName(siteDbBase(form.domain.trim()), taken) : ''
   const dbTaken = taken.includes(dbName)
+  const ready = form.domain.trim() !== '' && (!db.on || (dbName.length >= 2 && !dbTaken))
   const submit = async () => {
     setBusy(true)
     setError('')
@@ -115,7 +116,7 @@ function CreateSite({
           <Button variant="secondary" onClick={onClose}>
             {t('Cancel')}
           </Button>
-          <Button loading={busy} disabled={!form.domain.trim() || (db.on && (dbName.length < 2 || dbTaken))} onClick={submit}>
+          <Button loading={busy} disabled={!ready} onClick={submit}>
             {t('Create website')}
           </Button>
         </>
@@ -124,7 +125,7 @@ function CreateSite({
       <form
         onSubmit={(e) => {
           e.preventDefault()
-          submit()
+          if (ready && !busy) submit()
         }}
         className="space-y-4"
       >
@@ -219,7 +220,7 @@ export default function Websites() {
   )
 
   if (sites.loading && !sites.data) return <Loading />
-  if (sites.error) return <Alert>{sites.error}</Alert>
+  if (sites.error && !sites.data) return <Alert>{sites.error}</Alert>
   const hasNginx = server.data?.apps?.some((a) => a.id === 'nginx')
   const create = can('sites.create')
 

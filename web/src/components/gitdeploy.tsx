@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useId, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useState } from 'react'
 import { GitBranch, History, KeyRound, Link2, Rocket, Save, ScrollText, Trash2 } from 'lucide-react'
 import { api, errorMessage } from '../lib/api'
-import { useApi } from '../lib/hooks'
+import { useApi, useSavedForm } from '../lib/hooks'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import { ago, dateTime } from '../lib/format'
 import { DataTable } from './datatable'
@@ -31,12 +31,12 @@ export function GitTab({ site, onJob, canEdit }: { site: Site; onJob: (id: strin
   const [busy, setBusy] = useState('')
   const id = useId()
 
-  useEffect(() => {
-    if (res.data) setF(res.data)
-  }, [res.data])
+  // Without the webhook state: a new or removed address keeps fields that are not saved yet.
+  const fields = useMemo(() => res.data && { repo: res.data.repo, branch: res.data.branch, dir: res.data.dir, command: res.data.command }, [res.data])
+  const reset = useSavedForm(fields, (d) => setF((x) => ({ ...(x ?? res.data!), ...d })))
 
   if (res.loading && !res.data) return <Loading />
-  if (res.error || !f || !res.data) return <Alert>{res.error ?? t('Could not load these settings')}</Alert>
+  if (!f || !res.data) return <Alert>{res.error ?? t('Could not load these settings')}</Alert>
   const saved = res.data
   const dirty = f.repo !== saved.repo || f.branch !== saved.branch || f.dir !== saved.dir || f.command !== saved.command
   const ssh = f.repo !== '' && !f.repo.startsWith('https://')
@@ -56,6 +56,7 @@ export function GitTab({ site, onJob, canEdit }: { site: Site; onJob: (id: strin
     act('save', async () => {
       await api.put(`/sites/${site.id}/git`, { repo: f.repo, branch: f.branch, dir: f.dir, command: f.command })
       toast('ok', t('Git settings saved'))
+      reset()
       res.reload()
     })
   const loadKey = () => act('key', async () => setKey((await api.get<{ key: string }>(`/sites/${site.id}/git/key`)).key))
@@ -234,7 +235,7 @@ function DeployHistory({ site }: { site: Site }) {
           )
         }
       />
-      {res.error ? (
+      {res.error && !res.data ? (
         <div className="p-5">
           <Alert>{res.error}</Alert>
         </div>

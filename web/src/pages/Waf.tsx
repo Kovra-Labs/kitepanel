@@ -539,7 +539,7 @@ function Sites({ data, run }: { data: WAFData; run: ReturnType<typeof useJob> })
 const toLines = (l: string[]) => l.join('\n')
 const fromLines = (s: string) => s.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean)
 
-function Lists({ data, run, reloadStats }: { data: WAFData; run: ReturnType<typeof useJob>; reloadStats: () => void }) {
+function Lists({ data, run }: { data: WAFData; run: ReturnType<typeof useJob> }) {
   const t = useT()
   const toast = useToast()
   const [black, setBlack] = useState(toLines(data.blacklist))
@@ -608,7 +608,6 @@ function Lists({ data, run, reloadStats }: { data: WAFData; run: ReturnType<type
                       toast('danger', errorMessage(e))
                     }
                     bans.reload()
-                    reloadStats()
                   }}
                 >
                   {t('Unban')}
@@ -696,7 +695,6 @@ export default function Waf() {
   const [params, setParams] = useSearchParams()
   const [hours, setHours] = useState('24')
   const data = useApi<WAFData>('/waf')
-  const [statsKey, setStatsKey] = useState(0)
   const run = useJob(data.reload)
   // Changes by another admin (or an IP blocked from another tab) show up here too.
   const reloadData = data.reload
@@ -749,7 +747,7 @@ export default function Waf() {
       {!data.data ? (
         data.loading && <Loading />
       ) : (
-        <div key={statsKey}>
+        <div>
           {active === 0 && ['overview', 'map', 'events'].includes(tab) && (
             <div className="mb-4">
               <Alert tone="info">
@@ -765,7 +763,7 @@ export default function Waf() {
           {tab === 'map' && <AttackMap hours={hours} setHours={setHours} block={block} />}
           {tab === 'events' && <Events hours={hours} setHours={setHours} block={block} />}
           {tab === 'sites' && <Sites data={data.data} run={run} />}
-          {tab === 'lists' && <Lists key={JSON.stringify([data.data.blacklist, data.data.whitelist, data.data.auto_ban])} data={data.data} run={run} reloadStats={() => setStatsKey((k) => k + 1)} />}
+          {tab === 'lists' && <Lists key={JSON.stringify([data.data.blacklist, data.data.whitelist, data.data.auto_ban])} data={data.data} run={run} />}
           {tab === 'region' && <Region key={data.data.countries.join()} data={data.data} run={run} />}
         </div>
       )}
