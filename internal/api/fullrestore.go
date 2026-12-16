@@ -150,6 +150,7 @@ func (s *Server) fullRestoreDone(ctx context.Context, data json.RawMessage) {
 					}
 				}
 			}
+			s.openEnv(site)
 			if _, err := s.queueJob(ctx, nil, &site.ID, spec.ActionSiteApply, "Set up restored website "+site.Domain, "", siteSpec(site)); err != nil {
 				_ = s.store.SetSiteStatus(ctx, site.ID, "error")
 			}

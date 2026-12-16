@@ -500,6 +500,11 @@ func (s *Server) runDueBackups(ctx context.Context, now time.Time) {
 				continue // agent offline: retry next minute
 			}
 			slog.Warn("scheduled backup failed", "kind", b.Kind, "target", b.TargetID, "err", err)
+			what := b.Kind
+			if what == "panel" {
+				what = "panel data"
+			}
+			s.noteBackupFailed(ctx, what, err.Error())
 		}
 		_ = s.store.SetBackupLastRun(ctx, b.ID, now.Unix())
 	}

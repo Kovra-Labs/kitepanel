@@ -52,7 +52,7 @@ func (s *Server) fileScope(ctx context.Context, siteID string) (spec.FSScope, st
 	if err != nil {
 		return spec.FSScope{}, "", false
 	}
-	return spec.FSScope{Root: spec.WebRoot + "/" + site.Domain, Owner: site.SysUser}, site.Domain, true
+	return spec.FSScope{Root: spec.WebRoot + "/" + site.Domain, Owner: site.SysUser, Flat: site.Flat}, site.Domain, true
 }
 
 func cleanPath(p string) string { return path.Clean("/" + p) }

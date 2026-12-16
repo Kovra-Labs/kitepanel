@@ -259,11 +259,15 @@ func (s *Server) fixDBGrants(ctx context.Context) {
 // queueDBDelete starts dropping a database and its user and marks the record as deleting.
 func (s *Server) queueDBDelete(ctx context.Context, actor *string, rec *store.Database) (*store.Job, error) {
 	d := spec.Database{Engine: rec.Engine, Name: rec.Name, User: rec.Username}
-	job, err := s.queueJob(ctx, actor, rec.SiteID, spec.ActionDBDelete, "Delete database "+rec.Name, rec.ID, d)
-	if err != nil {
+	// Marked first: the job may finish before this returns.
+	if err := s.store.SetDatabaseStatus(ctx, rec.ID, "deleting"); err != nil {
 		return nil, err
 	}
-	_ = s.store.SetDatabaseStatus(ctx, rec.ID, "deleting")
+	job, err := s.queueJob(ctx, actor, rec.SiteID, spec.ActionDBDelete, "Delete database "+rec.Name, rec.ID, d)
+	if err != nil {
+		_ = s.store.SetDatabaseStatus(context.WithoutCancel(ctx), rec.ID, rec.Status)
+		return nil, err
+	}
 	return job, nil
 }
 

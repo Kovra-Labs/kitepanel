@@ -323,7 +323,8 @@ type UptimePoint struct {
 }
 
 func (s *Store) UptimeHistory(ctx context.Context, id string, since int64) ([]UptimePoint, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT ts, up, code, ms FROM uptime_results WHERE check_id=? AND ts>=? ORDER BY ts LIMIT 5000`, id, since)
+	// Enough for the longest range (30 days) of a check every minute.
+	rows, err := s.DB.QueryContext(ctx, `SELECT ts, up, code, ms FROM uptime_results WHERE check_id=? AND ts>=? ORDER BY ts LIMIT 45000`, id, since)
 	if err != nil {
 		return nil, err
 	}

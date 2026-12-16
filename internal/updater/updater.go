@@ -234,7 +234,7 @@ func (u *Updater) verified(ctx context.Context, r *Release, progress func(pct in
 	}
 	sig, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(sigB64)))
 	if err != nil || !ed25519.Verify(pub, tarball, sig) {
-		return nil, errors.New("signature verification failed")
+		return nil, errors.New("signature verification failed, nothing was installed: if this version uses a new signing key, run the installer from the README once")
 	}
 	v, err := extract(tarball, "VERSION")
 	if err != nil {

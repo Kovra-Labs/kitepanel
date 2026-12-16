@@ -187,13 +187,18 @@ func (s *Server) deleteFTP(w http.ResponseWriter, r *http.Request) {
 		internalErr(w, r, err)
 		return
 	}
+	// Marked first: the job may finish before this request does.
+	if err := s.store.SetFTPStatus(r.Context(), a.ID, "deleting"); err != nil {
+		internalErr(w, r, err)
+		return
+	}
 	job, err := s.queueJob(r.Context(), actorID(r), &a.SiteID, spec.ActionFTP, "Delete FTP account "+a.Username, a.ID,
 		spec.FTPJob{Op: "delete", Account: ftpSpec(a), All: all})
 	if err != nil {
+		_ = s.store.SetFTPStatus(context.WithoutCancel(r.Context()), a.ID, a.Status)
 		jobErr(w, r, err)
 		return
 	}
-	_ = s.store.SetFTPStatus(r.Context(), a.ID, "deleting")
 	s.audit(r, "ftp.delete_requested", a.Username)
 	writeJSON(w, 202, job)
 }

@@ -108,6 +108,7 @@ func (s *Server) queueGitDeploy(r *http.Request, x *store.Site, userID *string) 
 	if g.Repo == "" {
 		return nil, 409, "set up Git deploy first"
 	}
+	s.openEnv(x) // a webhook loads the website without it
 	j := gitJob(x, g)
 	j.Runtimes = s.runtimesFor(x)
 	if err := j.Validate(); err != nil {
