@@ -179,7 +179,11 @@ func (e *Executor) AppControl(ctx context.Context, a spec.AppAction) error {
 	if a.Site.IsCompose() {
 		return e.ComposeControl(ctx, a.Site, a.Op)
 	}
-	if err := e.cmd(ctx, "systemctl", a.Op, appUnitName(a.Site.Domain)); err != nil {
+	unit := appUnitName(a.Site.Domain)
+	if a.Site.UsesWeb() {
+		unit = webUnitName(a.Site.Domain)
+	}
+	if err := e.cmd(ctx, "systemctl", a.Op, unit); err != nil {
 		return fmt.Errorf("systemctl %s failed: check the App log", a.Op)
 	}
 	return nil

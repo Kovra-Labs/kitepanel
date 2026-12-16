@@ -139,13 +139,18 @@ func (r *RPC) siteLog(ctx context.Context, req protocol.Request) (any, error) {
 	return map[string]string{"text": text}, nil
 }
 
-// siteVhost returns the nginx config file of a website as it is on disk.
+// siteVhost returns the config file of a website as it is on disk: nginx's, or with log "web"
+// its own web server's.
 func (r *RPC) siteVhost(_ context.Context, req protocol.Request) (any, error) {
 	d := spec.NormalizeDomain(req.Domain)
 	if !spec.ValidDomain(d) {
 		return nil, userErr("invalid request")
 	}
-	b, err := os.ReadFile(vhostPath(d))
+	path := vhostPath(d)
+	if req.Log == "web" {
+		path = webConfPath(d)
+	}
+	b, err := os.ReadFile(path)
 	if err != nil {
 		return map[string]string{"text": ""}, nil
 	}
@@ -164,7 +169,11 @@ func (r *RPC) appStatus(ctx context.Context, req protocol.Request) (any, error) 
 	if fileExists(composeConfPath(d)) {
 		return composeStatus(ctx, d), nil
 	}
-	out, _ := exec.CommandContext(ctx, "systemctl", "show", appUnitName(d),
+	unit := appUnitName(d)
+	if fileExists(webUnitPath(d)) {
+		unit = webUnitName(d)
+	}
+	out, _ := exec.CommandContext(ctx, "systemctl", "show", unit,
 		"--property=ActiveState,SubState,MainPID,ActiveEnterTimestampMonotonic,MemoryCurrent,NRestarts").Output()
 	st := map[string]any{}
 	for _, l := range strings.Split(string(out), "\n") {

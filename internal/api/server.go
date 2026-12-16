@@ -186,6 +186,8 @@ func (s *Server) Handler() http.Handler {
 	// nginx runs as root and opens the files a config names: only roles with a root shell edit it.
 	p("GET /api/sites/{id}/nginx", auth.PermTerminal, s.getNginx)
 	p("PUT /api/sites/{id}/nginx", auth.PermTerminal, s.putNginx)
+	p("GET /api/sites/{id}/web", auth.PermSitesManage, s.getWeb) // runs as the website's user, not as root
+	p("PUT /api/sites/{id}/web", auth.PermSitesManage, s.putWeb)
 	a("GET /api/sites/{id}/log", s.siteLog)
 	a("GET /api/sites/{id}/stats", s.siteStats)
 	a("GET /api/sites/traffic", s.sitesTraffic)

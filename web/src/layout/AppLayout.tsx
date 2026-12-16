@@ -29,7 +29,7 @@ function Sidebar({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: (
   const t = useT()
   const nav = useRef<HTMLElement>(null)
   // Each menu click loads the page anew: keep the open item in view in a long menu.
-  useEffect(() => nav.current?.querySelector('[aria-current=page]')?.scrollIntoView({ block: 'nearest' }), [])
+  useEffect(() => void nav.current?.querySelector('[aria-current=page]')?.scrollIntoView({ block: 'nearest' }), []) // void: newer browsers return a promise
   return (
     <div className="flex h-full flex-col">
       <div className={cx('flex h-16 items-center gap-2.5 border-b border-border', collapsed ? 'justify-center px-0' : 'px-5')}>

@@ -4,13 +4,16 @@ import { api, errorMessage } from '../lib/api'
 import { useApi } from '../lib/hooks'
 import { useT } from '../lib/i18n'
 import type { Job, Site } from '../lib/types'
+import { webServerName } from './siteform'
 import { Alert, Button, Card, CardHeader, CodeArea, ConfirmModal, Loading, Modal, Segmented, useToast } from './ui'
 
-/** The site's nginx config in an editor. Saving makes it the admin's own config. */
-export function NginxTab({ site, onJob }: { site: Site; onJob: (id: string) => void }) {
+/** The site's nginx config, or (web) that of its own web server, in an editor. Saving makes it the user's own. */
+export function ConfigEditor({ site, onJob, web = false }: { site: Site; onJob: (id: string) => void; web?: boolean }) {
   const t = useT()
+  const name = web ? webServerName(site.web_server) : 'Nginx'
+  const url = `/sites/${site.id}/${web ? 'web' : 'nginx'}`
   const toast = useToast()
-  const res = useApi<{ custom: boolean; config: string }>(`/sites/${site.id}/nginx`)
+  const res = useApi<{ custom: boolean; config: string }>(url)
   const [text, setText] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [reset, setReset] = useState(false)
@@ -26,15 +29,16 @@ export function NginxTab({ site, onJob }: { site: Site; onJob: (id: string) => v
 
   if (res.loading && !res.data) return <Loading />
   if (res.error) return <Alert>{res.error}</Alert>
+  const title = web ? t('{name} configuration', { name }) : t('Nginx configuration')
   const value = text ?? ''
   const dirty = !!res.data && value !== res.data.config
 
   const save = async (body: { config?: string; reset?: boolean }) => {
     setBusy(true)
     try {
-      const r = await api.put<{ job: Job }>(`/sites/${site.id}/nginx`, body)
+      const r = await api.put<{ job: Job }>(url, body)
       onJob(r.job.id)
-      toast('info', t('Testing the config with nginx -t…'))
+      toast('info', web ? t('Testing the config with {name}…', { name }) : t('Testing the config with nginx -t…'))
     } catch (e) {
       toast('danger', errorMessage(e))
     } finally {
@@ -45,8 +49,8 @@ export function NginxTab({ site, onJob }: { site: Site; onJob: (id: string) => v
   return (
     <Card>
       <CardHeader
-        title={t('Nginx configuration')}
-        description={t('The config file of this website only. It is tested with nginx -t before it is applied; if the test fails, the previous config stays.')}
+        title={title}
+        description={web ? t('The config of this website\'s own {name}. It is tested before it is applied; if the test or the start fails, the previous config stays.', { name }) : t('The config file of this website only. It is tested with nginx -t before it is applied; if the test fails, the previous config stays.')}
         actions={
           <div className="flex gap-2">
             {res.data?.custom && (
@@ -63,13 +67,13 @@ export function NginxTab({ site, onJob }: { site: Site; onJob: (id: string) => v
       <div className="space-y-3 p-5">
         {res.data?.custom ? (
           <Alert tone="warn">
-            {t('This website uses your own config. Changes in Settings and SSL (domains, document root, PHP version, HTTPS, error pages) no longer reach nginx until you switch back to the generated config.')}
+            {web ? t('This website uses your own config. Changes to the document root or PHP version do not reach {name} until you switch back to the generated config. Keep the port and the X-KP-Token check.', { name }) : t('This website uses your own config. Changes in Settings and SSL (domains, document root, PHP version, HTTPS, error pages) no longer reach nginx until you switch back to the generated config.')}
           </Alert>
         ) : (
           <Alert tone="info">{t('This config is generated from the website settings. Once you save your own, the panel stops rewriting it.')}</Alert>
         )}
         {site.status === 'pending' && <Alert tone="info">{t('A change is being applied…')}</Alert>}
-        <CodeArea language="nginx" value={value} onChange={setText} onSave={() => dirty && site.status !== 'pending' && save({ config: value })} className="h-[60vh] min-h-80" aria-label={t('Nginx configuration')} />
+        <CodeArea language={web && site.web_server === 'apache' ? 'xml' : 'nginx'} value={value} onChange={setText} onSave={() => dirty && site.status !== 'pending' && save({ config: value })} className="h-[60vh] min-h-80" aria-label={title} />
       </div>
       <ConfirmModal
         open={reset}

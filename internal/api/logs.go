@@ -295,7 +295,7 @@ func (s *Server) logSiteList(w http.ResponseWriter, r *http.Request) {
 	out := []map[string]any{}
 	for _, x := range sites {
 		logs := []string{"access", "error", "waf"}
-		if spec.RuntimeApp[x.Type] != "" {
+		if spec.RuntimeApp[x.Type] != "" || spec.WebServers[x.WebServer] != "" {
 			logs = append(logs, "app")
 		}
 		out = append(out, map[string]any{"id": x.ID, "domain": x.Domain, "logs": logs})

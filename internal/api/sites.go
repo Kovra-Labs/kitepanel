@@ -116,13 +116,15 @@ type siteInput struct {
 	DocRoot        string            `json:"doc_root"`
 	StarterPage    bool              `json:"starter_page"`
 	DockerAccess   *bool             `json:"docker_access"`
+	WebServer      string            `json:"web_server"` // "" keeps the current one
 }
 
 func siteSpec(x *store.Site) spec.Site {
 	return spec.Site{ID: x.ID, Domain: x.Domain, Aliases: x.Aliases, Type: x.Type, Preset: x.Preset, PHPVersion: x.PHPVersion,
 		ProxyURL: x.ProxyURL, SSL: x.SSL, ForceHTTPS: x.ForceHTTPS, Enabled: x.Enabled, UploadMB: x.UploadMB,
 		RuntimeVersion: x.RuntimeVersion, AppPort: x.AppPort, AppCommand: x.AppCommand, AppBuild: x.AppBuild, Env: x.Env, Wildcard: x.Wildcard, User: x.SysUser,
-		ErrorPages: x.ErrorPages, ErrorHTML: x.ErrorHTML, DocRoot: x.DocRoot, NginxConf: x.NginxConf, Flat: x.Flat, DockerAccess: x.DockerAccess, Extras: siteExtras(x)}
+		ErrorPages: x.ErrorPages, ErrorHTML: x.ErrorHTML, DocRoot: x.DocRoot, NginxConf: x.NginxConf, Flat: x.Flat, DockerAccess: x.DockerAccess, Extras: siteExtras(x),
+		WebServer: x.WebServer, WebPort: x.WebPort, WebConf: x.WebConf}
 }
 
 // App environment variables may hold secrets, so they are encrypted at rest.
@@ -153,12 +155,20 @@ func (s *Server) checkSite(ctx context.Context, x *store.Site) (int, error) {
 	if sp.ID == "" {
 		sp.ID, sp.User = store.NewID(), "kp0" // not assigned yet; only for validation
 	}
+	if sp.UsesWeb() && sp.WebPort == 0 {
+		p, err := s.pickWebPort(ctx, x.ID)
+		if err != nil {
+			return 500, err
+		}
+		sp.WebPort = p
+	}
 	if err := sp.Validate(); err != nil {
 		return 422, err
 	}
 	x.Domain, x.Aliases, x.Preset, x.PHPVersion, x.ProxyURL, x.ForceHTTPS = sp.Domain, sp.Aliases, sp.Preset, sp.PHPVersion, sp.ProxyURL, sp.ForceHTTPS
 	x.RuntimeVersion, x.AppPort, x.AppCommand, x.AppBuild, x.Env = sp.RuntimeVersion, sp.AppPort, sp.AppCommand, sp.AppBuild, sp.Env
 	x.DocRoot = sp.DocRoot
+	x.WebServer, x.WebPort, x.WebConf = sp.WebServer, sp.WebPort, sp.WebConf
 	if len(x.Note) > 500 {
 		return 422, errors.New("note is too long")
 	}
@@ -168,6 +178,9 @@ func (s *Server) checkSite(ctx context.Context, x *store.Site) (int, error) {
 	}
 	if !hasApp(sv, "nginx", "") {
 		return 409, errors.New("websites need Nginx: install it from the App Store first")
+	}
+	if sp.UsesWeb() && !hasApp(sv, x.WebServer, "") {
+		return 409, errors.New(spec.WebServers[x.WebServer] + " is not installed: install it from the App Store first")
 	}
 	if x.Type == "php" && !hasApp(sv, "php", x.PHPVersion) {
 		return 409, errors.New("PHP " + x.PHPVersion + " is not installed: install it from the App Store first")
@@ -267,7 +280,8 @@ func (s *Server) createSite(w http.ResponseWriter, r *http.Request) {
 	}
 	x := &store.Site{Domain: in.Domain, Aliases: in.Aliases, Type: in.Type, Preset: in.Preset, PHPVersion: in.PHPVersion, ProxyURL: in.ProxyURL,
 		RuntimeVersion: in.RuntimeVersion, AppPort: in.AppPort, AppCommand: in.AppCommand, AppBuild: in.AppBuild, Env: in.Env,
-		Enabled: true, UploadMB: in.UploadMB, Note: strings.TrimSpace(in.Note), DocRoot: in.DocRoot, Flat: true}
+		Enabled: true, UploadMB: in.UploadMB, Note: strings.TrimSpace(in.Note), DocRoot: in.DocRoot, Flat: true,
+		WebServer: in.WebServer}
 	if x.Type == "compose" {
 		writeErr(w, 422, errComposeGone)
 		return
@@ -337,6 +351,13 @@ func (s *Server) updateSite(w http.ResponseWriter, r *http.Request) {
 	x.RuntimeVersion, x.AppPort, x.AppCommand, x.AppBuild, x.Env = in.RuntimeVersion, in.AppPort, in.AppCommand, in.AppBuild, in.Env
 	if in.DocRoot != "" {
 		x.DocRoot = in.DocRoot
+	}
+	if !spec.CanChooseWeb(in.Type) {
+		in.WebServer = spec.WebNginx
+	}
+	if err := setWebServer(x, in.WebServer); err != nil {
+		jobErr(w, r, err)
+		return
 	}
 	// Docker access is root access: only those trusted with Docker change it.
 	dockerChanged := false
@@ -549,7 +570,7 @@ func (s *Server) appStatus(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !siteSpecIsApp(x) {
+	if !siteSpecIsApp(x) && spec.WebServers[x.WebServer] == "" {
 		writeErr(w, 404, "this website does not run an app")
 		return
 	}
@@ -596,6 +617,8 @@ func (s *Server) appControl(w http.ResponseWriter, r *http.Request) {
 	title := map[string]string{"start": "Start", "stop": "Stop", "restart": "Restart"}[in.Op] + " app " + x.Domain
 	if a.Site.IsCompose() {
 		title = map[string]string{"start": "Build & start", "stop": "Stop", "restart": "Restart"}[in.Op] + " containers of " + x.Domain
+	} else if a.Site.UsesWeb() {
+		title = map[string]string{"start": "Start", "stop": "Stop", "restart": "Restart"}[in.Op] + " " + spec.WebServers[x.WebServer] + " of " + x.Domain
 	}
 	job, err := s.queueJob(r.Context(), actorID(r), &x.ID, spec.ActionSiteApp, title, "", a)
 	if err != nil {

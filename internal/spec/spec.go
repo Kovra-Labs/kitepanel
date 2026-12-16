@@ -112,6 +112,11 @@ type Site struct {
 	DocRoot string `json:"doc_root,omitempty"`
 	// NginxConf replaces the generated nginx config when set (edited by an admin).
 	NginxConf string `json:"nginx_conf,omitempty"`
+	// WebServer answers behind nginx (nginx: none) on 127.0.0.1:WebPort; WebConf replaces its
+	// generated config when set.
+	WebServer string `json:"web_server,omitempty"`
+	WebPort   int    `json:"web_port,omitempty"`
+	WebConf   string `json:"web_conf,omitempty"`
 	// Flat websites keep their files in the website folder itself (no public/, app/, logs/,
 	// tmp/); the panel's data lives in the hidden .kp folder.
 	Flat bool `json:"flat,omitempty"`
@@ -209,6 +214,7 @@ func (s *Site) Normalize() {
 			s.ProxyURL = ""
 		}
 	}
+	s.normalizeWeb()
 	if !s.SSL {
 		s.ForceHTTPS = false
 	}
@@ -248,6 +254,9 @@ func (s *Site) Validate() error {
 	}
 	if len(s.NginxConf) > MaxNginxConf || !utf8.ValidString(s.NginxConf) || strings.ContainsRune(s.NginxConf, 0) {
 		return errors.New("the nginx config must be UTF-8 text of at most 64 KB")
+	}
+	if err := s.validateWeb(); err != nil {
+		return err
 	}
 	if !ValidSysUser(s.User) {
 		return errors.New("invalid website user")
@@ -412,7 +421,7 @@ func (a *AppAction) Validate() error {
 	if err := a.Site.Validate(); err != nil {
 		return err
 	}
-	if !a.Site.IsApp() && !a.Site.IsCompose() {
+	if !a.Site.IsApp() && !a.Site.IsCompose() && !a.Site.UsesWeb() {
 		return errors.New("this website does not run an app")
 	}
 	return nil

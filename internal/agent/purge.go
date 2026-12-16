@@ -421,8 +421,9 @@ func (e *Executor) stopOrphans(ctx context.Context, app *catalog.App, version st
 		return
 	}
 	units := stopUnits(app, version)
-	for _, id := range app.Conflicts {
-		if c := catalog.Default.App(id); c != nil {
+	for _, c := range catalog.Default.Apps {
+		// Nginx needs ports 80 and 443, which a web server of an older version held itself.
+		if slices.Contains(app.Conflicts, c.ID) || app.ID == "nginx" && c.PerSite {
 			units = append(units, stopUnits(c, c.Versions[0])...)
 		}
 	}

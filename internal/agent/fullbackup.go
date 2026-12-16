@@ -39,7 +39,8 @@ var fullConfigGlobs = []string{
 	"/etc/php/*/fpm/pool.d/kp-*.conf",
 	"/etc/letsencrypt",
 	"/etc/cron.d/kitepanel", "/etc/logrotate.d/kitepanel",
-	"/etc/systemd/system/kp-app-*.service", "/etc/systemd/system/kp-pgadmin.service",
+	"/etc/systemd/system/kp-app-*.service", "/etc/systemd/system/kp-web-*.service", "/etc/systemd/system/kp-pgadmin.service",
+	webConfRoot, webKeyFile,
 	"/etc/kitepanel/apps", "/etc/kitepanel/tools",
 	"/etc/ssh/sshd_config.d/00-kitepanel.conf", "/etc/ssh/sshd_config.d/zz-kitepanel-sftp.conf",
 	"/etc/fail2ban/jail.d/kitepanel.local",
@@ -661,7 +662,11 @@ func (e *Executor) restoreConfigs(ctx context.Context, r io.Reader) error {
 		e.Log(fmt.Sprintf("would restore %d config entries", n))
 		return nil
 	}
-	return e.cmd(ctx, "tar", "--extract", "--gzip", "--file", tmp.Name(), "-C", "/")
+	args := []string{"--extract", "--gzip", "--file", tmp.Name(), "-C", "/"}
+	if fileExists(webKeyFile) { // websites that are already here use it
+		args = append(args, "--exclude="+strings.TrimPrefix(webKeyFile, "/"))
+	}
+	return e.cmd(ctx, "tar", args...)
 }
 
 // reloadAfterRestore tests and reloads what the restored configs affect.
@@ -694,7 +699,8 @@ func (e *Executor) reloadAfterRestore(ctx context.Context, warnings *[]string) {
 		_ = e.cmd(ctx, "fail2ban-client", "reload")
 	}
 	units, _ := filepath.Glob("/etc/systemd/system/kp-app-*.service")
-	for _, u := range units {
+	webs, _ := filepath.Glob(webUnitPath("*"))
+	for _, u := range append(units, webs...) {
 		_ = e.cmd(ctx, "systemctl", "enable", "--now", filepath.Base(u))
 	}
 }

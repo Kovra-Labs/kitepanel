@@ -176,6 +176,15 @@ func (s *Server) queueAppJob(ctx context.Context, sv *store.Server, userID *stri
 		if !installed(app.ID, in.Version) {
 			return nil, 409, errors.New(app.Name + " " + in.Version + " is not installed")
 		}
+		if action == catalog.ActionRemove && app.PerSite {
+			used, err := s.sitesUsingWeb(ctx, app.ID)
+			if err != nil {
+				return nil, 500, errors.New("internal error")
+			}
+			if len(used) > 0 {
+				return nil, 409, errors.New("websites still use " + app.Name + ": " + strings.Join(used, ", ") + ". Choose another web server for them first")
+			}
+		}
 	}
 	if !s.hub.Online(sv.ID) {
 		return nil, 409, hub.ErrOffline
@@ -354,6 +363,10 @@ func (s *Server) appService(w http.ResponseWriter, r *http.Request) {
 	}
 	if app.Service == "" {
 		writeErr(w, 422, "this app has no service")
+		return
+	}
+	if app.PerSite && in.Op == "start" {
+		writeErr(w, 422, app.Name+" runs per website: choose it in a website's settings")
 		return
 	}
 	job, err := s.queueJob(r.Context(), actorID(r), nil, spec.ActionService, strings.ToUpper(in.Op[:1])+in.Op[1:]+" "+app.Name+" "+in.Version, "", in)

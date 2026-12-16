@@ -33,6 +33,10 @@ func preflight(ctx context.Context, app *catalog.App) error {
 		}
 	}
 	if app.ID == "nginx" {
+		if name := standaloneWeb(ctx); name != "" {
+			return fmt.Errorf("%s is running on its own and holds ports 80 and 443: stop it in the App Store first. "+
+				"Websites can then choose it as their web server behind Nginx", name)
+		}
 		return checkNginx()
 	}
 	if app.ID != "mariadb" && app.ID != "mysql" {

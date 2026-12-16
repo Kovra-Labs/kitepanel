@@ -18,6 +18,8 @@ type SitePaths struct {
 	Errors  string // error pages served for this site ("" = nginx's own)
 	Data    string // holds logs/ and tmp/: the website folder, or /www/sitedata/<domain> when flat
 	Flat    bool
+	// WebToken lets nginx into the website's own web server ("" when it has none).
+	WebToken string
 }
 
 func DefaultSitePaths(domain string) SitePaths {
@@ -36,6 +38,9 @@ func DefaultSitePaths(domain string) SitePaths {
 func SitePathsFor(s spec.Site) SitePaths {
 	p := DefaultSitePaths(s.Domain)
 	p.Data, p.Flat = spec.SiteDataDir(s.Domain, s.Flat), s.Flat
+	if s.UsesWeb() {
+		p.WebToken = webToken(s.Domain)
+	}
 	return p
 }
 
@@ -112,6 +117,15 @@ func siteBody(b *strings.Builder, s spec.Site, p SitePaths, acme string) {
 	}
 	redirects(b, s)
 	b.WriteString("    location ~ /\\.(?!well-known) {\n        deny all;\n    }\n")
+	if s.UsesWeb() || s.Type != "static" && s.Type != "php" {
+		// nginx ends the address at "#" but passes all of it on, so "/a#/../admin/" would
+		// reach /admin/ past its password. Browsers never send a "#".
+		b.WriteString("    if ($request_uri ~ \"#\") {\n        return 400;\n    }\n")
+	}
+	if s.UsesWeb() {
+		webProxy(b, s, p, pages)
+		return
+	}
 	switch s.Type {
 	case "proxy", "node", "python", "go", "compose":
 		fmt.Fprintf(b, `    location / {
@@ -162,11 +176,15 @@ func extraBasedir(p SitePaths) string {
 // RenderFPMPool builds an isolated PHP-FPM pool running as the site's own Linux user.
 func RenderFPMPool(s spec.Site, p SitePaths, nginxUser string) string {
 	user := s.User
+	owner := nginxUser
+	if s.UsesWeb() {
+		owner = user // its web server runs as the website's user; nginx keeps access as the group
+	}
 	return iniHeader + fmt.Sprintf(`[kp-%[1]s]
 user = %[2]s
 group = %[2]s
 listen = %[3]s
-listen.owner = %[4]s
+listen.owner = %[10]s
 listen.group = %[4]s
 listen.mode = 0660
 pm = ondemand
@@ -182,7 +200,7 @@ php_admin_value[upload_max_filesize] = %[6]dM
 php_admin_value[post_max_size] = %[6]dM
 php_admin_value[error_log] = %[7]s/logs/php-error.log
 php_admin_flag[log_errors] = on
-`, s.Domain, user, p.FPMSock, nginxUser, p.Base, s.UploadMB, p.Data, extraBasedir(p), phpMaxChildren(s)) + phpOverrides(s)
+`, s.Domain, user, p.FPMSock, nginxUser, p.Base, s.UploadMB, p.Data, extraBasedir(p), phpMaxChildren(s), owner) + phpOverrides(s)
 }
 
 // PlaceholderPage is the page a new app website's sample app serves.
