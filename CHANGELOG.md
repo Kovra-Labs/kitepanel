@@ -9,6 +9,23 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [0.29.0] - 2026-12-16
+
+### Added
+- **Choose a web server per website**: PHP and static websites can run on Nginx, **Apache** (with `.htaccess`) or **Caddy**, chosen like a PHP version when adding a website or later in its settings. Nginx, Apache and Caddy can now be installed side by side.
+- Each website that chooses Apache or Caddy runs its own process of it, as the website's Linux user, with its own config. A new tab shows its status and output, restarts it, and edits its config: a change is tested first, and the previous config comes back when the test or the start fails. Nginx stays in front for SSL, the WAF, passwords, redirects, statistics and logs.
+
+### Changed
+- Apache and Caddy from the App Store need Nginx and no longer run as a server of their own on ports 80 and 443. **If you run Apache or Caddy without Nginx**, it keeps running after the update. To use it for websites here, press Stop for it in the App Store (it then stays off, also after a reboot) and install Nginx. Their config files are no longer edited in the App Store but per website.
+- Apache or Caddy cannot be removed while a website uses it.
+- OpenLiteSpeed is unchanged: it still replaces the other web servers and cannot be chosen per website.
+
+### Security
+- **Password-protected folders of app and proxy websites could be opened with a `#` in the address** (`/a#/../admin/`), when the app cleans up such paths itself. Nginx now refuses these requests. Run Repair once, or save the website, to apply it to existing websites.
+
+### Fixed
+- Leaving a page could fail with a script error in recent versions of Chrome.
+
 ## [0.28.0] - 2026-12-15
 
 ### Security

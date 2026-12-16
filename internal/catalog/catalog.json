@@ -34,7 +34,7 @@
       "id": "nginx",
       "name": "Nginx",
       "category": "webserver",
-      "description": "High-performance web server and reverse proxy.",
+      "description": "High-performance web server and reverse proxy. Serves every website; others run behind it.",
       "homepage": "https://nginx.org",
       "source": "nginx.org official APT repository",
       "upstream": {
@@ -46,9 +46,7 @@
         "stable"
       ],
       "conflicts": [
-        "apache",
-        "openlitespeed",
-        "caddy"
+        "openlitespeed"
       ],
       "service": "nginx",
       "detect": {
@@ -175,7 +173,7 @@
       "id": "apache",
       "name": "Apache HTTP Server",
       "category": "webserver",
-      "description": "Apache 2.4 with event MPM and PHP-FPM support.",
+      "description": "Apache 2.4 with .htaccess support. Websites that choose it run it behind Nginx, each with its own config.",
       "homepage": "https://httpd.apache.org",
       "source": "Ondřej Surý repository (sury.org / Launchpad PPA)",
       "upstream": {
@@ -186,11 +184,13 @@
         "2.4"
       ],
       "conflicts": [
-        "nginx",
-        "openlitespeed",
-        "caddy"
+        "openlitespeed"
+      ],
+      "requires": [
+        "nginx"
       ],
       "service": "apache2",
+      "per_site": true,
       "detect": {
         "dpkg": "apache2"
       },
@@ -236,7 +236,7 @@
         {
           "op": "service",
           "name": "apache2",
-          "action": "enable"
+          "action": "disable"
         }
       ],
       "update": [
@@ -245,11 +245,6 @@
           "packages": [
             "apache2"
           ]
-        },
-        {
-          "op": "service",
-          "name": "apache2",
-          "action": "reload"
         }
       ],
       "remove": [
@@ -265,26 +260,6 @@
         "/var/lib/apache2",
         "/var/cache/apache2",
         "/var/log/apache2"
-      ],
-      "files": [
-        {
-          "path": "/etc/apache2/apache2.conf",
-          "label": "apache2.conf",
-          "test": [
-            "apache2ctl",
-            "-t"
-          ],
-          "apply": "reload"
-        },
-        {
-          "path": "/etc/apache2/ports.conf",
-          "label": "ports.conf",
-          "test": [
-            "apache2ctl",
-            "-t"
-          ],
-          "apply": "reload"
-        }
       ]
     },
     {
@@ -365,7 +340,7 @@
       "id": "caddy",
       "name": "Caddy",
       "category": "webserver",
-      "description": "Web server with automatic HTTPS.",
+      "description": "Modern web server with a simple config. Websites that choose it run it behind Nginx, each with its own config.",
       "homepage": "https://caddyserver.com",
       "source": "Caddy official APT repository (Cloudsmith)",
       "upstream": {
@@ -376,11 +351,13 @@
         "2"
       ],
       "conflicts": [
-        "nginx",
-        "apache",
         "openlitespeed"
       ],
+      "requires": [
+        "nginx"
+      ],
       "service": "caddy",
+      "per_site": true,
       "detect": {
         "dpkg": "caddy"
       },
@@ -404,7 +381,7 @@
         {
           "op": "service",
           "name": "caddy",
-          "action": "enable"
+          "action": "disable"
         }
       ],
       "update": [
@@ -413,11 +390,6 @@
           "packages": [
             "caddy"
           ]
-        },
-        {
-          "op": "service",
-          "name": "caddy",
-          "action": "reload"
         }
       ],
       "remove": [
@@ -432,21 +404,6 @@
         "/etc/caddy",
         "/var/lib/caddy",
         "/var/log/caddy"
-      ],
-      "files": [
-        {
-          "path": "/etc/caddy/Caddyfile",
-          "label": "Caddyfile",
-          "test": [
-            "caddy",
-            "validate",
-            "--config",
-            "/etc/caddy/Caddyfile",
-            "--adapter",
-            "caddyfile"
-          ],
-          "apply": "reload"
-        }
       ]
     },
     {

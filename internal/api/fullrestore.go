@@ -142,6 +142,14 @@ func (s *Server) fullRestoreDone(ctx context.Context, data json.RawMessage) {
 			continue // the domain now belongs to another website
 		}
 		if err == nil {
+			if site.WebPort > 0 { // a website made since may have the port
+				if d, err := s.store.PortTaken(ctx, site.WebPort, site.ID); err == nil && d != "" {
+					if p, err := s.pickWebPort(ctx, site.ID); err == nil {
+						site.WebPort = p
+						_ = s.store.UpdateSite(ctx, site)
+					}
+				}
+			}
 			if _, err := s.queueJob(ctx, nil, &site.ID, spec.ActionSiteApply, "Set up restored website "+site.Domain, "", siteSpec(site)); err != nil {
 				_ = s.store.SetSiteStatus(ctx, site.ID, "error")
 			}

@@ -95,6 +95,8 @@ export interface CatalogApp {
   source: string
   versions: string[]
   multi?: boolean
+  /** Websites run their own instance of it; it has no service of its own. */
+  per_site?: boolean
   conflicts?: string[]
   requires?: string[]
   service?: string
@@ -170,6 +172,8 @@ export type Settings = Record<string, string>
 
 export type SiteType = 'php' | 'static' | 'proxy' | 'node' | 'python' | 'go' | 'compose'
 
+export type WebServerID = 'nginx' | 'apache' | 'caddy'
+
 export interface Site {
   id: string
   domain: string
@@ -198,6 +202,10 @@ export interface Site {
   /** Files live in the website folder itself; the panel's data is in .kp/. */
   flat?: boolean
   docker_access?: boolean
+  /** nginx itself, or a web server of its own behind it on 127.0.0.1:web_port. */
+  web_server: WebServerID
+  web_port?: number
+  web_custom?: boolean
   created_at: number
 }
 

@@ -70,7 +70,8 @@ type App struct {
 	Conflicts   []string  `json:"conflicts,omitempty"`
 	Requires    []string  `json:"requires,omitempty"`
 	Service     string    `json:"service,omitempty"`
-	Port        int       `json:"port,omitempty"` // default TCP port; another free one is picked at install if taken
+	PerSite     bool      `json:"per_site,omitempty"` // each website runs its own process; the package's service stays off
+	Port        int       `json:"port,omitempty"`     // default TCP port; another free one is picked at install if taken
 	Options     []Option  `json:"options,omitempty"`
 	Config      *Config   `json:"config,omitempty"`
 	Files       []File    `json:"files,omitempty"`

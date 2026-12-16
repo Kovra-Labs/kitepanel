@@ -80,7 +80,7 @@
 - **One-click WordPress / Laravel**: website, database, download, `wp-config.php`/`.env` and SSL in one step
 - **Clone / staging website**: copy a website and its database to a subdomain
 
-## Next - v0.28
+## Next
 - **Disk usage per website**, with an optional quota and alert
 - **SFTP as an off-site backup target** (next to S3-compatible storage)
 - **phpMyAdmin single sign-on** from the panel
@@ -88,4 +88,4 @@
 
 ## Later
 - WAF request body inspection (optional Coraza/ModSecurity); heavy and prone to false blocks, so off by default
-- Apache / OpenLiteSpeed / Caddy as website backends (low priority: websites run on Nginx)
+- OpenLiteSpeed as a web server per website (Apache and Caddy: done in v0.29)

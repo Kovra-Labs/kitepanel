@@ -12,7 +12,7 @@ import { dateTime } from '../lib/format'
 import type { Database, Job, Server, Site } from '../lib/types'
 import { dbEngines, freeDbName, siteDbBase } from '../lib/dbname'
 import { Credentials } from '../components/dbcredentials'
-import { emptySiteForm, formToBody, isAppType, runtimeInfo, SiteFields, type SiteFormValue } from '../components/siteform'
+import { canChooseWeb, emptySiteForm, formToBody, isAppType, runtimeInfo, SiteFields, type SiteFormValue, webServerName } from '../components/siteform'
 import { JobProgress } from '../components/jobs'
 import { DeleteSiteModal } from '../components/sitedelete'
 import { Sparkline } from '../components/charts'
@@ -45,11 +45,12 @@ export function SSLBadge({ site }: { site: Site }) {
 }
 
 export function siteTypeLabel(s: Site) {
-  if (s.type === 'php') return `PHP ${s.php_version}${s.preset !== 'default' ? ` · ${s.preset === 'laravel' ? 'Laravel' : 'WordPress'}` : ''}`
+  const web = canChooseWeb(s.type) && s.web_server && s.web_server !== 'nginx' ? ` · ${webServerName(s.web_server)}` : ''
+  if (s.type === 'php') return `PHP ${s.php_version}${s.preset !== 'default' ? ` · ${s.preset === 'laravel' ? 'Laravel' : 'WordPress'}` : ''}${web}`
   if (s.type === 'proxy') return `Proxy → ${s.proxy_url.replace('http://', '')}`
   if (s.type === 'node' || s.type === 'python' || s.type === 'go') return `${runtimeInfo[s.type].name} ${s.runtime_version} · :${s.app_port}`
   if (s.type === 'compose') return `Docker Compose · :${s.app_port}`
-  return tt('Static')
+  return tt('Static') + web
 }
 
 type NewDb = { db: Database; password: string; port?: number }

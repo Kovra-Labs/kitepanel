@@ -1425,14 +1425,16 @@ const id: Record<string, string> = {
   'Volume': 'Volume',
   // App Store catalog
   'Advanced open-source relational database.': 'Database relasional open-source yang canggih.',
-  'Apache 2.4 with event MPM and PHP-FPM support.': 'Apache 2.4 dengan event MPM dan dukungan PHP-FPM.',
+  'Apache 2.4 with .htaccess support. Websites that choose it run it behind Nginx, each with its own config.':
+    'Apache 2.4 dengan dukungan .htaccess. Website yang memilihnya menjalankannya di belakang Nginx, masing-masing dengan config sendiri.',
   'Bans IPs that show malicious signs such as brute-force logins.': 'Mem-ban IP yang menunjukkan tanda berbahaya seperti login brute-force.',
   'Container runtime with Buildx and Compose plugins.': 'Runtime container dengan plugin Buildx dan Compose.',
   'Dependency manager for PHP. Requires PHP CLI.': 'Manajer dependensi untuk PHP. Membutuhkan PHP CLI.',
   'Distributed memory object cache.': 'Cache objek memori terdistribusi.',
   'Event-driven web server with built-in LSCache and LSAPI.': 'Web server berbasis event dengan LSCache dan LSAPI bawaan.',
   'Go toolchain for building Go websites and services; installed per minor version from go.dev.': 'Toolchain Go untuk membangun website dan layanan Go; dipasang per versi minor dari go.dev.',
-  'High-performance web server and reverse proxy.': 'Web server dan reverse proxy berperforma tinggi.',
+  'High-performance web server and reverse proxy. Serves every website; others run behind it.':
+    'Web server dan reverse proxy berperforma tinggi. Melayani semua website; web server lain berjalan di belakangnya.',
   'In-memory key-value store for cache, sessions and queues.': 'Penyimpanan key-value di memori untuk cache, sesi, dan antrean.',
   'JavaScript runtime; installed per major version from nodejs.org with checksum verification.': 'Runtime JavaScript; dipasang per versi mayor dari nodejs.org dengan verifikasi checksum.',
   'Let\'s Encrypt client used by Websites → SSL to issue and auto-renew free certificates.': 'Klien Let\'s Encrypt yang dipakai Website → SSL untuk menerbitkan dan memperpanjang otomatis sertifikat gratis.',
@@ -1445,7 +1447,8 @@ const id: Record<string, string> = {
   'Uncomplicated Firewall front-end for nftables/iptables.': 'Front-end Uncomplicated Firewall untuk nftables/iptables.',
   'Web interface for MySQL/MariaDB, opened from Databases. Requires Nginx and PHP.': 'Antarmuka web untuk MySQL/MariaDB, dibuka dari Database. Membutuhkan Nginx dan PHP.',
   'Web interface for PostgreSQL, opened from Databases. Runs in its own Python environment behind Nginx.': 'Antarmuka web untuk PostgreSQL, dibuka dari Database. Berjalan di environment Python sendiri di belakang Nginx.',
-  'Web server with automatic HTTPS.': 'Web server dengan HTTPS otomatis.',
+  'Modern web server with a simple config. Websites that choose it run it behind Nginx, each with its own config.':
+    'Web server modern dengan config sederhana. Website yang memilihnya menjalankannya di belakang Nginx, masing-masing dengan config sendiri.',
   'Client body timeout (s)': 'Timeout body klien (dtk)',
   'Display errors': 'Tampilkan error',
   'Eviction policy': 'Kebijakan eviction',
@@ -2182,6 +2185,27 @@ const id: Record<string, string> = {
   'Google rejected the secret key': 'Google menolak secret key',
   'the reCAPTCHA test failed: check that this panel\'s domain is added to the site key, that it is a v3 key, and that the secret key belongs to it': 'tes reCAPTCHA gagal: pastikan domain panel ini sudah ditambahkan ke site key, key bertipe v3, dan secret key milik site key tersebut',
   'only an owner can change this': 'hanya pemilik yang bisa mengubah ini',
+
+  // Web server per website
+  'Fastest, least memory': 'Tercepat, paling hemat memori',
+  'Reads .htaccess files': 'Membaca file .htaccess',
+  'Short, simple config': 'Config singkat dan sederhana',
+  'Nginx serves this website directly.': 'Nginx langsung melayani website ini.',
+  '{name} runs for this website only, with its own config. Nginx stays in front for SSL, the firewall and logs.': '{name} berjalan khusus untuk website ini dengan config sendiri. Nginx tetap di depan untuk SSL, firewall, dan log.',
+  'Switching starts with a fresh config for the new web server.': 'Mengganti web server memulai dengan config baru.',
+  'Install {names} from the App Store to choose it here.': 'Pasang {names} dari App Store agar bisa dipilih di sini.',
+  'Testing the config with {name}…': 'Menguji config dengan {name}…',
+  '{name} configuration': 'Konfigurasi {name}',
+  'The config of this website\'s own {name}. It is tested before it is applied; if the test or the start fails, the previous config stays.': 'Config {name} khusus website ini. Config diuji sebelum diterapkan; jika uji atau start gagal, config sebelumnya tetap dipakai.',
+  'This website uses your own config. Changes to the document root or PHP version do not reach {name} until you switch back to the generated config. Keep the port and the X-KP-Token check.': 'Website ini memakai config buatan Anda. Perubahan document root atau versi PHP tidak sampai ke {name} sebelum kembali ke config otomatis. Pertahankan port dan pemeriksaan X-KP-Token.',
+  'Runs for this website only, on 127.0.0.1:{port} behind Nginx.': 'Berjalan khusus untuk website ini di 127.0.0.1:{port}, di belakang Nginx.',
+  '{name} output': 'Output {name}',
+  'Start-up messages and errors. Visits are in the access log.': 'Pesan start dan error. Kunjungan ada di log akses.',
+  'Each website that chooses {name} runs its own copy. Choose it in the website\'s settings; its config and restart are there too.': 'Setiap website yang memilih {name} menjalankan salinannya sendiri. Pilih di pengaturan website; config dan restart juga ada di sana.',
+  'this website is served by Nginx itself': 'website ini dilayani langsung oleh Nginx',
+  'this website uses its own nginx config, which decides who answers: switch back to the generated config in the Nginx tab first': 'website ini memakai config nginx sendiri, yang menentukan siapa yang menjawab: kembalikan dulu ke config otomatis di tab Nginx',
+  'Apache is not installed: install it from the App Store first': 'Apache belum terpasang: pasang dulu dari App Store',
+  'Caddy is not installed: install it from the App Store first': 'Caddy belum terpasang: pasang dulu dari App Store',
 }
 
 export default id

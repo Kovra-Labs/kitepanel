@@ -431,6 +431,7 @@ export function ManageModal({ app, server, catalog, onClose, onJob }: { app: Cat
       ) : (
         <div className="space-y-3">
           {installed.length === 0 && <Alert tone="info">{t('Not installed.')}</Alert>}
+          {app.per_site && installed.length > 0 && <Alert tone="info">{t('Each website that chooses {name} runs its own copy. Choose it in the website\'s settings; its config and restart are there too.', { name: app.name })}</Alert>}
           {installed.map((a) => (
             <div key={a.version} className="rounded-lg border border-border p-4">
               <div className="flex flex-wrap items-center justify-between gap-3">

@@ -91,6 +91,9 @@ func (e *Executor) SiteApply(ctx context.Context, s spec.Site, issue bool) (json
 		if err := checkNginx(); err != nil {
 			return nil, err
 		}
+		if err := checkWeb(s); err != nil {
+			return nil, err
+		}
 		if issue {
 			if _, err := exec.LookPath("certbot"); err != nil {
 				return nil, errors.New("certbot is not installed: install it from the App Store")
@@ -146,6 +149,10 @@ func (e *Executor) SiteApply(ctx context.Context, s spec.Site, issue bool) (json
 	}
 
 	certOK := e.DryRun || fileExists(p.CertDir+"/fullchain.pem")
+	// Before the vhost sends it requests; again once a certificate is there.
+	if err := e.applyWeb(ctx, s, p, s.SSL && certOK); err != nil {
+		return nil, err
+	}
 	if issue {
 		// Make sure the challenge path is served (keeping HTTPS if a certificate already exists).
 		if err := e.applyVhost(ctx, s, p, s.SSL && certOK); err != nil {
@@ -155,12 +162,18 @@ func (e *Executor) SiteApply(ctx context.Context, s spec.Site, issue bool) (json
 			return nil, err
 		}
 		certOK = true
+		if err := e.applyWeb(ctx, s, p, s.SSL); err != nil {
+			return nil, err
+		}
 	}
 	if s.SSL && !certOK {
 		return nil, errors.New("no certificate for this domain yet: issue SSL first")
 	}
 	if err := e.applyVhost(ctx, s, p, s.SSL && certOK); err != nil {
 		return nil, err
+	}
+	if !s.UsesWeb() { // after the vhost: nginx no longer sends it requests
+		e.removeWeb(ctx, s.Domain)
 	}
 	out := map[string]any{}
 	if exp := certExpiry(p.CertDir + "/cert.pem"); exp > 0 {
@@ -338,7 +351,7 @@ func (e *Executor) applyVhost(ctx context.Context, s spec.Site, p SitePaths, wit
 		return err
 	}
 	conf := SiteVhost(s, p, withSSL)
-	return e.withRollback(ctx, vhostPath(s.Domain), []byte(conf), 0o644, []string{"nginx", "-t"}, []string{"systemctl", "reload", "nginx"})
+	return e.withRollback(ctx, vhostPath(s.Domain), []byte(conf), vhostMode(s), []string{"nginx", "-t"}, []string{"systemctl", "reload", "nginx"})
 }
 
 // withRollback writes a config file, validates it and applies it; on failure the previous
@@ -487,6 +500,7 @@ func (e *Executor) SiteDelete(ctx context.Context, d spec.SiteDelete) error {
 		return err
 	}
 	_ = e.cmd(ctx, "systemctl", "reload", "nginx")
+	e.removeWeb(ctx, s.Domain)
 	pools, _ := filepath.Glob("/etc/php/*/fpm/pool.d/kp-" + s.Domain + ".conf")
 	for _, f := range pools {
 		v := filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(f))))

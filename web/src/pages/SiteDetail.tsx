@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { ExternalLink, FolderOpen, Hammer, Lock, Play, RefreshCw, RotateCw, Square, SquareTerminal, Trash2 } from 'lucide-react'
 import { LineChart } from '../components/charts'
@@ -11,18 +11,18 @@ import { jobDone, useLive } from '../lib/live'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import { bytes, dateTime } from '../lib/format'
 import type { AppStatus, Job, Server, Site } from '../lib/types'
-import { formToBody, isAppType, runsApp, SiteFields, siteToForm, type SiteFormValue } from '../components/siteform'
+import { canChooseWeb, formToBody, isAppType, runsApp, SiteFields, siteToForm, webServerName, type SiteFormValue } from '../components/siteform'
 import { DeleteSiteModal } from '../components/sitedelete'
 import { JobProgress, JobsTable } from '../components/jobs'
 import { Alert, Badge, Breadcrumbs, Button, Card, CardHeader, Checkbox, CopyField, cx, Field, IconButton, Input, LiveStamp, Loading, Modal, Segmented, Select, Tabs, useToast } from '../components/ui'
 import { SiteStatus, SSLBadge, siteTypeLabel } from './Websites'
 import { tt, useT } from '../lib/i18n'
 import { TerminalModal } from '../components/terminalview'
-import { ErrorPagesTab, NginxTab } from '../components/sitenginx'
+import { ConfigEditor, ErrorPagesTab } from '../components/sitenginx'
 import { ExtrasTab } from '../components/siteextras'
 import { GitTab } from '../components/gitdeploy'
 
-type Tab = 'settings' | 'monitoring' | 'app' | 'ssl' | 'extras' | 'git' | 'errors' | 'nginx' | 'logs' | 'activity' | 'danger'
+type Tab = 'settings' | 'monitoring' | 'app' | 'web' | 'ssl' | 'extras' | 'git' | 'errors' | 'nginx' | 'logs' | 'activity' | 'danger'
 
 function SettingsTab({ site, server, onJob }: { site: Site; server?: Server; onJob: (id: string) => void }) {
   const t = useT()
@@ -282,7 +282,7 @@ function LogsTab({ site }: { site: Site }) {
     <Card>
       <CardHeader
         title={t('Logs')}
-        description={t('Last 300 lines from Nginx.')}
+        description={log === 'app' ? t('Last 300 lines written by the app (stdout and stderr).') : t('Last 300 lines from Nginx.')}
         actions={
           <>
             <LiveStamp at={updatedAt} />
@@ -293,7 +293,7 @@ function LogsTab({ site }: { site: Site }) {
               options={[
                 { value: 'access', label: t('Access') },
                 { value: 'error', label: t('Error') },
-                ...(runsApp(site.type) ? [{ value: 'app' as const, label: t('App') }] : []),
+                ...(runsApp(site.type) ? [{ value: 'app' as const, label: t('App') }] : hasWeb(site) ? [{ value: 'app' as const, label: webServerName(site.web_server) }] : []),
               ]}
             />
             <Button size="sm" variant="secondary" icon={<RefreshCw className="size-3.5" />} loading={res.loading} onClick={res.reload}>
@@ -313,8 +313,13 @@ function LogsTab({ site }: { site: Site }) {
   )
 }
 
-function AppTab({ site, onJob }: { site: Site; onJob: (id: string) => void }) {
+/** This website runs a web server of its own behind nginx. */
+const hasWeb = (s: Site) => canChooseWeb(s.type) && !!s.web_server && s.web_server !== 'nginx'
+
+/** The website's process: its app, or (web) its own web server. */
+function AppTab({ site, onJob, web = false, children }: { site: Site; onJob: (id: string) => void; web?: boolean; children?: ReactNode }) {
   const t = useT()
+  const name = webServerName(site.web_server)
   const { can } = useAuth()
   const toast = useToast()
   const status = useApi<AppStatus>(`/sites/${site.id}/app`)
@@ -340,8 +345,8 @@ function AppTab({ site, onJob }: { site: Site; onJob: (id: string) => void }) {
     <div className="space-y-6">
       <Card>
         <CardHeader
-          title={t('App process')}
-          description={<>{t('Runs')} <code className="font-mono text-xs">{site.app_command}</code> in <code className="font-mono text-xs">app/</code> {t('as kp{id} on 127.0.0.1:{app_port}.', { id: site.id, app_port: site.app_port })}</>}
+          title={web ? name : t('App process')}
+          description={web ? t('Runs for this website only, on 127.0.0.1:{port} behind Nginx.', { port: site.web_port ?? '' }) : <>{t('Runs')} <code className="font-mono text-xs">{site.app_command}</code> in <code className="font-mono text-xs">app/</code> {t('as kp{id} on 127.0.0.1:{app_port}.', { id: site.id, app_port: site.app_port })}</>}
           actions={
             <Button size="sm" variant="ghost" icon={<RefreshCw className="size-3.5" />} loading={status.loading} onClick={status.reload}>
               {t('Refresh')}
@@ -385,22 +390,25 @@ function AppTab({ site, onJob }: { site: Site; onJob: (id: string) => void }) {
               <Button size="sm" variant="secondary" icon={<RotateCw className="size-3.5" />} loading={busy === 'restart'} onClick={() => run('restart', () => api.post<Job>(`/sites/${site.id}/app`, { op: 'restart' }))}>
                 {t('Restart')}
               </Button>
-              <Button size="sm" icon={<Hammer className="size-3.5" />} disabled={!site.app_build} title={site.app_build ? undefined : t('Set a build command in Settings')} loading={busy === 'build'} onClick={() => run('build', () => api.post<Job>(`/sites/${site.id}/build`, {}))}>
-                {t('Build')}
-              </Button>
+              {!web && (
+                <Button size="sm" icon={<Hammer className="size-3.5" />} disabled={!site.app_build} title={site.app_build ? undefined : t('Set a build command in Settings')} loading={busy === 'build'} onClick={() => run('build', () => api.post<Job>(`/sites/${site.id}/build`, {}))}>
+                  {t('Build')}
+                </Button>
+              )}
             </div>
           )}
         </div>
-        {site.app_build && (
+        {!web && site.app_build && (
           <p className="border-t border-border px-5 py-3 text-xs text-muted">
             {t('Build runs')} <code className="font-mono">{site.app_build}</code>{t(', then restart the app to load the new code.')}
           </p>
         )}
       </Card>
+      {children}
       <Card>
         <CardHeader
-          title={t('App output')}
-          description={t('Last 300 lines written by the app (stdout and stderr).')}
+          title={web ? t('{name} output', { name }) : t('App output')}
+          description={web ? t('Start-up messages and errors. Visits are in the access log.') : t('Last 300 lines written by the app (stdout and stderr).')}
           actions={
             <Button size="sm" variant="secondary" icon={<RefreshCw className="size-3.5" />} loading={log.loading} onClick={log.reload}>
               {t('Refresh')}
@@ -657,6 +665,7 @@ export default function SiteDetail() {
     { value: 'settings', label: t('Settings') },
     { value: 'monitoring', label: t('Monitoring') },
     ...(runsApp(s.type) ? [{ value: 'app' as Tab, label: t('App') }] : []),
+    ...(hasWeb(s) ? [{ value: 'web' as Tab, label: webServerName(s.web_server) }] : []),
     { value: 'ssl', label: 'SSL' },
     { value: 'extras', label: s.type === 'php' ? t('Access & PHP') : t('Access & redirects') },
     ...(s.type !== 'compose' ? [{ value: 'git' as Tab, label: 'Git' }] : []),
@@ -727,11 +736,16 @@ export default function SiteDetail() {
       {tab === 'settings' && <SettingsTab site={s} server={server.data ?? undefined} onJob={setJobId} />}
       {tab === 'monitoring' && <MonitoringTab site={s} />}
       {tab === 'app' && (s.type === 'compose' ? <ComposeTab site={s} onJob={setJobId} /> : <AppTab site={s} onJob={setJobId} />)}
+      {tab === 'web' && (
+        <AppTab key={s.web_server} site={s} onJob={setJobId} web>
+          {can('sites.manage') && <ConfigEditor site={s} onJob={setJobId} web />}
+        </AppTab>
+      )}
       {tab === 'ssl' && <SSLTab site={s} server={server.data ?? undefined} onJob={setJobId} />}
       {tab === 'extras' && <ExtrasTab site={s} onJob={setJobId} canEdit={can('sites.manage')} />}
       {tab === 'git' && <GitTab site={s} onJob={setJobId} canEdit={can('sites.manage')} />}
       {tab === 'errors' && <ErrorPagesTab site={s} onJob={setJobId} canEdit={can('sites.manage')} />}
-      {tab === 'nginx' && <NginxTab site={s} onJob={setJobId} />}
+      {tab === 'nginx' && <ConfigEditor site={s} onJob={setJobId} />}
       {tab === 'logs' && <LogsTab site={s} />}
       {tab === 'activity' && (
         <Card>

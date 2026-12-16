@@ -118,6 +118,9 @@ func (e *Executor) Run(ctx context.Context, job protocol.Job) error {
 	if app.ID == "mysql" && job.Action == catalog.ActionInstall {
 		e.secureMySQLRoot(ctx)
 	}
+	if job.Action == catalog.ActionUpdate {
+		e.restartWebs(ctx, app.ID)
+	}
 	return nil
 }
 
@@ -216,6 +219,8 @@ func (e *Executor) step(ctx context.Context, app *catalog.App, env catalog.Env, 
 		switch s.Action {
 		case "enable":
 			return e.cmd(ctx, "systemctl", "enable", "--now", s.Name)
+		case "disable":
+			return e.cmd(ctx, "systemctl", "disable", "--now", s.Name)
 		case "reload":
 			return e.cmd(ctx, "systemctl", "reload-or-restart", s.Name)
 		case "restart":

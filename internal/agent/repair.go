@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/kitepanel/kitepanel/internal/catalog"
 	"github.com/kitepanel/kitepanel/internal/spec"
 )
 
@@ -128,10 +129,20 @@ func (e *Executor) repairServices(ctx context.Context, r *repairReport, sites []
 	for _, a := range DetectApps(ctx) {
 		if n, err := serviceName(a.ID, a.Version); err == nil && !handled[n] {
 			handled[n] = true
+			if a.Status == "" && catalog.Default.App(a.ID).PerSite {
+				continue // its service is off on purpose
+			}
 			units = append(units, n)
 		}
 	}
 	for _, s := range sites {
+		if s.UsesWeb() && (fileExists(webUnitPath(s.Domain)) || e.DryRun) {
+			n := strings.TrimSuffix(webUnitName(s.Domain), ".service")
+			handled[n] = true
+			if s.Enabled {
+				units = append(units, n)
+			}
+		}
 		if s.IsApp() && (fileExists(appUnitPath(s.Domain)) || e.DryRun) {
 			n := strings.TrimSuffix(appUnitName(s.Domain), ".service")
 			handled[n] = true
@@ -260,7 +271,7 @@ func (e *Executor) repairSites(ctx context.Context, r *repairReport, sites []spe
 		if s, ok := known[domain]; ok {
 			p := SitePathsFor(s)
 			_ = e.ensureErrorPages(s, p)
-			_ = e.writeFile(m[1], []byte(SiteVhost(s, p, s.SSL && fileExists(p.CertDir+"/fullchain.pem"))), 0o644)
+			_ = e.writeFile(m[1], []byte(SiteVhost(s, p, s.SSL && fileExists(p.CertDir+"/fullchain.pem"))), vhostMode(s))
 			r.add(spec.RepairItem{Area: "websites", Name: domain, Status: spec.RepairFixed, Detail: "broken nginx config rewritten", Log: tail(out, 8)})
 			continue
 		}
@@ -300,6 +311,15 @@ func (e *Executor) repairSite(ctx context.Context, r *repairReport, s spec.Site)
 			problems = append(problems, "PHP-FPM pool missing")
 		} else if !bytes.Equal(cur, []byte(RenderFPMPool(s, p, nginxUser()))) {
 			problems = append(problems, "PHP-FPM pool changed")
+		}
+	}
+	if s.UsesWeb() && s.Enabled {
+		conf, err := os.ReadFile(webConfPath(s.Domain))
+		unit, err2 := os.ReadFile(webUnitPath(s.Domain))
+		if err != nil || err2 != nil {
+			problems = append(problems, spec.WebServers[s.WebServer]+" config missing")
+		} else if !bytes.Equal(conf, []byte(SiteWebConf(s, p, s.SSL))) || !bytes.Equal(unit, []byte(RenderWebUnit(s, p.LogDir))) {
+			problems = append(problems, spec.WebServers[s.WebServer]+" config changed")
 		}
 	}
 	if len(problems) == 0 {

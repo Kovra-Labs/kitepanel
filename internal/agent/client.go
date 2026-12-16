@@ -438,6 +438,10 @@ func addServiceStatus(ctx context.Context, apps []protocol.InstalledApp, simulat
 	out, _ := exec.CommandContext(ctx, "systemctl", append([]string{"is-active"}, names...)...).Output()
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 	for j, i := range idx {
+		// Run per website: the package's own service is off, unless an older version left it on.
+		if app := catalog.Default.App(apps[i].ID); app.PerSite && (j >= len(lines) || strings.TrimSpace(lines[j]) != "active") {
+			continue
+		}
 		if j < len(lines) {
 			apps[i].Status = strings.TrimSpace(lines[j])
 		}

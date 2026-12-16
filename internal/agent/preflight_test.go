@@ -59,8 +59,9 @@ func TestPreflightForeignMyCnf(t *testing.T) {
 // The agent refuses a conflicting install even when the panel's app list is stale.
 func TestPreflightConflictOnHost(t *testing.T) {
 	fakeProc(t, "")
-	oldCnf, oldApps := foreignMyCnf, installedApps
-	defer func() { foreignMyCnf, installedApps = oldCnf, oldApps }()
+	oldCnf, oldApps, oldStates := foreignMyCnf, installedApps, unitStates
+	defer func() { foreignMyCnf, installedApps, unitStates = oldCnf, oldApps, oldStates }()
+	unitStates = func(context.Context, []string) []unitState { return nil }
 	foreignMyCnf = filepath.Join(t.TempDir(), "absent")
 	installedApps = func(context.Context) []protocol.InstalledApp {
 		return []protocol.InstalledApp{{ID: "mariadb", Version: "11.8"}}

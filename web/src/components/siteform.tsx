@@ -3,7 +3,8 @@ import { Boxes, Code2, CornerLeftUp, FileCode2, Folder, Globe, Plus, Server as S
 import { useApi, useTouched } from '../lib/hooks'
 import { domainError } from '../lib/validate'
 import { useAuth } from '../lib/auth'
-import type { Server, Site, SiteType } from '../lib/types'
+import type { Server, Site, SiteType, WebServerID } from '../lib/types'
+import { AppLogo } from './applogo'
 import { Alert, Checkbox, Field, IconButton, Input, Select, Textarea, cx } from './ui'
 import { tt, useT } from '../lib/i18n'
 
@@ -24,6 +25,7 @@ export interface SiteFormValue {
   /** New layout: an empty document root means the website folder itself. */
   flat: boolean
   docker_access: boolean
+  web_server: WebServerID
   note: string
   enabled: boolean
   ssl: boolean
@@ -47,6 +49,7 @@ export function siteToForm(s: Site): SiteFormValue {
     doc_root: s.doc_root === '.' ? '' : s.doc_root || 'public',
     flat: !!s.flat,
     docker_access: !!s.docker_access,
+    web_server: s.web_server || 'nginx',
     note: s.note,
     enabled: s.enabled,
     ssl: s.ssl,
@@ -72,6 +75,7 @@ export function emptySiteForm(server?: Server): SiteFormValue {
     doc_root: '',
     flat: true,
     docker_access: false,
+    web_server: 'nginx',
     note: '',
     enabled: true,
     ssl: false,
@@ -88,6 +92,7 @@ export function formToBody({ flat, ...f }: SiteFormValue) {
     app_command: app ? f.app_command.trim() : '',
     app_build: app ? f.app_build.trim() : '',
     env: app ? Object.fromEntries(f.env.filter((e) => e.key.trim()).map((e) => [e.key.trim(), e.value])) : {},
+    web_server: canChooseWeb(f.type) ? f.web_server : 'nginx',
     domain: f.domain.trim(),
     aliases: f.aliases
       .split(/[\s,]+/)
@@ -168,6 +173,17 @@ export const isAppType = (t: SiteType) => t === 'node' || t === 'python' || t ==
 
 /** The website runs something of its own (an app process or Compose containers): it has an App tab. */
 export const runsApp = (t: SiteType) => isAppType(t) || t === 'compose'
+
+/** Apps answer HTTP themselves; only these types can have a web server of their own behind nginx. */
+export const canChooseWeb = (t: SiteType) => t === 'php' || t === 'static'
+
+export const webServers: { id: WebServerID; name: string; hint: string }[] = [
+  { id: 'nginx', name: 'Nginx', hint: 'Fastest, least memory' },
+  { id: 'apache', name: 'Apache', hint: 'Reads .htaccess files' },
+  { id: 'caddy', name: 'Caddy', hint: 'Short, simple config' },
+]
+
+export const webServerName = (id?: WebServerID) => webServers.find((w) => w.id === id)?.name ?? 'Nginx'
 
 export const runtimeInfo: Record<'node' | 'python' | 'go', { app: string; name: string; command: string; build: string; buildHint: string }> = {
   node: { app: 'nodejs', name: 'Node.js', command: 'node server.js', build: '', buildHint: 'e.g. npm ci && npm run build' },
@@ -291,6 +307,7 @@ export function SiteFields({
             </Field>
           </div>
         ))}
+      {canChooseWeb(value.type) && <WebServerField value={value} set={set} server={server} isNew={isNew} />}
       {value.type === 'proxy' && (
         <Field label={tr('Forward to')} htmlFor="site-proxy" hint={tr('A local app such as Node.js, Python or Docker, e.g. http://127.0.0.1:3000. WebSockets are supported.')}>
           <Input id="site-proxy" value={value.proxy_url} spellCheck={false} onChange={(e) => set('proxy_url', e.target.value.trim())} />
@@ -342,6 +359,62 @@ export function SiteFields({
           )}
         </>
       )}
+    </div>
+  )
+}
+
+function WebServerField({
+  value,
+  set,
+  server,
+  isNew,
+}: {
+  value: SiteFormValue
+  set: <K extends keyof SiteFormValue>(k: K, v: SiteFormValue[K]) => void
+  server?: Server
+  isNew: boolean
+}) {
+  const t = useT()
+  const ready = (id: WebServerID) => id === 'nginx' || installedVersions(server, id).length > 0
+  const missing = webServers.filter((w) => !ready(w.id))
+  return (
+    <div>
+      <div className="mb-1.5 text-[13px] font-medium" id="site-web-label">
+        {t('Web server')}
+      </div>
+      <div role="radiogroup" aria-labelledby="site-web-label" className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+        {webServers.map((w) => {
+          const on = value.web_server === w.id
+          const ok = ready(w.id)
+          return (
+            <button
+              key={w.id}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              disabled={!ok && !on}
+              onClick={() => set('web_server', w.id)}
+              className={cx(
+                'flex items-center gap-2.5 rounded-lg border px-3 py-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-60',
+                on ? 'border-primary bg-primary-soft' : 'border-border enabled:hover:bg-surface-2',
+              )}
+            >
+              <AppLogo id={w.id} name={w.name} size="xs" />
+              <span className="min-w-0">
+                <span className="block text-[13px] font-medium">{w.name}</span>
+                <span className="block truncate text-xs text-muted">{ok ? t(w.hint) : t('Not installed')}</span>
+              </span>
+            </button>
+          )
+        })}
+      </div>
+      <p className="mt-1.5 text-xs text-muted">
+        {value.web_server === 'nginx'
+          ? t('Nginx serves this website directly.')
+          : t('{name} runs for this website only, with its own config. Nginx stays in front for SSL, the firewall and logs.', { name: webServerName(value.web_server) })}{' '}
+        {!isNew && t('Switching starts with a fresh config for the new web server.')}{' '}
+        {missing.length > 0 && t('Install {names} from the App Store to choose it here.', { names: missing.map((w) => w.name).join(', ') })}
+      </p>
     </div>
   )
 }

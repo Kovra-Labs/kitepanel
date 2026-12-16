@@ -39,6 +39,10 @@ type Site struct {
 	DocRoot        string            `json:"doc_root"`
 	NginxConf      string            `json:"-"`
 	NginxCustom    bool              `json:"nginx_custom"`
+	WebServer      string            `json:"web_server"` // nginx | apache | caddy (behind nginx)
+	WebPort        int               `json:"web_port"`
+	WebConf        string            `json:"-"`
+	WebCustom      bool              `json:"web_custom"`
 	Flat           bool              `json:"flat"`          // files in the website folder itself, panel data in /www/sitedata
 	DockerAccess   bool              `json:"docker_access"` // the site user is in the docker group
 	Extras         string            `json:"-"`             // JSON spec.SiteExtras, served by its own endpoint
@@ -46,7 +50,7 @@ type Site struct {
 	CreatedAt      int64             `json:"created_at"`
 }
 
-const siteCols = `id, domain, aliases, type, preset, php_version, proxy_url, runtime_version, app_port, app_command, app_build, app_env, ssl, force_https, enabled, upload_mb, note, status, ssl_expires_at, created_at, wildcard, ssl_dns, sys_user, error_pages, error_html, doc_root, nginx_conf, flat, docker_access, extras, git`
+const siteCols = `id, domain, aliases, type, preset, php_version, proxy_url, runtime_version, app_port, app_command, app_build, app_env, ssl, force_https, enabled, upload_mb, note, status, ssl_expires_at, created_at, wildcard, ssl_dns, sys_user, error_pages, error_html, doc_root, nginx_conf, flat, docker_access, extras, git, web_server, web_port, web_conf`
 
 func scanSite(row interface{ Scan(...any) error }) (*Site, error) {
 	x := &Site{}
@@ -55,7 +59,7 @@ func scanSite(row interface{ Scan(...any) error }) (*Site, error) {
 	var errHTML string
 	err := row.Scan(&x.ID, &x.Domain, &aliases, &x.Type, &x.Preset, &x.PHPVersion, &x.ProxyURL,
 		&x.RuntimeVersion, &x.AppPort, &x.AppCommand, &x.AppBuild, &x.AppEnvSealed, &x.SSL, &x.ForceHTTPS, &x.Enabled,
-		&x.UploadMB, &x.Note, &x.Status, &exp, &x.CreatedAt, &x.Wildcard, &x.SSLDNS, &x.SysUser, &x.ErrorPages, &errHTML, &x.DocRoot, &x.NginxConf, &x.Flat, &x.DockerAccess, &x.Extras, &x.Git)
+		&x.UploadMB, &x.Note, &x.Status, &exp, &x.CreatedAt, &x.Wildcard, &x.SSLDNS, &x.SysUser, &x.ErrorPages, &errHTML, &x.DocRoot, &x.NginxConf, &x.Flat, &x.DockerAccess, &x.Extras, &x.Git, &x.WebServer, &x.WebPort, &x.WebConf)
 	if err != nil {
 		return nil, notFound(err)
 	}
@@ -65,7 +69,7 @@ func scanSite(row interface{ Scan(...any) error }) (*Site, error) {
 	if errHTML != "" {
 		_ = json.Unmarshal([]byte(errHTML), &x.ErrorHTML)
 	}
-	x.NginxCustom = x.NginxConf != ""
+	x.NginxCustom, x.WebCustom = x.NginxConf != "", x.WebConf != ""
 	if exp.Valid {
 		x.SSLExpiresAt = &exp.Int64
 	}
@@ -100,10 +104,10 @@ func (s *Store) SiteByID(ctx context.Context, id string) (*Site, error) {
 	return scanSite(s.DB.QueryRowContext(ctx, `SELECT `+siteCols+` FROM sites WHERE id=?`, id))
 }
 
-// PortTaken returns the domain of another website already using an app port.
+// PortTaken returns the domain of another website whose app or web server uses a port.
 func (s *Store) PortTaken(ctx context.Context, port int, exceptID string) (string, error) {
 	var d string
-	err := s.DB.QueryRowContext(ctx, `SELECT domain FROM sites WHERE app_port=? AND id<>? LIMIT 1`, port, exceptID).Scan(&d)
+	err := s.DB.QueryRowContext(ctx, `SELECT domain FROM sites WHERE (app_port=? OR web_port=?) AND id<>? LIMIT 1`, port, port, exceptID).Scan(&d)
 	if err == sql.ErrNoRows {
 		return "", nil
 	}
@@ -150,11 +154,14 @@ func (s *Store) CreateSite(ctx context.Context, x *Site) error {
 	if x.DocRoot == "" {
 		x.DocRoot = "public"
 	}
+	if x.WebServer == "" {
+		x.WebServer = "nginx"
+	}
 	_, err := s.DB.ExecContext(ctx, `INSERT INTO sites(id, sys_user, domain, aliases, type, preset, php_version, proxy_url, runtime_version, app_port, app_command, app_build, app_env,
-		ssl, force_https, enabled, upload_mb, note, status, created_at, doc_root, flat)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, x.ID, x.SysUser, x.Domain, string(al), x.Type, x.Preset, x.PHPVersion, x.ProxyURL,
+		ssl, force_https, enabled, upload_mb, note, status, created_at, doc_root, flat, web_server, web_port)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, x.ID, x.SysUser, x.Domain, string(al), x.Type, x.Preset, x.PHPVersion, x.ProxyURL,
 		x.RuntimeVersion, x.AppPort, x.AppCommand, x.AppBuild, x.AppEnvSealed, x.SSL, x.ForceHTTPS, x.Enabled,
-		x.UploadMB, x.Note, "pending", now(), x.DocRoot, x.Flat)
+		x.UploadMB, x.Note, "pending", now(), x.DocRoot, x.Flat, x.WebServer, x.WebPort)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return ErrConflict
@@ -168,8 +175,8 @@ func (s *Store) CreateSite(ctx context.Context, x *Site) error {
 func (s *Store) UpdateSite(ctx context.Context, x *Site) error {
 	al, _ := json.Marshal(x.Aliases)
 	_, err := s.DB.ExecContext(ctx, `UPDATE sites SET aliases=?, type=?, preset=?, php_version=?, proxy_url=?, runtime_version=?, app_port=?, app_command=?, app_build=?, app_env=?,
-		ssl=?, force_https=?, enabled=?, upload_mb=?, note=?, doc_root=?, docker_access=?, status='pending' WHERE id=?`,
-		string(al), x.Type, x.Preset, x.PHPVersion, x.ProxyURL, x.RuntimeVersion, x.AppPort, x.AppCommand, x.AppBuild, x.AppEnvSealed, x.SSL, x.ForceHTTPS, x.Enabled, x.UploadMB, x.Note, x.DocRoot, x.DockerAccess, x.ID)
+		ssl=?, force_https=?, enabled=?, upload_mb=?, note=?, doc_root=?, docker_access=?, web_server=?, web_port=?, web_conf=?, status='pending' WHERE id=?`,
+		string(al), x.Type, x.Preset, x.PHPVersion, x.ProxyURL, x.RuntimeVersion, x.AppPort, x.AppCommand, x.AppBuild, x.AppEnvSealed, x.SSL, x.ForceHTTPS, x.Enabled, x.UploadMB, x.Note, x.DocRoot, x.DockerAccess, x.WebServer, x.WebPort, x.WebConf, x.ID)
 	return err
 }
 
@@ -196,6 +203,12 @@ func (s *Store) SetSiteErrorPages(ctx context.Context, id, mode string, pages ma
 // SetSiteNginx stores an admin's own nginx config ("" = generated) and marks the site pending.
 func (s *Store) SetSiteNginx(ctx context.Context, id, conf string) error {
 	_, err := s.DB.ExecContext(ctx, `UPDATE sites SET nginx_conf=?, status='pending' WHERE id=?`, conf, id)
+	return err
+}
+
+// SetSiteWebConf stores a website's own web server config ("" = generated) and marks it pending.
+func (s *Store) SetSiteWebConf(ctx context.Context, id, conf string) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE sites SET web_conf=?, status='pending' WHERE id=?`, conf, id)
 	return err
 }
 

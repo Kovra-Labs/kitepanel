@@ -124,7 +124,8 @@ You can change their settings later under **Manage → Configure**.
 
 1. Point your domain's DNS **A record** to your server's IP address.
 2. Open **Websites → Add website** and enter the domain.
-3. Choose the type: PHP, WordPress, Laravel, static HTML, or a reverse proxy to an app.
+3. Choose the type: PHP, WordPress, Laravel, static HTML, or a reverse proxy to an app. PHP and static
+   websites can also choose their web server: Nginx, Apache or Caddy (install them in the App Store first).
 4. Open the website and request a free SSL certificate. This works only after the DNS change from
    step 1 is live.
 
@@ -160,6 +161,7 @@ It prints a new random password.
 
 - **Dashboard**: live CPU, memory, disk, load, network and disk I/O (updated every 2 seconds), 30-day history and a getting-started checklist.
 - **Websites** (Nginx): PHP (generic, WordPress and Laravel presets), static HTML, or a reverse proxy to a local app (WebSockets supported). Each website gets its own Linux user, its own PHP-FPM pool with `open_basedir`, a `/www/wwwroot/<domain>` folder and its own logs. Every config is tested (`nginx -t`, `php-fpm -t`) and undone if the test fails.
+- **Web server per website**: Nginx, Apache (with `.htaccess`) or Caddy, installed side by side. Apache and Caddy run as a separate process per website, under its own Linux user and with its own editable config, behind Nginx, which keeps handling SSL, the WAF and logs.
 - **Per-website Nginx settings**: document root, error pages (built-in, your own HTML per status code, or off) and an Nginx config editor for admins, tested and undone on error.
 - **SSL**: free Let's Encrypt certificates, automatic renewal, force HTTPS and HSTS. Wildcard certificates through DNS (Cloudflare, DigitalOcean, Linode, DNSimple, NS1).
 - **Access & redirects** per website: 301/302/307/308 redirects, password protection for the whole website or one folder, a maintenance mode with allowed IP addresses, and PHP settings (memory, execution time, workers, blocking shell functions).
