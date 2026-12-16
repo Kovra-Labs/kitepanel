@@ -88,4 +88,4 @@
 
 ## Later
 - WAF request body inspection (optional Coraza/ModSecurity); heavy and prone to false blocks, so off by default
-- OpenLiteSpeed as a web server per website (Apache and Caddy: done in v0.29)
+- OpenLiteSpeed as a web server per website (Apache and Caddy: done in v0.28)

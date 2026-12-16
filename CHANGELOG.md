@@ -9,24 +9,11 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
-## [0.29.0] - 2026-12-16
+## [0.28.0] - 2026-12-16
 
 ### Added
 - **Choose a web server per website**: PHP and static websites can run on Nginx, **Apache** (with `.htaccess`) or **Caddy**, chosen like a PHP version when adding a website or later in its settings. Nginx, Apache and Caddy can now be installed side by side.
 - Each website that chooses Apache or Caddy runs its own process of it, as the website's Linux user, with its own config. A new tab shows its status and output, restarts it, and edits its config: a change is tested first, and the previous config comes back when the test or the start fails. Nginx stays in front for SSL, the WAF, passwords, redirects, statistics and logs.
-
-### Changed
-- Apache and Caddy from the App Store need Nginx and no longer run as a server of their own on ports 80 and 443. **If you run Apache or Caddy without Nginx**, it keeps running after the update. To use it for websites here, press Stop for it in the App Store (it then stays off, also after a reboot) and install Nginx. Their config files are no longer edited in the App Store but per website.
-- Apache or Caddy cannot be removed while a website uses it.
-- OpenLiteSpeed is unchanged: it still replaces the other web servers and cannot be chosen per website.
-
-### Security
-- **Password-protected folders of app and proxy websites could be opened with a `#` in the address** (`/a#/../admin/`), when the app cleans up such paths itself. Nginx now refuses these requests. Run Repair once, or save the website, to apply it to existing websites.
-
-### Fixed
-- Leaving a page could fail with a script error in recent versions of Chrome.
-
-## [0.28.0] - 2026-12-15
 
 ### Security
 - **MySQL/MariaDB: a database user could reach other databases.** `_` is a wildcard in the database name of a `GRANT`, so the user of `shop_pro_` could also open `shop_prod`, and a suitable name even matched the server's own `mysql` database. Names are now escaped, and the access of existing databases is narrowed once after the update (job "Limit database users to their own database").
@@ -47,11 +34,15 @@ The single source of the version number is the `VERSION` file.
 - The signature of a release now covers its version number: an old signed release offered as a new one is refused.
 - Restoring a panel backup signs everyone out: sessions ended after the backup no longer come back.
 - Saving an app's config file no longer follows a link prepared in a folder that the app's own user controls (such as `/etc/redis`).
+- **Password-protected folders of app and proxy websites could be opened with a `#` in the address** (`/a#/../admin/`), when the app cleans up such paths itself. Nginx now refuses these requests. Run Repair once, or save the website, to apply it to existing websites.
 
 ### Changed
 - **Removing software from the App Store now removes all of it**: settings, data, logs, the packages only it needed, and its package source. The dialog lists the folders, names the databases that go with it and asks for the name before databases or Docker volumes are deleted; turn the option off to keep them. Files that websites still use (nginx and PHP configs, certificates) stay. API clients must send `"purge": true`; without it the data is kept as before.
 - Downloads lists only jobs that are running, waiting or paused, and Stop is now Cancel; cancelled jobs are in Activity. Every dialog opens in the middle of the screen.
 - Menu items, the quick search and Profile now load the page anew, so filters, tabs and dialogs start fresh, also when the open page is clicked again. The browser asks first while an upload is running.
+- Apache and Caddy from the App Store need Nginx and no longer run as a server of their own on ports 80 and 443. **If you run Apache or Caddy without Nginx**, it keeps running after the update. To use it for websites here, press Stop for it in the App Store (it then stays off, also after a reboot) and install Nginx. Their config files are no longer edited in the App Store but per website.
+- Apache or Caddy cannot be removed while a website uses it.
+- OpenLiteSpeed is unchanged: it still replaces the other web servers and cannot be chosen per website.
 
 ### Fixed
 - Installing MySQL after removing MariaDB (or the reverse) stopped because the old data was still in `/var/lib/mysql`. That folder is now moved aside to `/var/lib/mysql.<name>-<date>.bak` and the new server starts empty.
@@ -74,6 +65,7 @@ The single source of the version number is the `VERSION` file.
 - Lifting a WAF ban while nginx was being reloaded could bring the ban back.
 - Python websites could use 3.12.9 although 3.12.10 was installed.
 - A full disk or a crash while the agent saved its settings could lose its connection to the panel.
+- Leaving a page could fail with a script error in recent versions of Chrome.
 
 ## [0.27.0] - 2026-12-12
 
