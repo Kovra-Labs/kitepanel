@@ -17,7 +17,7 @@ func TestValidateSetting(t *testing.T) {
 		{"entry_path", ""}: true, {"entry_path", "abc123"}: true, {"entry_path", "api"}: false, {"entry_path", "../x"}: false,
 		{"ip_whitelist", "10.0.0.0/8,1.2.3.4"}: true, {"ip_whitelist", "nope"}: false,
 		{"session_hours", "0"}: false, {"session_hours", "24"}: true,
-		{"panel_name", "<script>"}: false, {"panel_name", "My Panel"}: false, {"unknown", "x"}: false,
+		{"panel_name", "<script>"}: false, {"panel_name", "My Panel"}: true, {"panel_name", ""}: true, {"unknown", "x"}: false,
 		{"runtime_php", ""}: true, {"runtime_php", "8.1"}: true, {"runtime_php", "7.4"}: false, {"runtime_nodejs", "22"}: true,
 		{"runtime_go", "1.26"}: true, {"runtime_python", "3.12; id"}: false, {"runtime_ruby", "3.3"}: false,
 	}

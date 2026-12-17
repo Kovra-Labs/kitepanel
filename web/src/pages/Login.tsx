@@ -164,7 +164,7 @@ export default function Login() {
           </Button>
         </form>
         <p className="mt-6 flex items-center justify-center gap-1.5 text-xs text-subtle">
-          <ShieldCheck className="size-3.5" aria-hidden /> {t('Protected connection')} · KitePanel
+          <ShieldCheck className="size-3.5" aria-hidden /> {t('Protected connection')} · {panelName}
         </p>
         <div className="mt-3 flex justify-center gap-1 text-xs" role="group" aria-label={t('Language')}>
           {languages.map((l) => (

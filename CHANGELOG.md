@@ -9,6 +9,11 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [Unreleased]
+
+### Added
+- **Your own panel name and logo** (Settings → Panel name and logo). The name shows in the menu, on the sign-in page, in the browser tab and in authenticator apps for new two-factor setups; the logo replaces the kite in the menu, on the sign-in page and as the tab icon. PNG, JPEG or WebP up to 512 KB; SVG is refused because it can carry scripts. Leave the name empty, or remove the logo, to get KitePanel's own back. Both are kept in panel backups.
+
 ## [0.28.2] - 2026-12-17
 
 ### Changed

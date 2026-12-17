@@ -24,6 +24,7 @@ import (
 )
 
 var defaultSettings = map[string]string{
+	"panel_name":             "", // "" = KitePanel
 	"primary_color":          "#6162b4",
 	"entry_path":             "",
 	"ip_whitelist":           "",
@@ -112,9 +113,6 @@ var (
 	entryRe = regexp.MustCompile(`^[a-zA-Z0-9_-]{6,32}$`)
 )
 
-// PanelName is fixed: the product name is not configurable.
-const PanelName = "KitePanel"
-
 func intIn(v string, lo, hi int) bool {
 	n, err := strconv.Atoi(v)
 	return err == nil && n >= lo && n <= hi
@@ -122,6 +120,8 @@ func intIn(v string, lo, hi int) bool {
 
 func validateSetting(k, v string) bool {
 	switch k {
+	case "panel_name":
+		return validPanelName(v)
 	case "primary_color":
 		return colorRe.MatchString(v)
 	case "entry_path":
@@ -161,7 +161,7 @@ func validateSetting(k, v string) bool {
 }
 
 func (s *Server) publicSettings(w http.ResponseWriter, r *http.Request) {
-	out := map[string]string{"panel_name": PanelName, "primary_color": s.settings.Get("primary_color")}
+	out := map[string]string{"panel_name": s.panelName(), "primary_color": s.settings.Get("primary_color"), "logo": s.logo(r.Context()).etag}
 	if c := s.recaptcha(r.Context()); c.active() {
 		out["recaptcha_site_key"] = c.SiteKey
 	}

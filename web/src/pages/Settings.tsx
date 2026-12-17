@@ -1,8 +1,9 @@
-import { useEffect, useState, type ReactNode } from 'react'
-import { Shuffle } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { ImageUp, Shuffle, Trash2 } from 'lucide-react'
 import { api, errorMessage } from '../lib/api'
 import { useAuth } from '../lib/auth'
-import { useBranding } from '../lib/branding'
+import { DEFAULT_PANEL_NAME, useBranding } from '../lib/branding'
+import { Logo } from '../layout/AppLayout'
 import { recaptchaToken } from '../lib/recaptcha'
 import { useApi, useDocumentTitle } from '../lib/hooks'
 import { applyPrimary, contrast, DEFAULT_PRIMARY, PRESET_COLORS } from '../lib/theme'
@@ -178,6 +179,82 @@ function RecaptchaSection() {
   )
 }
 
+const LOGO_TYPES = ['image/png', 'image/jpeg', 'image/webp']
+const MAX_LOGO = 512 * 1024
+
+/** Panel name (saved with the section) and logo (saved on choosing a file). */
+function BrandingSection({ name, onName, onSave, saving, dirty }: { name: string; onName: (v: string) => void; onSave: () => void; saving: boolean; dirty: boolean }) {
+  const t = useT()
+  const toast = useToast()
+  const confirm = useConfirm()
+  const branding = useBranding()
+  const [busy, setBusy] = useState(false)
+  const file = useRef<HTMLInputElement>(null)
+
+  const upload = async (f: File | undefined) => {
+    if (file.current) file.current.value = '' // the same file can be picked again
+    if (!f) return
+    if (!LOGO_TYPES.includes(f.type)) return toast('danger', t('Use a PNG, JPEG or WebP image.'))
+    if (f.size > MAX_LOGO) return toast('danger', t('The logo must be 512 KB or smaller.'))
+    setBusy(true)
+    try {
+      await api.upload('/settings/logo', f)
+      await branding.reload()
+      toast('ok', t('Logo saved'))
+    } catch (e) {
+      toast('danger', errorMessage(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const remove = async () => {
+    if (!(await confirm({ title: t('Remove the custom logo?'), message: t('The panel shows the KitePanel logo again.'), confirmLabel: t('Remove'), danger: true }))) return
+    setBusy(true)
+    try {
+      await api.del('/settings/logo')
+      await branding.reload()
+      toast('ok', t('Logo removed'))
+    } catch (e) {
+      toast('danger', errorMessage(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const shown = name.trim() || DEFAULT_PANEL_NAME
+  return (
+    <Section title={t('Panel name and logo')} description={t('Shown in the menu, on the sign-in page, in the browser tab and in authenticator apps.')} onSave={onSave} saving={saving} dirty={dirty && !/[<>]/.test(name)}>
+      <Field label={t('Panel name')} hint={t('Up to 40 characters. Leave empty for KitePanel.')} error={/[<>]/.test(name) ? t('The name cannot contain < or >.') : undefined}>
+        <Input value={name} maxLength={40} placeholder={DEFAULT_PANEL_NAME} onChange={(e) => onName(e.target.value)} />
+      </Field>
+      <Field label={t('Logo')} hint={t('PNG, JPEG or WebP, up to 512 KB, square works best. Saved as soon as you choose it.')}>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex size-16 items-center justify-center rounded-lg border border-border bg-bg">
+            <Logo className="size-10" />
+          </div>
+          <input ref={file} type="file" accept={LOGO_TYPES.join(',')} className="sr-only" tabIndex={-1} aria-hidden onChange={(e) => upload(e.target.files?.[0])} />
+          <Button variant="secondary" loading={busy} onClick={() => file.current?.click()}>
+            <ImageUp className="size-4" /> {branding.logo ? t('Change logo') : t('Upload logo')}
+          </Button>
+          {branding.logo && (
+            <Button variant="ghost" disabled={busy} onClick={remove}>
+              <Trash2 className="size-4" /> {t('Use the KitePanel logo')}
+            </Button>
+          )}
+        </div>
+      </Field>
+      <div className="rounded-lg border border-border bg-bg p-4">
+        <div className="mb-3 text-xs font-medium text-subtle uppercase">{t('Preview')}</div>
+        <div className="flex h-12 max-w-xs items-center gap-2.5 rounded-lg border border-border bg-surface px-4">
+          <Logo className="size-8" />
+          <span className="truncate text-[17px] font-semibold tracking-tight">{shown}</span>
+        </div>
+      </div>
+    </Section>
+  )
+}
+
 const RUNTIMES = [
   { key: 'runtime_php', app: 'php', name: 'PHP' },
   { key: 'runtime_nodejs', app: 'nodejs', name: 'Node.js' },
@@ -234,6 +311,14 @@ export default function Settings() {
     <>
       <PageHeader title={t('Settings')} description={t('Panel-wide configuration. Changes are recorded in the audit log.')} />
 
+
+      <BrandingSection
+        name={form.panel_name ?? ''}
+        onName={(v) => set('panel_name', v)}
+        onSave={save('branding', ['panel_name'])}
+        saving={saving === 'branding'}
+        dirty={dirty(['panel_name'])}
+      />
 
       <Section title={t('Appearance')} description={t('Theme colour for every user. Light/dark mode is chosen per user in the top bar.')} onSave={save('appearance', ['primary_color'])} saving={saving === 'appearance'} dirty={dirty(['primary_color'])}>
         <Field label={t('Theme colour')}>
