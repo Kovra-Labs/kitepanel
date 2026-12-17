@@ -53,14 +53,14 @@ ssh root@YOUR_SERVER_IP
 Copy and paste this single command:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Kovra-Labs/kitepanel/main/scripts/install.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/pipsyrs/kite-panel/main/scripts/install.sh | sudo bash
 ```
 
 It downloads the latest release, checks its checksum and installs the panel and its agent.
 It does **not** install a web server or a database yet; you choose those later in the panel.
 
 To use a fixed panel port instead of a random one, run it like this:
-`curl -fsSL https://raw.githubusercontent.com/Kovra-Labs/kitepanel/main/scripts/install.sh | sudo KITEPANEL_PORT=8443 bash`
+`curl -fsSL https://raw.githubusercontent.com/pipsyrs/kite-panel/main/scripts/install.sh | sudo KITEPANEL_PORT=8443 bash`
 
 ### Step 4: Write down your login details
 

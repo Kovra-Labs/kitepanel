@@ -65,8 +65,8 @@ func TestAgentUpdateSpec(t *testing.T) {
 		u  spec.AgentUpdate
 		ok bool
 	}{
-		{spec.AgentUpdate{Repo: "Kovra-Labs/kitepanel", Version: "0.6.4"}, true},
-		{spec.AgentUpdate{Repo: "Kovra-Labs/kitepanel", Version: "0.6.4-dev"}, false},
+		{spec.AgentUpdate{Repo: "pipsyrs/kite-panel", Version: "0.6.4"}, true},
+		{spec.AgentUpdate{Repo: "pipsyrs/kite-panel", Version: "0.6.4-dev"}, false},
 		{spec.AgentUpdate{Repo: "../evil", Version: "0.6.4"}, false},
 		{spec.AgentUpdate{Repo: "a/b/c", Version: "0.6.4"}, false},
 		{spec.AgentUpdate{Repo: "a/..", Version: "1.0.0"}, false},

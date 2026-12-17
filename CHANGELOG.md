@@ -9,6 +9,11 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [Unreleased]
+
+### Changed
+- **The project moved to [github.com/pipsyrs/kite-panel](https://github.com/pipsyrs/kite-panel).** Panel and agent updates, the installer and the links in the panel now use the new repository. Servers on older versions still update: GitHub forwards the old address.
+
 ## [0.28.1] - 2026-12-17
 
 ### Security
