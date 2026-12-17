@@ -20,7 +20,12 @@ import { cx, IconButton } from '../components/ui'
 
 export function Logo({ className }: { className?: string }) {
   const t = useT()
-  return <span className={cx('kp-logo inline-block shrink-0', className)} role="img" aria-label={t('KitePanel logo')} />
+  const { panelName, logoUrl } = useBranding()
+  const [broken, setBroken] = useState('')
+  const label = t('{name} logo', { name: panelName })
+  if (logoUrl && broken !== logoUrl)
+    return <img src={logoUrl} alt={label} onError={() => setBroken(logoUrl)} className={cx('inline-block shrink-0 object-contain', className)} />
+  return <span className={cx('kp-logo inline-block shrink-0', className)} role="img" aria-label={label} />
 }
 
 function Sidebar({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: () => void }) {

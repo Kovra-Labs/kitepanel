@@ -447,7 +447,7 @@ func (s *Server) setup2FA(w http.ResponseWriter, r *http.Request) {
 	s.totpMu.Lock()
 	delete(s.totpLast, u.ID) // used codes of an old authenticator say nothing about the new one
 	s.totpMu.Unlock()
-	writeJSON(w, 200, map[string]string{"secret": secret, "url": auth.TOTPURL(PanelName, u.Username, secret)})
+	writeJSON(w, 200, map[string]string{"secret": secret, "url": auth.TOTPURL(s.totpIssuer(), u.Username, secret)})
 }
 
 func (s *Server) enable2FA(w http.ResponseWriter, r *http.Request) {

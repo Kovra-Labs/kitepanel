@@ -188,7 +188,7 @@ It prints a new random password.
 - **Users and roles**: owner, admin, developer and viewer. Developers manage only the websites given to them; viewers can only look. Two-factor login with recovery codes (optionally required for admins or everyone), a list of your sessions with sign-out per device, identity confirmation before sensitive actions, and an audit log.
 - **Languages**: English and Bahasa Indonesia.
 - **Quick search**: press Ctrl+K (⌘K on a Mac) or / to jump to any page or website.
-- **Themes**: dark, light or system mode per user, and a theme colour of your choice.
+- **Themes**: dark, light or system mode per user, a theme colour of your choice, and your own panel name and logo.
 - **Login protection**: random port and secret URL path, a captcha after failed logins, login throttling, IP allow-list, CSRF protection and a strict Content Security Policy.
 
 ## How it works

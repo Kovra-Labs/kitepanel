@@ -46,6 +46,7 @@ type Server struct {
 	captchaGen  *auth.Limiter
 	captchas    *auth.Captchas
 	recaptchaC  recaptchaCache
+	logoC       logoCache
 	enrollIP    *auth.Limiter
 	apiIP       *auth.Limiter // failed API key attempts
 	reauthUser  *auth.Limiter // wrong current password / 2FA code while signed in
@@ -132,6 +133,7 @@ func (s *Server) Handler() http.Handler {
 	// Public
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
 	mux.HandleFunc("GET /api/settings/public", s.publicSettings)
+	mux.HandleFunc("GET /api/settings/logo", s.getLogo)
 	mux.HandleFunc("POST /api/auth/login", s.login)
 	mux.HandleFunc("GET /api/auth/captcha", s.newCaptcha)
 	mux.HandleFunc("POST /api/auth/2fa/verify", s.verify2FA)
@@ -263,6 +265,8 @@ func (s *Server) Handler() http.Handler {
 
 	p("GET /api/settings", auth.PermSettingsManage, s.getSettings)
 	p("PUT /api/settings", auth.PermSettingsManage, s.requireSudo(s.putSettings))
+	p("POST /api/settings/logo", auth.PermSettingsManage, s.requireSudo(s.putLogo))
+	p("DELETE /api/settings/logo", auth.PermSettingsManage, s.requireSudo(s.deleteLogo))
 	p("GET /api/settings/recaptcha", auth.PermSettingsManage, requireOwner(s.getRecaptcha))
 	p("PUT /api/settings/recaptcha", auth.PermSettingsManage, requireOwner(s.requireSudo(s.putRecaptcha)))
 	p("DELETE /api/settings/recaptcha", auth.PermSettingsManage, requireOwner(s.requireSudo(s.deleteRecaptcha)))
