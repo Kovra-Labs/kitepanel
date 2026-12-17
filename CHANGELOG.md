@@ -9,7 +9,7 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
-## [0.28.1] - 2026-12-16
+## [0.28.1] - 2026-12-17
 
 ### Security
 - **Deleting a website left its keys on the server.** Its Git deploy key always stayed. With "Also delete all files and logs", the Let's Encrypt certificate that KitePanel issued and its DNS provider token are now removed too; a certificate that another config still uses is kept.
@@ -32,6 +32,7 @@ The single source of the version number is the `VERSION` file.
 - A scheduled backup that could not start raised no alert.
 - Databases and SFTP accounts stay listed as they were when their deletion could not be queued.
 - Website logs with a time range: "Load older" could show up without anything older to load, and the page asked the server more often than needed.
+- **Logs: SSH logins and the other live logs looked like they reloaded every few seconds.** Live updates now run in the background: no spinner, no flashing list or error. A server that needed more than 5 seconds to read its log never showed any entries. SSH logins update every 15 seconds.
 - Website settings: unsaved changes were lost when a job of the website finished.
 - Backups: "Run now" on a ZIP schedule made a tar.gz.
 - Files: folders named `logs` or `tmp` inside websites of the new layout can be changed and deleted.

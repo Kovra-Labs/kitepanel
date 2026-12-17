@@ -65,26 +65,37 @@ function useLogPages(path: string | null) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const seq = useRef(0)
+  const busy = useRef(false)
+  // quiet: a live refresh, which changes nothing on screen until new data is here
   const load = useCallback(
-    async (more: boolean, cursor = 0) => {
-      if (!path) return
+    async (more: boolean, cursor = 0, quiet = false) => {
+      if (!path || (quiet && busy.current)) return false // a slow answer must not be replaced over and over
       const n = ++seq.current
-      setLoading(true)
-      setError('')
+      busy.current = true
+      if (!quiet) {
+        setLoading(true)
+        setError('')
+      }
       try {
         const sep = path.includes('?') ? '&' : '?'
         const r = await api.get<LogPage>(path + (more && cursor ? `${sep}before=${cursor}` : ''))
-        if (n !== seq.current) return
+        if (n !== seq.current) return false
         setEntries((old) => (more ? [...old, ...r.entries] : r.entries))
         setBefore(r.before)
         setPaged(more)
+        setError('')
+        return true
       } catch (e) {
         if (n === seq.current) {
           setError(errorMessage(e))
-          if (!more) setEntries([])
+          if (!more && !quiet) setEntries([])
         }
+        return false
       } finally {
-        if (n === seq.current) setLoading(false)
+        if (n === seq.current) {
+          busy.current = false
+          setLoading(false)
+        }
       }
     },
     [path],
@@ -94,7 +105,7 @@ function useLogPages(path: string | null) {
     setBefore(0)
     load(false)
   }, [load])
-  return { entries, before, paged, loading, error, reload: () => load(false), more: () => load(true, before) }
+  return { entries, before, paged, loading, error, reload: () => load(false), refresh: () => load(false, 0, true), more: () => load(true, before) }
 }
 
 /** Live follow for a log view: on by default, paused by the user or while older pages are open. */
@@ -373,7 +384,7 @@ function SiteLogs() {
   const from = useSince(range)
   const path = domain ? `/logs/sites/${domain}/${kind}?${qs({ q: dq, ip: dip, status: kind === 'access' ? status : '', method: kind === 'access' ? method : '', since: from, limit: 200 })}` : null
   const res = useLogPages(path)
-  const follow = useFollow(res.reload, { blocked: res.paged })
+  const follow = useFollow(res.refresh, { blocked: res.paged })
 
   if (sites.loading && !sites.data) return <Card className="p-10 text-center text-muted">{t('Loading…')}</Card>
   if (!sites.data?.length) return <Card className="p-10 text-center text-[13px] text-muted">{t('No websites yet.')}</Card>
@@ -500,7 +511,7 @@ function SSHLogs() {
   const dip = useDebounced(ip)
   const from = useSince(range)
   const res = useLogPages(`/logs/ssh?${qs({ status, ip: dip, since: from, limit: 300 })}`)
-  const follow = useFollow(res.reload, { blocked: res.paged })
+  const follow = useFollow(res.refresh, { blocked: res.paged, every: 15_000 })
   const stats = useMemo(() => {
     const ok = res.entries.filter((e) => e.result === 'success').length
     const failed = res.entries.length - ok
@@ -616,7 +627,7 @@ function SourceLogs({ sourcesPath, logPath, header }: { sourcesPath: string | nu
   const current = list.find((s) => s.id === source && s.available) ?? list.find((s) => s.available)
   const isJournal = current && !current.path
   const res = useLogPages(current ? `${logPath(current.id)}?${qs({ q: dq, level: isJournal ? level : '', limit: 300 })}` : null)
-  const follow = useFollow(res.reload, { blocked: res.paged || !current })
+  const follow = useFollow(res.refresh, { blocked: res.paged || !current })
   return (
     <Card>
       <div className="border-b border-border p-4">
