@@ -50,6 +50,14 @@ Usage:
   kitepanel recaptcha-off [flags]           turn off reCAPTCHA on the sign-in page (keys are kept)
   kitepanel version
 
+Recovery (work without the web panel; run as the panel user, or use the "kitepanel" server command as root):
+  kitepanel info [flags]                    panel URL, port, entrance path, access settings and users
+  kitepanel users [flags]                   list the panel users
+  kitepanel entrance [show|new|off] [flags] show, renew or remove the secret entrance path
+  kitepanel ip-allow-off [flags]            clear the IP allow-list
+  kitepanel 2fa-off <user> [flags]          turn off two-factor sign-in for a user
+  kitepanel enable-user <user> [flags]      re-activate a disabled user
+
 Run "kitepanel serve -h" for flags. Flags can also be set with KITEPANEL_* environment variables.
 `
 
@@ -72,6 +80,18 @@ func main() {
 		err = restorePanel(args)
 	case "recaptcha-off":
 		err = recaptchaOff(args)
+	case "info":
+		err = panelInfo(args)
+	case "users":
+		err = listUsers(args)
+	case "entrance":
+		err = entrance(args)
+	case "ip-allow-off":
+		err = ipAllowOff(args)
+	case "2fa-off":
+		err = twoFAOff(args)
+	case "enable-user":
+		err = enableUser(args)
 	case "version":
 		fmt.Println(Version)
 	default:

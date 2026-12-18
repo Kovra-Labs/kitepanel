@@ -178,4 +178,9 @@ echo "  =================================================================="
 echo "  The certificate is self-signed: accept it in your browser."
 echo "  Open port $PORT/tcp in your cloud provider's firewall if it has one."
 if [ -f "$CRED" ]; then echo "  These details are also in $CRED: delete it after your first login."; fi
-echo "  Reset a password:  sudo -u kitepanel /opt/kitepanel/panel/kitepanel reset-password ${OWNER:-<username>} -data /var/lib/kitepanel"
+for _ in $(seq 1 5); do [ -x /usr/local/bin/kitepanel ] && break; sleep 1; done  # written by kite-agent
+if [ -x /usr/local/bin/kitepanel ]; then
+  echo "  Server command (when the panel is down or you are locked out):  sudo kitepanel"
+else
+  echo "  Reset a password:  sudo -u kitepanel /opt/kitepanel/panel/kitepanel reset-password ${OWNER:-<username>} -data /var/lib/kitepanel"
+fi

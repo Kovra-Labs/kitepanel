@@ -137,15 +137,41 @@ Click the version number in the panel, then **Check for updates**. Updates are d
 signed GitHub releases and checked before they are installed. If something goes wrong, use
 **Roll back** to return to the previous version. The *What's new* list shows what changed.
 
-## Forgot your password?
+## When the panel is down or you are locked out
 
-Log in to the server with SSH and run (replace `USERNAME` with your panel username):
+Log in to the server with SSH and use the `kitepanel` server command (short name: `kp`). Run it
+without arguments for a menu:
+
+```bash
+sudo kitepanel
+```
+
+| Command | What it does |
+|---------|--------------|
+| `sudo kitepanel info` | panel URL, port, entrance path and users |
+| `sudo kitepanel status` | checks the services, the panel port, UFW, disk and memory |
+| `sudo kitepanel restart` | restarts the panel and the agent (also `start`, `stop`; add `panel` or `agent` for one) |
+| `sudo kitepanel logs [panel\|agent] [-f]` | the last log lines (`-f` follows them) |
+| `sudo kitepanel reset-password USERNAME` | prints a new random password (and turns off 2FA for that user) |
+| `sudo kitepanel 2fa-off USERNAME` | turns off two-factor sign-in, e.g. after losing your phone and recovery codes |
+| `sudo kitepanel enable-user USERNAME` | re-activates a disabled user |
+| `sudo kitepanel users` | lists the panel users |
+| `sudo kitepanel entrance [show\|new\|off]` | shows, renews or removes the secret entrance path |
+| `sudo kitepanel ip-allow-off` | clears the IP allow-list, when your IP address changed |
+| `sudo kitepanel recaptcha-off` | turns off reCAPTCHA on the sign-in page |
+| `sudo kitepanel port NUMBER` | moves the panel to another port (UFW and the agent follow) |
+| `sudo kitepanel rollback` | goes back to the version before the last update |
+| `sudo kitepanel update [X.Y.Z]` | reinstalls or updates with the installer, which also repairs damaged files; your data is kept |
+| `sudo kitepanel restore FILE` | restores a panel backup |
+
+Commands that change a setting restart the panel for you. Add `KP_YES=1` before the command to skip
+the confirmation questions. The agent installs the command in `/usr/local/bin` and keeps it up to date.
+
+If the command is missing (an older install), reset a password with the panel program itself:
 
 ```bash
 sudo -u kitepanel /opt/kitepanel/panel/kitepanel reset-password USERNAME -data /var/lib/kitepanel
 ```
-
-It prints a new random password.
 
 ## Where KitePanel keeps its files
 
@@ -155,6 +181,7 @@ It prints a new random password.
 | `/opt/kitepanel/bin` | the agent, which runs as root |
 | `/var/lib/kitepanel` | panel data (database, settings, keys) |
 | `/etc/kitepanel/env` | panel address and data folder |
+| `/usr/local/bin/kitepanel` | the server command for recovery (`kp` is a short name) |
 | `/www/wwwroot/<domain>` | the files of each website |
 
 ## Features
@@ -288,7 +315,7 @@ which the panel also shows under *What's new*.
 
 | Path | Purpose |
 |---|---|
-| `cmd/kitepanel` | panel program (serve, reset-password, add-server) |
+| `cmd/kitepanel` | panel program (serve, add-server and the recovery commands) |
 | `cmd/kite-agent` | agent program (enroll, run) |
 | `internal/api` | HTTP API, WebSockets, middleware |
 | `internal/hub` | agent connections, jobs, live updates to the browser |
