@@ -9,7 +9,7 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
-## [Unreleased]
+## [0.30.0] - 2026-12-18
 
 ### Added
 - **Server command for when the panel is down or locks you out.** Run `sudo kitepanel` (short: `sudo kp`) over SSH for a menu, or a command: `info` (panel URL, port, entrance path and users), `status` (services, port, firewall, disk and memory), `start`/`stop`/`restart`, `logs`, `reset-password`, `2fa-off`, `enable-user`, `users`, `entrance show|new|off`, `ip-allow-off`, `recaptcha-off`, `port <number>` (also updates the firewall and the local agent), `rollback` to the version before the last update, `update` to reinstall or repair with the installer (data is kept) and `restore`. The agent installs it in `/usr/local/bin` and keeps it up to date, also after updates from the panel. Changes that need it restart the panel for you.
