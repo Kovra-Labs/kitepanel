@@ -65,6 +65,8 @@ func main() {
 		}
 		if os.Geteuid() != 0 && !*dry {
 			slog.Warn("not running as root: installs will fail (use --dry-run for testing)")
+		} else if !*dry {
+			installServerCLI()
 		}
 		agent.New(cfg, Version, *dry).Run(ctx)
 	case "archive-zip": // internal: run as a website's user by the agent
