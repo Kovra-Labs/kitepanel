@@ -7,6 +7,7 @@ import { useApi, useDocumentTitle } from '../lib/hooks'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import { dateTime } from '../lib/format'
 import type { Job } from '../lib/types'
+import { useOpenJobs } from '../components/jobs'
 import { Alert, Badge, Button, Card, CardHeader, Checkbox, EmptyState, Field, IconButton, Input, LiveStamp, Loading, Modal, PageHeader, Segmented, Select, Tabs, Textarea, cx, useConfirm, useToast } from '../components/ui'
 import { DataTable, downloadCSV, Pager, type Column } from '../components/datatable'
 import { LineChart } from '../components/charts'
@@ -117,16 +118,19 @@ function useJob(onDone: () => void) {
       [ids, onDone, toast],
     ),
   )
-  return async (method: 'post' | 'put', url: string, body: object = {}) => {
+  const jobs = useOpenJobs()
+  const run = async (method: 'post' | 'put', url: string, body: object = {}) => {
     try {
       const j = method === 'post' ? await api.post<Job>(url, body) : await api.put<Job>(url, body)
       ids.add(j.id)
+      jobs.track(j)
       return true
     } catch (e) {
       toast('danger', errorMessage(e))
       return false
     }
   }
+  return { run, running: jobs.running }
 }
 
 function useStats(hours: string) {
@@ -482,9 +486,11 @@ function SiteEditor({ site, onClose, save }: { site: SiteWAF; onClose: () => voi
   )
 }
 
-function Sites({ data, run }: { data: WAFData; run: ReturnType<typeof useJob> }) {
+function Sites({ data, jobs: { run, running } }: { data: WAFData; jobs: ReturnType<typeof useJob> }) {
   const t = useT()
   const [edit, setEdit] = useState<SiteWAF | null>(null)
+  const [toggled, setToggled] = useState('')
+  const applying = running('waf.sync')
   const stats = useStats('24')
   const updatedAt = useWafLive(stats.reload)
   const blocked = useMemo(() => new Map((stats.data?.sites ?? []).map((c) => [c.key, c.count])), [stats.data])
@@ -513,7 +519,7 @@ function Sites({ data, run }: { data: WAFData; run: ReturnType<typeof useJob> })
       align: 'right',
       cell: (s) => (
         <span className="inline-flex items-center gap-2">
-          <Button size="sm" variant="secondary" onClick={() => save({ ...s, enabled: !s.enabled })}>
+          <Button size="sm" variant="secondary" loading={applying && toggled === s.id} disabled={applying} onClick={() => (setToggled(s.id), save({ ...s, enabled: !s.enabled }))}>
             {s.enabled ? t('Turn off') : t('Turn on')}
           </Button>
           <IconButton label={t('Configure {domain}', { domain: s.domain })} onClick={() => setEdit(s)}>
@@ -539,7 +545,7 @@ function Sites({ data, run }: { data: WAFData; run: ReturnType<typeof useJob> })
 const toLines = (l: string[]) => l.join('\n')
 const fromLines = (s: string) => s.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean)
 
-function Lists({ data, run }: { data: WAFData; run: ReturnType<typeof useJob> }) {
+function Lists({ data, jobs: { run, running } }: { data: WAFData; jobs: ReturnType<typeof useJob> }) {
   const t = useT()
   const toast = useToast()
   const [black, setBlack] = useState(toLines(data.blacklist))
@@ -579,7 +585,7 @@ function Lists({ data, run }: { data: WAFData; run: ReturnType<typeof useJob> })
           </Field>
         </div>
         <div className="flex justify-end border-t border-border px-5 py-3">
-          <Button loading={busy} onClick={save}>
+          <Button loading={busy || running('waf.sync')} onClick={save}>
             {t('Save & apply')}
           </Button>
         </div>
@@ -623,7 +629,7 @@ function Lists({ data, run }: { data: WAFData; run: ReturnType<typeof useJob> })
 
 const common = ['CN', 'RU', 'KP', 'IR', 'BR', 'IN', 'VN', 'ID', 'US', 'NL', 'DE', 'SG', 'UA', 'PK', 'NG', 'TR', 'RO', 'KR', 'HK', 'TW']
 
-function Region({ data, run }: { data: WAFData; run: ReturnType<typeof useJob> }) {
+function Region({ data, jobs: { run, running } }: { data: WAFData; jobs: ReturnType<typeof useJob> }) {
   const t = useT()
   const [sel, setSel] = useState<string[]>(data.countries)
   const [q, setQ] = useState('')
@@ -671,7 +677,7 @@ function Region({ data, run }: { data: WAFData; run: ReturnType<typeof useJob> }
         </div>
         <div className="flex justify-end border-t border-border px-5 py-3">
           <Button
-            loading={busy}
+            loading={busy || running('waf.sync')}
             onClick={async () => {
               setBusy(true)
               await run('put', '/waf/global', { blacklist: data.blacklist, whitelist: data.whitelist, countries: sel, auto_ban: data.auto_ban })
@@ -695,7 +701,7 @@ export default function Waf() {
   const [params, setParams] = useSearchParams()
   const [hours, setHours] = useState('24')
   const data = useApi<WAFData>('/waf')
-  const run = useJob(data.reload)
+  const jobs = useJob(data.reload)
   // Changes by another admin (or an IP blocked from another tab) show up here too.
   const reloadData = data.reload
   useRealtimeEvent(
@@ -762,9 +768,9 @@ export default function Waf() {
           {tab === 'overview' && <Overview hours={hours} setHours={setHours} block={block} />}
           {tab === 'map' && <AttackMap hours={hours} setHours={setHours} block={block} />}
           {tab === 'events' && <Events hours={hours} setHours={setHours} block={block} />}
-          {tab === 'sites' && <Sites data={data.data} run={run} />}
-          {tab === 'lists' && <Lists key={JSON.stringify([data.data.blacklist, data.data.whitelist, data.data.auto_ban])} data={data.data} run={run} />}
-          {tab === 'region' && <Region key={data.data.countries.join()} data={data.data} run={run} />}
+          {tab === 'sites' && <Sites data={data.data} jobs={jobs} />}
+          {tab === 'lists' && <Lists key={JSON.stringify([data.data.blacklist, data.data.whitelist, data.data.auto_ban])} data={data.data} jobs={jobs} />}
+          {tab === 'region' && <Region key={data.data.countries.join()} data={data.data} jobs={jobs} />}
         </div>
       )}
     </>

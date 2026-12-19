@@ -52,8 +52,6 @@ function CleanPanel() {
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [lines, setLines] = useState<string[]>([])
-  const box = useRef<HTMLPreElement>(null)
   const autoScanned = useRef(false)
   // Set when the user starts a clean, so its end (not a scan) is announced once.
   const asked = useRef(false)
@@ -62,7 +60,6 @@ function CleanPanel() {
     async (isScan: boolean, items: string[] = []) => {
       setBusy(true)
       setError('')
-      setLines([])
       asked.current = !isScan
       try {
         const r = await api.post<{ report: Report }>('/clean', { scan: isScan, items, keep_backups: keep, log_mb: logMB })
@@ -124,19 +121,11 @@ function CleanPanel() {
   useRealtimeEvent(
     useCallback(
       (e: RtEvent) => {
-        const d = (e.data ?? {}) as { job_id?: string; line?: string; id?: string }
-        if (!report?.job_id) return
-        if (e.type === 'job.log' && d.job_id === report.job_id && d.line !== undefined) setLines((l) => [...l.slice(-2000), d.line!])
-        if (e.type === 'job.done' && d.id === report.job_id) void load()
+        if (e.type === 'job.done' && report?.job_id && (e.data as { id?: string }).id === report.job_id) void load()
       },
       [report?.job_id, load],
     ),
   )
-
-  useEffect(() => {
-    const el = box.current
-    if (el) el.scrollTop = el.scrollHeight
-  }, [lines])
 
   const sizes = new Map((scan?.items ?? []).map((i) => [i.id, i]))
   const running = !!report?.running
@@ -218,13 +207,6 @@ function CleanPanel() {
       </div>
       {stale && <p className="text-xs text-warn-text">{t('Scan again to update the sizes for these limits.')}</p>}
 
-      {(cleaning || lines.length > 0) && (
-        <pre ref={box} role="log" aria-live="polite" className="h-48 overflow-auto rounded-lg bg-term p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap text-term-fg">
-          {lines.join('\n') || t('Waiting for output…')}
-          {running && <span className="animate-pulse">▍</span>}
-        </pre>
-      )}
-
       {confirm ? (
         <div className="flex flex-col gap-3 rounded-lg bg-surface-2 p-3 text-[13px] sm:flex-row sm:items-center sm:justify-between">
           <span className={chosen.some((i) => !i.safe) ? 'text-danger-text' : 'text-muted'}>
@@ -262,10 +244,10 @@ function CleanPanel() {
             )}
           </span>
           <div className="flex gap-2">
-            <Button variant="secondary" icon={<RefreshCw className="size-4" />} loading={busy && !confirm} disabled={running} onClick={() => start(true)}>
+            <Button variant="secondary" icon={<RefreshCw className="size-4" />} loading={(busy && !confirm) || (running && !cleaning)} disabled={running} onClick={() => start(true)}>
               {t('Scan again')}
             </Button>
-            <Button icon={<BrushCleaning className="size-4" />} disabled={running || !scan || stale || chosen.length === 0} onClick={() => setConfirm(true)}>
+            <Button icon={<BrushCleaning className="size-4" />} loading={cleaning} disabled={running || !scan || stale || chosen.length === 0} onClick={() => setConfirm(true)}>
               {t('Clean selected')}
             </Button>
           </div>

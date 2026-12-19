@@ -234,6 +234,8 @@ const id: Record<string, string> = {
   'nginx is not installed: install it from the App Store': 'nginx belum terpasang: pasang dari App Store',
   'failed; not managed by KitePanel, so it was left alone. Check it in the Terminal': 'gagal; tidak dikelola KitePanel sehingga dibiarkan. Periksa lewat Terminal',
   'a repair is already running': 'perbaikan sedang berjalan',
+  'this task is already running': 'tugas ini sedang berjalan',
+  'This task wrote no output.': 'Tugas ini tidak menulis keluaran.',
   'the server agent is offline': 'agent server sedang offline',
 
   // All other screens

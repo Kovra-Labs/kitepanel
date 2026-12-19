@@ -171,7 +171,8 @@ func (s *Server) fetchOffsite(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 422, err.Error())
 		return
 	}
-	job, err := s.queueJob(r.Context(), actorID(r), nil, spec.ActionOffsiteFetch, "Download backup "+in.File+" from off-site storage", "", f)
+	job, err := s.queueJobOnce(r.Context(), actorID(r), nil, spec.ActionOffsiteFetch, "Download backup "+in.File+" from off-site storage", "", f,
+		map[string]any{"kind": in.Kind, "name": in.Name, "file": in.File})
 	if err != nil {
 		jobErr(w, r, err)
 		return

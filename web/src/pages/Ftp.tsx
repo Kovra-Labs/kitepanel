@@ -9,7 +9,7 @@ import { ftpUserError, systemPasswordError } from '../lib/validate'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import { ago } from '../lib/format'
 import type { Job, Site } from '../lib/types'
-import { JobProgress } from '../components/jobs'
+import { JobProgress, useOpenJobs } from '../components/jobs'
 import { ActionMenu, Alert, Badge, Button, Card, Checkbox, ConfirmModal, CopyField, EmptyState, Field, Input, Loading, Modal, PageHeader, Select, Table, useToast } from '../components/ui'
 import { useT } from '../lib/i18n'
 
@@ -145,6 +145,7 @@ export default function Ftp() {
   const [resetting, setResetting] = useState<FTPAccount | null>(null)
   const [deleting, setDeleting] = useState<FTPAccount | null>(null)
   const [jobId, setJobId] = useState<string | null>(null)
+  const jobs = useOpenJobs()
   const reload = list.reload
   useRealtimeEvent(useCallback((e: RtEvent) => (e.type === 'server.apps' || (e.type === 'job.done' && (e.data as Job).action === 'ftp.account')) && reload(), [reload]))
 
@@ -224,8 +225,8 @@ export default function Ftp() {
                       <div className="flex justify-end">
                         <ActionMenu
                           items={[
-                            { label: t('Reset password'), icon: <KeyRound />, hidden: a.status !== 'active', onClick: () => setResetting(a) },
-                            { label: t('Delete'), icon: <Trash2 />, danger: true, hidden: a.status === 'deleting' || a.status === 'pending', onClick: () => setDeleting(a) },
+                            { label: t('Reset password'), icon: <KeyRound />, loading: jobs.running('ftp.account', { id: a.id }), hidden: a.status !== 'active', onClick: () => setResetting(a) },
+                            { label: t('Delete'), icon: <Trash2 />, danger: true, loading: jobs.running('ftp.account', { id: a.id }), hidden: a.status === 'deleting' || a.status === 'pending', onClick: () => setDeleting(a) },
                           ]}
                         />
                       </div>

@@ -7,6 +7,7 @@ import { useApi, useDocumentTitle, useSavedForm } from '../lib/hooks'
 import { jobDone, useLive } from '../lib/live'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import type { Job } from '../lib/types'
+import { useOpenJobs } from '../components/jobs'
 import { Alert, Badge, Button, Card, CardHeader, Checkbox, ConfirmModal, Field, IconButton, Input, LiveStamp, Loading, Modal, PageHeader, Select, Tabs, cx, useToast } from '../components/ui'
 import { DataTable, type Column } from '../components/datatable'
 import { tt, useT } from '../lib/i18n'
@@ -111,16 +112,19 @@ function useSecurityJobs(onDone: () => void) {
       [ids, onDone, toast],
     ),
   )
-  return async (method: 'post' | 'put', url: string, body: object = {}) => {
+  const jobs = useOpenJobs()
+  const run = async (method: 'post' | 'put', url: string, body: object = {}) => {
     try {
       const j = method === 'post' ? await api.post<Job>(url, body) : await api.put<Job>(url, body)
       ids.add(j.id)
+      jobs.track(j)
       return true
     } catch (e) {
       toast('danger', errorMessage(e))
       return false
     }
   }
+  return { run, running: jobs.running }
 }
 
 function OverviewTab({ o, go }: { o: Overview['status']; go: (t: Tab) => void }) {
@@ -184,12 +188,13 @@ function OverviewTab({ o, go }: { o: Overview['status']; go: (t: Tab) => void })
   )
 }
 
-function FirewallTab({ o, panelPort, run }: { o: Overview['status']; panelPort: number; run: ReturnType<typeof useSecurityJobs> }) {
+function FirewallTab({ o, panelPort, jobs: { run, running } }: { o: Overview['status']; panelPort: number; jobs: ReturnType<typeof useSecurityJobs> }) {
   const t = useT()
   const ufw = o.ufw
   const [adding, setAdding] = useState(false)
   const [del, setDel] = useState<UFWRule | null>(null)
   const [toggle, setToggle] = useState(false)
+  const applying = running('security.job')
   const cols: Column<UFWRule>[] = [
     { key: 'n', header: '#', cell: (r) => <span className="text-muted tabular-nums">{r.number}</span> },
     { key: 'to', header: 'Port', primary: true, cell: (r) => <span className="font-mono text-[13px]">{r.to}</span> },
@@ -201,7 +206,7 @@ function FirewallTab({ o, panelPort, run }: { o: Overview['status']; panelPort: 
       header: <span className="sr-only">{t('Actions')}</span>,
       align: 'right',
       cell: (r) => (
-        <IconButton label={t('Delete rule {number}', { number: r.number })} onClick={() => setDel(r)}>
+        <IconButton label={t('Delete rule {number}', { number: r.number })} disabled={applying} onClick={() => setDel(r)}>
           <Trash2 className="size-4" />
         </IconButton>
       ),
@@ -220,13 +225,13 @@ function FirewallTab({ o, panelPort, run }: { o: Overview['status']; panelPort: 
           </p>
         </div>
         <Field label={t('Incoming by default')} htmlFor="fw-in">
-          <Select id="fw-in" className="w-40" value={ufw.incoming || 'deny'} onChange={(e) => run('put', '/security/firewall/default', { incoming: e.target.value })}>
+          <Select id="fw-in" className="w-40" value={ufw.incoming || 'deny'} disabled={applying} onChange={(e) => run('put', '/security/firewall/default', { incoming: e.target.value })}>
             <option value="deny">{t('Deny')}</option>
             <option value="reject">{t('Reject')}</option>
             <option value="allow">{t('Allow')}</option>
           </Select>
         </Field>
-        <Button variant={ufw.active ? 'secondary' : 'primary'} onClick={() => setToggle(true)}>
+        <Button variant={ufw.active ? 'secondary' : 'primary'} loading={running('security.job', { op: 'ufw_enable' }) || running('security.job', { op: 'ufw_disable' })} disabled={applying} onClick={() => setToggle(true)}>
           {ufw.active ? t('Turn off') : t('Turn on')}
         </Button>
       </Card>
@@ -235,7 +240,7 @@ function FirewallTab({ o, panelPort, run }: { o: Overview['status']; panelPort: 
           title={t('Rules')}
           description={t('Matched top to bottom; the first match wins.')}
           actions={
-            <Button size="sm" icon={<Plus className="size-4" />} onClick={() => setAdding(true)}>
+            <Button size="sm" icon={<Plus className="size-4" />} loading={running('security.job', { op: 'ufw_add' })} disabled={applying} onClick={() => setAdding(true)}>
               {t('Add rule')}
             </Button>
           }
@@ -333,7 +338,7 @@ function AddRule({ onClose, onAdd }: { onClose: () => void; onAdd: (r: object) =
   )
 }
 
-function SSHTab({ o, run }: { o: Overview['status']; run: ReturnType<typeof useSecurityJobs> }) {
+function SSHTab({ o, jobs: { run, running } }: { o: Overview['status']; jobs: ReturnType<typeof useSecurityJobs> }) {
   const t = useT()
   const s = o.ssh
   const [v, setV] = useState({ port: String(s.port), permit_root_login: s.permit_root_login, password_auth: s.password_auth, max_auth_tries: String(s.max_auth_tries) })
@@ -372,7 +377,7 @@ function SSHTab({ o, run }: { o: Overview['status']; run: ReturnType<typeof useS
       </div>
       <div className="flex flex-wrap items-center justify-end gap-3 border-t border-border px-5 py-3">
         {s.socket && <span className="mr-auto text-xs text-muted">{t('This server starts SSH through ssh.socket; the socket is restarted for port changes.')}</span>}
-        <Button onClick={() => (risky ? setConfirm(true) : run('put', '/security/ssh', body))}>{t('Save')}</Button>
+        <Button loading={running('security.job', { op: 'ssh' })} onClick={() => (risky ? setConfirm(true) : run('put', '/security/ssh', body))}>{t('Save')}</Button>
       </div>
       <ConfirmModal
         open={confirm}
@@ -400,7 +405,7 @@ const durations = [
   ['-1', 'Forever'],
 ]
 
-function Fail2banTab({ o, run, reload }: { o: Overview['status']; run: ReturnType<typeof useSecurityJobs>; reload: () => void }) {
+function Fail2banTab({ o, jobs: { run, running }, reload }: { o: Overview['status']; jobs: ReturnType<typeof useSecurityJobs>; reload: () => void }) {
   const t = useT()
   const toast = useToast()
   const f = o.fail2ban
@@ -449,7 +454,7 @@ function Fail2banTab({ o, run, reload }: { o: Overview['status']; run: ReturnTyp
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-5 py-3">
           <Checkbox label={t('Enabled')} checked={v.enabled} onChange={(e) => setV({ ...v, enabled: e.target.checked })} />
-          <Button onClick={() => run('put', '/security/fail2ban/sshd', v)}>{t('Save')}</Button>
+          <Button loading={running('security.job', { op: 'jail' })} onClick={() => run('put', '/security/fail2ban/sshd', v)}>{t('Save')}</Button>
         </div>
       </Card>
       <Card>
@@ -512,7 +517,7 @@ export default function Security() {
   useDocumentTitle(tr('Security'), panelName)
   const [params, setParams] = useSearchParams()
   const res = useApi<Overview>('/security')
-  const run = useSecurityJobs(res.reload)
+  const jobs = useSecurityJobs(res.reload)
   // Banned IPs, firewall and SSH state change on the server by themselves.
   const updatedAt = useLive(res.reload, { every: 15_000, on: jobDone('security.') })
   const tabs: { value: Tab; label: string }[] = [
@@ -537,9 +542,9 @@ export default function Security() {
       ) : (
         <>
           {tab === 'overview' && <OverviewTab o={o} go={go} />}
-          {tab === 'firewall' && <FirewallTab o={o} panelPort={res.data!.panel_port} run={run} />}
-          {tab === 'ssh' && <SSHTab o={o} run={run} />}
-          {tab === 'fail2ban' && <Fail2banTab key={JSON.stringify(o.fail2ban.ssh_jail)} o={o} run={run} reload={res.reload} />}
+          {tab === 'firewall' && <FirewallTab o={o} panelPort={res.data!.panel_port} jobs={jobs} />}
+          {tab === 'ssh' && <SSHTab o={o} jobs={jobs} />}
+          {tab === 'fail2ban' && <Fail2banTab key={JSON.stringify(o.fail2ban.ssh_jail)} o={o} jobs={jobs} reload={res.reload} />}
         </>
       )}
     </>

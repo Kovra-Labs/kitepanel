@@ -114,7 +114,7 @@ func (s *Server) queueGitDeploy(r *http.Request, x *store.Site, userID *string) 
 	if err := j.Validate(); err != nil {
 		return nil, 422, err.Error()
 	}
-	job, err := s.queueJob(r.Context(), userID, &x.ID, spec.ActionGitDeploy, "Deploy "+x.Domain+" from Git ("+g.Branch+")", "", j)
+	job, err := s.queueJobOnce(r.Context(), userID, &x.ID, spec.ActionGitDeploy, "Deploy "+x.Domain+" from Git ("+g.Branch+")", "", j, nil)
 	if err != nil {
 		var c errConflict
 		if errors.As(err, &c) {

@@ -369,7 +369,7 @@ func (s *Server) runCron(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	job, err := s.queueJob(r.Context(), actorID(r), c.SiteID, spec.ActionCronRun, "Run cron job "+c.Name, c.ID, cronSpec(c, s.cronRuntimes(r.Context(), c, nil)))
+	job, err := s.queueJobOnce(r.Context(), actorID(r), c.SiteID, spec.ActionCronRun, "Run cron job "+c.Name, c.ID, cronSpec(c, s.cronRuntimes(r.Context(), c, nil)), nil)
 	if err != nil {
 		jobErr(w, r, err)
 		return

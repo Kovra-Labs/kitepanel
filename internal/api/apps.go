@@ -189,6 +189,15 @@ func (s *Server) queueAppJob(ctx context.Context, sv *store.Server, userID *stri
 	if !s.hub.Online(sv.ID) {
 		return nil, 409, hub.ErrOffline
 	}
+	if userID != nil {
+		s.onceMu.Lock()
+		defer s.onceMu.Unlock()
+		if busy, err := s.appJobOpen(ctx, app, in.Version); err != nil {
+			return nil, 500, errors.New("internal error")
+		} else if busy {
+			return nil, 409, errJobRunning
+		}
+	}
 	in.Purge = in.Purge && action == catalog.ActionRemove
 	params, _ := json.Marshal(in)
 	job := &store.Job{ServerID: sv.ID, UserID: userID, Action: action, Params: string(params)}
@@ -205,6 +214,24 @@ func (s *Server) queueAppJob(ctx context.Context, sv *store.Server, userID *stri
 
 var jobActionRe = regexp.MustCompile(`^[a-z][a-z0-9_.]{0,39}$`)
 
+// appJobOpen reports an unfinished install, update or removal of the app: of this version, or of
+// any version when only one can be installed.
+func (s *Server) appJobOpen(ctx context.Context, app *catalog.App, version string) (bool, error) {
+	for _, action := range []string{catalog.ActionInstall, catalog.ActionUpdate, catalog.ActionRemove} {
+		open, err := s.store.ListJobs(ctx, nil, "", action, true, 100)
+		if err != nil {
+			return false, err
+		}
+		for _, j := range open {
+			var p appActionInput
+			if json.Unmarshal([]byte(j.Params), &p) == nil && p.App == app.ID && (!app.Multi || p.Version == version) {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
 func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 	ids, err := s.allowedSites(r.Context(), userFrom(r.Context()))
 	if err != nil {
@@ -217,7 +244,7 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 422, "invalid action")
 		return
 	}
-	jobs, err := s.store.ListJobs(r.Context(), ids, siteID, action, 50)
+	jobs, err := s.store.ListJobs(r.Context(), ids, siteID, action, r.URL.Query().Get("open") == "1", 50)
 	if err != nil {
 		internalErr(w, r, err)
 		return
@@ -334,8 +361,8 @@ func (s *Server) putAppConfig(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 422, err.Error())
 		return
 	}
-	job, err := s.queueJob(r.Context(), actorID(r), nil, spec.ActionAppConfig, "Configure "+app.Name+" "+version, "",
-		spec.AppConfig{App: app.ID, Version: version, Values: values})
+	job, err := s.queueJobMeta(r.Context(), actorID(r), nil, spec.ActionAppConfig, "Configure "+app.Name+" "+version, "",
+		spec.AppConfig{App: app.ID, Version: version, Values: values}, map[string]any{"app": app.ID, "version": version})
 	if err != nil {
 		jobErr(w, r, err)
 		return
@@ -369,7 +396,8 @@ func (s *Server) appService(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 422, app.Name+" runs per website: choose it in a website's settings")
 		return
 	}
-	job, err := s.queueJob(r.Context(), actorID(r), nil, spec.ActionService, strings.ToUpper(in.Op[:1])+in.Op[1:]+" "+app.Name+" "+in.Version, "", in)
+	job, err := s.queueJobOnce(r.Context(), actorID(r), nil, spec.ActionService, strings.ToUpper(in.Op[:1])+in.Op[1:]+" "+app.Name+" "+in.Version, "", in,
+		map[string]any{"app": app.ID, "version": in.Version, "op": in.Op})
 	if err != nil {
 		jobErr(w, r, err)
 		return
@@ -425,7 +453,7 @@ func (s *Server) putAppFile(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 422, err.Error())
 		return
 	}
-	job, err := s.queueJob(r.Context(), actorID(r), nil, spec.ActionAppFile, "Edit "+in.Path, "", in)
+	job, err := s.queueJobMeta(r.Context(), actorID(r), nil, spec.ActionAppFile, "Edit "+in.Path, "", in, map[string]any{"app": app.ID, "version": in.Version})
 	if err != nil {
 		jobErr(w, r, err)
 		return
@@ -463,7 +491,7 @@ func (s *Server) putAppOptions(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 422, err.Error())
 		return
 	}
-	job, err := s.queueJob(r.Context(), actorID(r), nil, spec.ActionAppOptions, "Change "+app.Name+" "+in.Version+" extensions", "", in)
+	job, err := s.queueJobMeta(r.Context(), actorID(r), nil, spec.ActionAppOptions, "Change "+app.Name+" "+in.Version+" extensions", "", in, map[string]any{"app": app.ID, "version": in.Version})
 	if err != nil {
 		jobErr(w, r, err)
 		return

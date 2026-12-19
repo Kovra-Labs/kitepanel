@@ -10,7 +10,7 @@ import { useLive } from '../lib/live'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import { ago } from '../lib/format'
 import type { Database, Job, Site } from '../lib/types'
-import { JobProgress } from '../components/jobs'
+import { JobProgress, useOpenJobs } from '../components/jobs'
 import { AppLogo } from '../components/applogo'
 import { Alert, Badge, Button, Card, ConfirmModal, EmptyState, Field, IconButton, Input, Loading, Modal, PageHeader, Select, Table, useCopy, useToast } from '../components/ui'
 import { useT } from '../lib/i18n'
@@ -247,6 +247,7 @@ export default function Databases() {
   const [creating, setCreating] = useState(false)
   const [creds, setCreds] = useState<{ db: Database; password: string; port?: number } | null>(null)
   const [jobId, setJobId] = useState<string | null>(null)
+  const jobs = useOpenJobs()
   const [deleting, setDeleting] = useState<Database | null>(null)
   const [resetting, setResetting] = useState<Database | null>(null)
   const [pwReset, setPwReset] = useState(0) // a shown password is the old one after a reset
@@ -288,6 +289,7 @@ export default function Databases() {
                 key={id}
                 variant="secondary"
                 icon={<AppLogo id={id} name={toolName[id]} size="xs" />}
+                loading={!tools.data?.[id].ready && jobs.running('dbtools.sync')}
                 disabled={!tools.data || (!admin && !tools.data[id].ready)}
                 title={tools.data?.[id].ready ? tr('Open {v0} in a new tab', { v0: toolName[id] }) : tools.data?.[id].installed ? tr('Set up web access') : tr('Install {v0} from the App Store', { v0: toolName[id] })}
                 onClick={() => openTool(id)}
@@ -362,10 +364,10 @@ export default function Databases() {
                             {toolName[toolFor(d.engine)]}
                           </Button>
                         )}
-                        <Button size="sm" variant="secondary" icon={<KeyRound className="size-3.5" />} disabled={d.status !== 'active'} onClick={() => setResetting(d)}>
+                        <Button size="sm" variant="secondary" icon={<KeyRound className="size-3.5" />} loading={jobs.running('db.password', { id: d.id })} disabled={d.status !== 'active'} onClick={() => setResetting(d)}>
                           {tr('Password')}
                         </Button>
-                        <Button size="sm" variant="ghost" className="hover:text-danger-text" icon={<Trash2 className="size-3.5" />} disabled={d.status === 'deleting'} onClick={() => setDeleting(d)}>
+                        <Button size="sm" variant="ghost" className="hover:text-danger-text" icon={<Trash2 className="size-3.5" />} loading={d.status === 'deleting'} onClick={() => setDeleting(d)}>
                           {tr('Delete')}
                         </Button>
                       </div>

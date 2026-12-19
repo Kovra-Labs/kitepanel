@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { tn, tt, useT } from '../lib/i18n'
 import { createPortal } from 'react-dom'
-import { MoreHorizontal } from 'lucide-react'
+import { Loader2, MoreHorizontal } from 'lucide-react'
 import { cx, IconButton } from './ui-core'
 
 // The panel's UI kit; split into modules, re-exported here so imports stay './ui'.
@@ -52,6 +52,8 @@ export interface MenuItem {
   onClick: () => void
   danger?: boolean
   hidden?: boolean
+  /** Its task is running: shown with a spinner and not clickable. */
+  loading?: boolean
 }
 
 /**
@@ -135,13 +137,14 @@ export function ActionMenu({ items, label }: { items: MenuItem[]; label?: string
                 key={i.label}
                 type="button"
                 role="menuitem"
-                className={cx('flex w-full items-center gap-2.5 px-3 py-2 text-left text-[13px] hover:bg-surface-2 focus-visible:bg-surface-2 focus-visible:outline-none', i.danger && 'text-danger')}
+                disabled={i.loading}
+                className={cx('flex w-full items-center gap-2.5 px-3 py-2 text-left text-[13px] hover:bg-surface-2 focus-visible:bg-surface-2 focus-visible:outline-none disabled:opacity-50', i.danger && 'text-danger')}
                 onClick={() => {
                   setOpen(false)
                   i.onClick()
                 }}
               >
-                <span className="text-muted [&>svg]:size-4">{i.icon}</span>
+                <span className="text-muted [&>svg]:size-4">{i.loading ? <Loader2 className="animate-spin" aria-hidden /> : i.icon}</span>
                 {tt(i.label)}
               </button>
             ))}
