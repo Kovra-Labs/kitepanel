@@ -102,14 +102,22 @@ func (s *Store) FinishJob(ctx context.Context, id string, ok bool, errMsg string
 	return s.FinishJobAs(ctx, id, status, errMsg)
 }
 
+// FinishJobAs ends a job. A job that wrote no log gets a line with its outcome, so Activity always has one.
 func (s *Store) FinishJobAs(ctx context.Context, id, status, errMsg string) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE jobs SET status=?, error=?, finished_at=? WHERE id=?`, status, errMsg, now(), id)
+	line := "done"
+	if status != JobSuccess {
+		line = strings.TrimSuffix(status+": "+errMsg, ": ")
+	}
+	_, err := s.DB.ExecContext(ctx, `UPDATE jobs SET status=?, error=?, finished_at=?, output = CASE WHEN output = ''
+		THEN '==> ' || COALESCE(CASE WHEN json_valid(params) THEN json_extract(params, '$.title') END, action) || ': ' || ? || char(10)
+		ELSE output END WHERE id=?`, status, errMsg, now(), line, id)
 	return err
 }
 
 // FailOpenJob marks a job as failed unless it has ended already; ok is false then.
 func (s *Store) FailOpenJob(ctx context.Context, id, reason string) (ok bool, err error) {
-	res, err := s.DB.ExecContext(ctx, `UPDATE jobs SET status='failed', error=?, finished_at=? WHERE id=? AND status IN ('queued','running','paused')`, reason, now(), id)
+	res, err := s.DB.ExecContext(ctx, `UPDATE jobs SET status='failed', error=?, finished_at=?, output = output || 'ERROR: ' || ? || char(10)
+		WHERE id=? AND status IN ('queued','running','paused')`, reason, now(), reason, id)
 	if err != nil {
 		return false, err
 	}
@@ -143,8 +151,8 @@ func (s *Store) OpenJobs(ctx context.Context, serverID string) ([]*Job, error) {
 }
 
 // ListJobs returns the newest jobs; allowSites != nil restricts to jobs of those websites,
-// and siteID and action narrow the list when not empty.
-func (s *Store) ListJobs(ctx context.Context, allowSites []string, siteID, action string, limit int) ([]*Job, error) {
+// siteID and action narrow the list when not empty, and open leaves out finished jobs.
+func (s *Store) ListJobs(ctx context.Context, allowSites []string, siteID, action string, open bool, limit int) ([]*Job, error) {
 	q := `SELECT id, server_id, site_id, user_id, action, params, status, error, created_at, finished_at FROM jobs WHERE 1=1`
 	args := []any{}
 	if siteID != "" {
@@ -154,6 +162,9 @@ func (s *Store) ListJobs(ctx context.Context, allowSites []string, siteID, actio
 	if action != "" {
 		q += ` AND action=?`
 		args = append(args, action)
+	}
+	if open {
+		q += ` AND status IN ('queued','running','paused')`
 	}
 	if allowSites != nil {
 		q += ` AND site_id IN (SELECT value FROM json_each(?))`

@@ -13,7 +13,7 @@ import { bytes, dateTime } from '../lib/format'
 import type { AppStatus, Job, Server, Site } from '../lib/types'
 import { canChooseWeb, formToBody, isAppType, runsApp, SiteFields, siteToForm, webServerName, type SiteFormValue } from '../components/siteform'
 import { DeleteSiteModal } from '../components/sitedelete'
-import { JobProgress, JobsTable } from '../components/jobs'
+import { JobProgress, JobsTable, useOpenJobs, type OpenJobs } from '../components/jobs'
 import { Alert, Badge, Breadcrumbs, Button, Card, CardHeader, Checkbox, CopyField, cx, Field, IconButton, Input, LiveStamp, Loading, Modal, Segmented, Select, Tabs, useToast } from '../components/ui'
 import { SiteStatus, SSLBadge, siteTypeLabel } from './Websites'
 import { tt, useT } from '../lib/i18n'
@@ -24,7 +24,7 @@ import { GitTab } from '../components/gitdeploy'
 
 type Tab = 'settings' | 'monitoring' | 'app' | 'web' | 'ssl' | 'extras' | 'git' | 'errors' | 'nginx' | 'logs' | 'activity' | 'danger'
 
-function SettingsTab({ site, server, onJob }: { site: Site; server?: Server; onJob: (id: string) => void }) {
+function SettingsTab({ site, server, jobs, onJob }: { site: Site; server?: Server; jobs: OpenJobs; onJob: (j: Job) => void }) {
   const t = useT()
   const toast = useToast()
   const { can } = useAuth()
@@ -41,7 +41,7 @@ function SettingsTab({ site, server, onJob }: { site: Site; server?: Server; onJ
     setError('')
     try {
       const r = await api.put<{ job: Job }>(`/sites/${site.id}`, formToBody(form))
-      onJob(r.job.id)
+      onJob(r.job)
     } catch (e) {
       setError(errorMessage(e))
       toast('danger', errorMessage(e))
@@ -58,7 +58,7 @@ function SettingsTab({ site, server, onJob }: { site: Site; server?: Server; onJ
           <SiteFields value={form} onChange={setForm} server={server} isNew={false} siteId={can('files') ? site.id : undefined} />
           {!readOnly && (
             <div className="flex justify-end border-t border-border pt-4">
-              <Button loading={busy} onClick={save}>
+              <Button loading={busy || jobs.running('site.apply')} onClick={save}>
                 {t('Save changes')}
               </Button>
             </div>
@@ -158,7 +158,7 @@ function AddDNSAccount({ providers, onClose, onAdded }: { providers: Record<stri
   )
 }
 
-function SSLTab({ site, server, onJob }: { site: Site; server?: Server; onJob: (id: string) => void }) {
+function SSLTab({ site, server, jobs, onJob }: { site: Site; server?: Server; jobs: OpenJobs; onJob: (j: Job) => void }) {
   const t = useT()
   const { me, can } = useAuth()
   const toast = useToast()
@@ -169,6 +169,8 @@ function SSLTab({ site, server, onJob }: { site: Site; server?: Server; onJob: (
   const [adding, setAdding] = useState(false)
   const [busy, setBusy] = useState(false)
   const dns = useApi<{ accounts: DNSAccount[]; providers: Record<string, string> }>('/dns-accounts')
+  const issuing = jobs.running('site.ssl')
+  const applying = jobs.running('site.apply')
   const hasCertbot = server?.apps.some((a) => a.id === 'certbot')
   const manage = can('sites.manage')
   const accounts = dns.data?.accounts ?? []
@@ -178,7 +180,7 @@ function SSLTab({ site, server, onJob }: { site: Site; server?: Server; onJob: (
     setBusy(true)
     try {
       const j = await api.post<Job>(`/sites/${site.id}/ssl`, { email: email.trim(), method, dns_account: chosen, wildcard: method === 'dns' && wildcard })
-      onJob(j.id)
+      onJob(j)
     } catch (e) {
       toast('danger', errorMessage(e))
     } finally {
@@ -188,7 +190,7 @@ function SSLTab({ site, server, onJob }: { site: Site; server?: Server; onJob: (
   const toggle = async (patch: Partial<SiteFormValue>) => {
     try {
       const r = await api.put<{ job: Job }>(`/sites/${site.id}`, formToBody({ ...siteToForm(site), ...patch }))
-      onJob(r.job.id)
+      onJob(r.job)
     } catch (e) {
       toast('danger', errorMessage(e))
     }
@@ -246,7 +248,7 @@ function SSLTab({ site, server, onJob }: { site: Site; server?: Server; onJob: (
               <Field label={t('Email for expiry notices')} htmlFor="ssl-email" hint={t('Optional, sent to Let\'s Encrypt only.')}>
                 <Input id="ssl-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
               </Field>
-              <Button loading={busy} disabled={!hasCertbot || (method === 'dns' && !chosen)} icon={site.ssl ? <RefreshCw className="size-4" /> : <Lock className="size-4" />} onClick={issue}>
+              <Button loading={busy || issuing} disabled={!hasCertbot || (method === 'dns' && !chosen)} icon={site.ssl ? <RefreshCw className="size-4" /> : <Lock className="size-4" />} onClick={issue}>
                 {site.ssl ? t('Renew / re-issue now') : t('Issue certificate')}
               </Button>
             </>
@@ -256,8 +258,8 @@ function SSLTab({ site, server, onJob }: { site: Site; server?: Server; onJob: (
       <Card className="self-start">
         <CardHeader title={t('HTTPS options')} />
         <div className="space-y-3 p-5">
-          <Checkbox label={t('Serve over HTTPS')} description={t('Turn off to serve plain HTTP only (the certificate is kept).')} checked={site.ssl} disabled={!manage || (!site.ssl && !site.ssl_expires_at)} onChange={(e) => toggle({ ssl: e.target.checked, force_https: e.target.checked && site.force_https })} />
-          <Checkbox label={t('Force HTTPS')} description={t('Redirect every HTTP request to HTTPS and send HSTS.')} checked={site.force_https} disabled={!manage || !site.ssl} onChange={(e) => toggle({ force_https: e.target.checked })} />
+          <Checkbox label={t('Serve over HTTPS')} description={t('Turn off to serve plain HTTP only (the certificate is kept).')} checked={site.ssl} disabled={!manage || applying || issuing || (!site.ssl && !site.ssl_expires_at)} onChange={(e) => toggle({ ssl: e.target.checked, force_https: e.target.checked && site.force_https })} />
+          <Checkbox label={t('Force HTTPS')} description={t('Redirect every HTTP request to HTTPS and send HSTS.')} checked={site.force_https} disabled={!manage || applying || issuing || !site.ssl} onChange={(e) => toggle({ force_https: e.target.checked })} />
         </div>
       </Card>
       {adding && dns.data && (
@@ -320,7 +322,7 @@ function LogsTab({ site }: { site: Site }) {
 const hasWeb = (s: Site) => canChooseWeb(s.type) && !!s.web_server && s.web_server !== 'nginx'
 
 /** The website's process: its app, or (web) its own web server. */
-function AppTab({ site, onJob, web = false, children }: { site: Site; onJob: (id: string) => void; web?: boolean; children?: ReactNode }) {
+function AppTab({ site, jobs, onJob, web = false, children }: { site: Site; jobs: OpenJobs; onJob: (j: Job) => void; web?: boolean; children?: ReactNode }) {
   const t = useT()
   const name = webServerName(site.web_server)
   const { can } = useAuth()
@@ -334,13 +336,15 @@ function AppTab({ site, onJob, web = false, children }: { site: Site; onJob: (id
   const run = async (key: string, fn: () => Promise<Job>) => {
     setBusy(key)
     try {
-      onJob((await fn()).id)
+      onJob(await fn())
     } catch (e) {
       toast('danger', errorMessage(e))
     } finally {
       setBusy('')
     }
   }
+  const working = (key: string) => busy === key || (key === 'build' ? jobs.running('site.build') : jobs.running('site.app', { op: key }))
+  const blocked = !!busy || jobs.running('site.app') || jobs.running('site.build') // one at a time
   const st = status.data
   const running = st?.state === 'active'
   const tone = running ? 'ok' : st?.state === 'failed' ? 'danger' : 'neutral'
@@ -382,19 +386,19 @@ function AppTab({ site, onJob, web = false, children }: { site: Site; onJob: (id
           {manage && (
             <div className="ml-auto flex flex-wrap gap-2">
               {running ? (
-                <Button size="sm" variant="secondary" icon={<Square className="size-3.5" />} loading={busy === 'stop'} onClick={() => run('stop', () => api.post<Job>(`/sites/${site.id}/app`, { op: 'stop' }))}>
+                <Button size="sm" variant="secondary" icon={<Square className="size-3.5" />} loading={working('stop')} disabled={blocked} onClick={() => run('stop', () => api.post<Job>(`/sites/${site.id}/app`, { op: 'stop' }))}>
                   {t('Stop')}
                 </Button>
               ) : (
-                <Button size="sm" variant="secondary" icon={<Play className="size-3.5" />} loading={busy === 'start'} onClick={() => run('start', () => api.post<Job>(`/sites/${site.id}/app`, { op: 'start' }))}>
+                <Button size="sm" variant="secondary" icon={<Play className="size-3.5" />} loading={working('start')} disabled={blocked} onClick={() => run('start', () => api.post<Job>(`/sites/${site.id}/app`, { op: 'start' }))}>
                   {t('Start')}
                 </Button>
               )}
-              <Button size="sm" variant="secondary" icon={<RotateCw className="size-3.5" />} loading={busy === 'restart'} onClick={() => run('restart', () => api.post<Job>(`/sites/${site.id}/app`, { op: 'restart' }))}>
+              <Button size="sm" variant="secondary" icon={<RotateCw className="size-3.5" />} loading={working('restart')} disabled={blocked} onClick={() => run('restart', () => api.post<Job>(`/sites/${site.id}/app`, { op: 'restart' }))}>
                 {t('Restart')}
               </Button>
               {!web && (
-                <Button size="sm" icon={<Hammer className="size-3.5" />} disabled={!site.app_build} title={site.app_build ? undefined : t('Set a build command in Settings')} loading={busy === 'build'} onClick={() => run('build', () => api.post<Job>(`/sites/${site.id}/build`, {}))}>
+                <Button size="sm" icon={<Hammer className="size-3.5" />} disabled={!site.app_build || blocked} title={site.app_build ? undefined : t('Set a build command in Settings')} loading={working('build')} onClick={() => run('build', () => api.post<Job>(`/sites/${site.id}/build`, {}))}>
                   {t('Build')}
                 </Button>
               )}
@@ -426,7 +430,7 @@ function AppTab({ site, onJob, web = false, children }: { site: Site; onJob: (id
   )
 }
 
-function ComposeTab({ site, onJob }: { site: Site; onJob: (id: string) => void }) {
+function ComposeTab({ site, jobs, onJob }: { site: Site; jobs: OpenJobs; onJob: (j: Job) => void }) {
   const t = useT()
   const { can } = useAuth()
   const toast = useToast()
@@ -439,13 +443,15 @@ function ComposeTab({ site, onJob }: { site: Site; onJob: (id: string) => void }
   const run = async (op: string) => {
     setBusy(op)
     try {
-      onJob((await api.post<Job>(`/sites/${site.id}/app`, { op })).id)
+      onJob(await api.post<Job>(`/sites/${site.id}/app`, { op }))
     } catch (e) {
       toast('danger', errorMessage(e))
     } finally {
       setBusy('')
     }
   }
+  const working = (op: string) => busy === op || jobs.running('site.app', { op })
+  const blocked = !!busy || jobs.running('site.app') // one at a time
   const st = status.data
   const containers = st?.containers ?? []
   return (
@@ -470,13 +476,13 @@ function ComposeTab({ site, onJob }: { site: Site; onJob: (id: string) => void }
             <Badge tone={st?.state === 'active' ? 'ok' : 'neutral'}>{st ? (st.state === 'active' ? t('Running') : t('Stopped')) : '…'}</Badge>
             {manage && (
               <div className="ml-auto flex flex-wrap gap-2">
-                <Button size="sm" icon={<Play className="size-3.5" />} loading={busy === 'start'} onClick={() => run('start')}>
+                <Button size="sm" icon={<Play className="size-3.5" />} loading={working('start')} disabled={blocked} onClick={() => run('start')}>
                   {t('Build & start')}
                 </Button>
-                <Button size="sm" variant="secondary" icon={<RotateCw className="size-3.5" />} disabled={!containers.length} loading={busy === 'restart'} onClick={() => run('restart')}>
+                <Button size="sm" variant="secondary" icon={<RotateCw className="size-3.5" />} disabled={!containers.length || blocked} loading={working('restart')} onClick={() => run('restart')}>
                   {t('Restart')}
                 </Button>
-                <Button size="sm" variant="secondary" icon={<Square className="size-3.5" />} disabled={!st?.running} loading={busy === 'stop'} onClick={() => run('stop')}>
+                <Button size="sm" variant="secondary" icon={<Square className="size-3.5" />} disabled={!st?.running || blocked} loading={working('stop')} onClick={() => run('stop')}>
                   {t('Stop')}
                 </Button>
               </div>
@@ -653,6 +659,11 @@ export default function SiteDetail() {
   const [params, setParams] = useSearchParams()
   const setTab = (v: Tab) => setParams(v === 'settings' ? {} : { tab: v }, { replace: true })
   const [jobId, setJobId] = useState<string | null>(null)
+  const jobs = useOpenJobs(id)
+  const onJob = (j: Job) => {
+    jobs.track(j)
+    setJobId(j.id)
+  }
   const [term, setTerm] = useState(false)
   useDocumentTitle(site.data?.domain ?? t('Website'), panelName)
   const reload = site.reload
@@ -737,19 +748,19 @@ export default function SiteDetail() {
           <Alert tone="warn">{t('This website uses its own nginx config: domain, document root, PHP and upload changes are saved but not applied to nginx. Switch back in the Nginx tab.')}</Alert>
         </div>
       )}
-      {tab === 'settings' && <SettingsTab site={s} server={server.data ?? undefined} onJob={setJobId} />}
+      {tab === 'settings' && <SettingsTab site={s} server={server.data ?? undefined} jobs={jobs} onJob={onJob} />}
       {tab === 'monitoring' && <MonitoringTab site={s} />}
-      {tab === 'app' && (s.type === 'compose' ? <ComposeTab site={s} onJob={setJobId} /> : <AppTab site={s} onJob={setJobId} />)}
+      {tab === 'app' && (s.type === 'compose' ? <ComposeTab site={s} jobs={jobs} onJob={onJob} /> : <AppTab site={s} jobs={jobs} onJob={onJob} />)}
       {tab === 'web' && (
-        <AppTab key={s.web_server} site={s} onJob={setJobId} web>
-          {can('sites.manage') && <ConfigEditor site={s} onJob={setJobId} web />}
+        <AppTab key={s.web_server} site={s} jobs={jobs} onJob={onJob} web>
+          {can('sites.manage') && <ConfigEditor site={s} jobs={jobs} onJob={onJob} web />}
         </AppTab>
       )}
-      {tab === 'ssl' && <SSLTab site={s} server={server.data ?? undefined} onJob={setJobId} />}
-      {tab === 'extras' && <ExtrasTab site={s} onJob={setJobId} canEdit={can('sites.manage')} />}
-      {tab === 'git' && <GitTab site={s} onJob={setJobId} canEdit={can('sites.manage')} />}
-      {tab === 'errors' && <ErrorPagesTab site={s} onJob={setJobId} canEdit={can('sites.manage')} />}
-      {tab === 'nginx' && <ConfigEditor site={s} onJob={setJobId} />}
+      {tab === 'ssl' && <SSLTab site={s} server={server.data ?? undefined} jobs={jobs} onJob={onJob} />}
+      {tab === 'extras' && <ExtrasTab site={s} jobs={jobs} onJob={onJob} canEdit={can('sites.manage')} />}
+      {tab === 'git' && <GitTab site={s} jobs={jobs} onJob={onJob} canEdit={can('sites.manage')} />}
+      {tab === 'errors' && <ErrorPagesTab site={s} jobs={jobs} onJob={onJob} canEdit={can('sites.manage')} />}
+      {tab === 'nginx' && <ConfigEditor site={s} jobs={jobs} onJob={onJob} />}
       {tab === 'logs' && <LogsTab site={s} />}
       {tab === 'activity' && (
         <Card>

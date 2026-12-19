@@ -27,7 +27,7 @@ func (s *Server) securityJob(w http.ResponseWriter, r *http.Request, j spec.Secu
 		return
 	}
 	u := userFrom(r.Context())
-	job, err := s.queueJob(r.Context(), &u.ID, nil, spec.ActionSecurity, title, "", j)
+	job, err := s.queueJobMeta(r.Context(), &u.ID, nil, spec.ActionSecurity, title, "", j, map[string]any{"op": j.Op})
 	if err != nil {
 		jobErr(w, r, err)
 		return

@@ -9,6 +9,16 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
+## [Unreleased]
+
+### Changed
+- **Clean up** no longer shows a terminal log in its window. The full log is in Activity, as for every task.
+
+### Fixed
+- **Buttons could be pressed again while their task was still running.** Issue and renew SSL, start/stop/restart/build of apps and containers, Git deploy, website settings, App Store services, updates and installs, cron "Run now", backups and restores, WAF, firewall, SSH, Fail2ban, Docker, database and FTP passwords now show as loading and stay disabled until the task ends, also after reloading the page or when another user started it.
+- **The same task could be queued twice.** The server now refuses a second SSL request, app start/stop/restart, build, Git deploy, cron run, backup, restore, off-site download, archive, Docker clean-up or App Store action for the same target while the first one is unfinished. Scheduled backups and deploys on push are still queued.
+- **Activity: some tasks had an empty log.** Every finished task now has at least its result in the log, and an interrupted one says why.
+
 ## [0.30.0] - 2026-12-18
 
 ### Added

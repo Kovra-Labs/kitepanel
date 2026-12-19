@@ -153,7 +153,7 @@ func (s *Server) startBackup(ctx context.Context, userID *string, kind string, i
 	if err := b.Validate(false); err != nil {
 		return nil, err
 	}
-	return s.queueJob(ctx, userID, site, spec.ActionBackup, "Back up "+label, "", b)
+	return s.queueJobOnce(ctx, userID, site, spec.ActionBackup, "Back up "+label, "", b, map[string]any{"kind": kind, "target": id})
 }
 
 func (s *Server) runBackup(w http.ResponseWriter, r *http.Request) {
@@ -208,7 +208,7 @@ func (s *Server) restoreBackup(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 422, err.Error())
 			return
 		}
-		job, err := s.queueJob(r.Context(), actorID(r), nil, spec.ActionFullRestore, "Restore full server backup "+in.File, "", j)
+		job, err := s.queueJobOnce(r.Context(), actorID(r), nil, spec.ActionFullRestore, "Restore full server backup "+in.File, "", j, map[string]any{"file": in.File})
 		if err != nil {
 			jobErr(w, r, err)
 			return
@@ -237,7 +237,8 @@ func (s *Server) restoreBackup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 422, err.Error())
 		return
 	}
-	job, err := s.queueJob(r.Context(), actorID(r), site, spec.ActionRestore, "Restore "+label+" from "+in.File, "", b)
+	job, err := s.queueJobOnce(r.Context(), actorID(r), site, spec.ActionRestore, "Restore "+label+" from "+in.File, "", b,
+		map[string]any{"kind": in.Kind, "target": in.TargetID, "file": in.File})
 	if err != nil {
 		jobErr(w, r, err)
 		return
@@ -395,7 +396,7 @@ func (s *Server) startFullBackup(ctx context.Context, userID *string, keep int) 
 	if err := j.Validate(false); err != nil {
 		return nil, err
 	}
-	return s.queueJob(ctx, userID, nil, spec.ActionFullBackup, fmt.Sprintf("Full server backup (%d websites, %d databases)", len(j.Sites), len(j.Databases)), "", j)
+	return s.queueJobOnce(ctx, userID, nil, spec.ActionFullBackup, fmt.Sprintf("Full server backup (%d websites, %d databases)", len(j.Sites), len(j.Databases)), "", j, nil)
 }
 
 // Schedules

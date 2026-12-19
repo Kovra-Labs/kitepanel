@@ -81,6 +81,53 @@ func (s *Server) queueJobMeta(ctx context.Context, userID, siteID *string, actio
 	return job, nil
 }
 
+var errJobRunning = conflict("this task is already running")
+
+// queueJobOnce is queueJobMeta for a task a user starts by hand: it is refused while the same
+// task (action, website, ref and extra) is unfinished. Automatic tasks (no user) always queue:
+// a push during a deploy must still be deployed.
+func (s *Server) queueJobOnce(ctx context.Context, userID, siteID *string, action, title string, ref string, payload any, extra map[string]any) (*store.Job, error) {
+	if userID == nil {
+		return s.queueJobMeta(ctx, nil, siteID, action, title, ref, payload, extra)
+	}
+	want := map[string]any{}
+	for k, v := range extra {
+		want[k] = v
+	}
+	if ref != "" {
+		want["id"] = ref
+	}
+	raw, err := json.Marshal(want)
+	if err != nil {
+		return nil, err
+	}
+	s.onceMu.Lock() // two clicks at once: the second one must see the first one's job
+	defer s.onceMu.Unlock()
+	site := ""
+	if siteID != nil {
+		site = *siteID
+	}
+	open, err := s.store.ListJobs(ctx, nil, site, action, true, 100)
+	if err != nil {
+		return nil, err
+	}
+	for _, j := range open {
+		if (j.SiteID == nil) == (siteID == nil) && jobTarget(j.Params) == string(raw) {
+			return nil, errJobRunning
+		}
+	}
+	return s.queueJobMeta(ctx, userID, siteID, action, title, ref, payload, extra)
+}
+
+// jobTarget is what a job works on: its params without the title.
+func jobTarget(params string) string {
+	m := map[string]any{}
+	_ = json.Unmarshal([]byte(params), &m)
+	delete(m, "title")
+	b, _ := json.Marshal(m)
+	return string(b)
+}
+
 // jobErr writes the right status for a queueJob error.
 func jobErr(w http.ResponseWriter, r *http.Request, err error) {
 	var c errConflict
@@ -454,7 +501,7 @@ func (s *Server) issueSSL(w http.ResponseWriter, r *http.Request) {
 	if sp.Wildcard {
 		title = "Issue wildcard SSL for " + x.Domain
 	}
-	job, err := s.queueJob(r.Context(), actorID(r), &x.ID, spec.ActionSiteSSL, title, "", sp)
+	job, err := s.queueJobOnce(r.Context(), actorID(r), &x.ID, spec.ActionSiteSSL, title, "", sp, nil)
 	if err != nil {
 		jobErr(w, r, err)
 		return
@@ -620,7 +667,7 @@ func (s *Server) appControl(w http.ResponseWriter, r *http.Request) {
 	} else if a.Site.UsesWeb() {
 		title = map[string]string{"start": "Start", "stop": "Stop", "restart": "Restart"}[in.Op] + " " + spec.WebServers[x.WebServer] + " of " + x.Domain
 	}
-	job, err := s.queueJob(r.Context(), actorID(r), &x.ID, spec.ActionSiteApp, title, "", a)
+	job, err := s.queueJobOnce(r.Context(), actorID(r), &x.ID, spec.ActionSiteApp, title, "", a, map[string]any{"op": in.Op})
 	if err != nil {
 		jobErr(w, r, err)
 		return
@@ -639,7 +686,7 @@ func (s *Server) buildApp(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 422, "set a build command first")
 		return
 	}
-	job, err := s.queueJob(r.Context(), actorID(r), &x.ID, spec.ActionSiteBuild, "Build app "+x.Domain, "", siteSpec(x))
+	job, err := s.queueJobOnce(r.Context(), actorID(r), &x.ID, spec.ActionSiteBuild, "Build app "+x.Domain, "", siteSpec(x), nil)
 	if err != nil {
 		jobErr(w, r, err)
 		return

@@ -179,7 +179,7 @@ function RepairPanel() {
         <Checkbox label={t('Re-download the panel program')} description={t('Compares it with the signed release and replaces it if damaged.')} checked={binary} onChange={(e) => setBinary(e.target.checked)} />
         <div className="flex items-center gap-3">
           {report?.finished_at && !report.running && <span className="text-xs text-subtle">{t('Last run {when}', { when: ago(report.finished_at) })}</span>}
-          <Button icon={<Wrench className="size-4" />} loading={busy} disabled={report?.running} onClick={start}>
+          <Button icon={<Wrench className="size-4" />} loading={busy || report?.running} onClick={start}>
             {t(report ? 'Run again' : 'Start repair')}
           </Button>
         </div>

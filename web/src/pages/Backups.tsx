@@ -8,7 +8,7 @@ import { jobDone, useLive } from '../lib/live'
 import { ago, bytes, dateTime } from '../lib/format'
 import { holdPage } from '../lib/page'
 import type { Job } from '../lib/types'
-import { JobProgress } from '../components/jobs'
+import { JobProgress, useOpenJobs, type OpenJobs } from '../components/jobs'
 import { ActionMenu, Alert, Badge, Button, Card, Checkbox, ConfirmModal, EmptyState, Field, Input, LiveStamp, Loading, Modal, PageHeader, Select, Table, Tabs, useToast } from '../components/ui'
 import { tt, useT } from '../lib/i18n'
 import { rowProps } from '../components/datatable'
@@ -215,7 +215,9 @@ function uploadHint(kind: Kind) {
   }
 }
 
-function RunBackup({ data, onClose, onDone }: { data: BackupData; onClose: () => void; onDone: (job: Job | null) => void }) {
+const backingUp = (jobs: OpenJobs, kind: Kind, target: string) => (kind === 'full' ? jobs.running('backup.full') : jobs.running('backup.run', { kind, target }))
+
+function RunBackup({ data, jobs, onClose, onDone }: { data: BackupData; jobs: OpenJobs; onClose: () => void; onDone: (job: Job | null) => void }) {
   const t = useT()
   const toast = useToast()
   const [kind, setKind] = useState<Kind>('full')
@@ -248,7 +250,7 @@ function RunBackup({ data, onClose, onDone }: { data: BackupData; onClose: () =>
           <Button variant="secondary" onClick={onClose}>
             {t('Cancel')}
           </Button>
-          <Button loading={busy} disabled={!noTarget(kind) && !chosen} onClick={submit}>
+          <Button loading={busy || backingUp(jobs, kind, chosen)} disabled={!noTarget(kind) && !chosen} onClick={submit}>
             {t('Start backup')}
           </Button>
         </>
@@ -381,6 +383,11 @@ export default function Backups() {
   const [deleting, setDeleting] = useState<BackupFile | null>(null)
   const [unscheduling, setUnscheduling] = useState<Schedule | null>(null)
   const [jobId, setJobId] = useState<string | null>(null)
+  const jobs = useOpenJobs()
+  const onJob = (j: Job) => {
+    jobs.track(j)
+    setJobId(j.id)
+  }
   const reload = res.reload
   // Scheduled backups finish on their own: follow them.
   const updatedAt = useLive(reload, { every: 30_000, on: jobDone('backup.') })
@@ -429,7 +436,7 @@ export default function Backups() {
       </div>
 
       {tab === 'offsite' ? (
-        <OffsiteTab onJob={setJobId} />
+        <OffsiteTab jobs={jobs} onJob={onJob} />
       ) : tab === 'backups' ? (
         <Card>
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-3">
@@ -491,7 +498,7 @@ export default function Backups() {
                                 window.open(downloadURL(b), '_self')
                               },
                             },
-                            { label: t('Restore'), icon: <History />, hidden: b.kind === 'panel' || gone, onClick: () => (b.kind === 'full' ? setFullRestore(b) : (setInto(''), setRestoring(b))) },
+                            { label: t('Restore'), icon: <History />, loading: jobs.running(b.kind === 'full' ? 'backup.full_restore' : 'backup.restore', { file: b.file }), hidden: b.kind === 'panel' || gone, onClick: () => (b.kind === 'full' ? setFullRestore(b) : (setInto(''), setRestoring(b))) },
                             { label: t('Delete'), icon: <Trash2 />, danger: true, onClick: () => setDeleting(b) },
                           ]}
                         />
@@ -558,10 +565,11 @@ export default function Backups() {
                             {
                               label: t('Run now'),
                               icon: <Play />,
+                              loading: backingUp(jobs, s.kind, s.target_id),
                               onClick: async () => {
                                 try {
                                   const r = await api.post<Job | { ok: boolean }>('/backups', { kind: s.kind, target_id: s.target_id, format: s.format })
-                                  if ('id' in r) setJobId(r.id)
+                                  if ('id' in r) onJob(r)
                                   else toast('ok', t('Panel backup created'))
                                   reload()
                                 } catch (e) {
@@ -597,10 +605,11 @@ export default function Backups() {
       {running && (
         <RunBackup
           data={data}
+          jobs={jobs}
           onClose={() => setRunning(false)}
           onDone={(job) => {
             setRunning(false)
-            if (job) setJobId(job.id)
+            if (job) onJob(job)
             else toast('ok', t('Panel backup created'))
             reload()
           }}
@@ -644,7 +653,7 @@ export default function Backups() {
         onConfirm={async () => {
           try {
             const j = await api.post<Job>('/backups/restore', { kind: restoring!.kind, target_id: restoring!.target_id, file: restoring!.file, into: restoring!.kind === 'site' ? into : '' })
-            setJobId(j.id)
+            onJob(j)
           } catch (e) {
             toast('danger', errorMessage(e))
           }
@@ -690,7 +699,7 @@ export default function Backups() {
           onClose={() => setFullRestore(null)}
           onStarted={(j) => {
             setFullRestore(null)
-            setJobId(j.id)
+            onJob(j)
           }}
         />
       )}

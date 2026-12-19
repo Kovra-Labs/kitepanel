@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { CheckCircle2, CircleDashed, CirclePause, CircleStop, Loader2, XCircle } from 'lucide-react'
 import { api, errorMessage } from '../lib/api'
 import { useApi } from '../lib/hooks'
+import { useLive } from '../lib/live'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import { ago, dateTime } from '../lib/format'
 import type { Job, JobStatus } from '../lib/types'
@@ -93,7 +94,10 @@ export function JobLogModal({ jobId, onClose }: { jobId: string | null; onClose:
   useRealtimeEvent(onEvent)
   useJobWatch(jobId, (j) => {
     setJob((cur) => (cur ? { ...cur, ...j } : j))
-    if (j.output) setLines(j.output.split('\n').filter(Boolean))
+    const show = (d: Job) => d.output && setLines(d.output.split('\n').filter(Boolean))
+    // The event carries no log: load it, for lines written or missed at the very end.
+    if (j.output) show(j)
+    else api.get<Job>(`/jobs/${j.id}`).then((d) => d.id === jobId && show(d), () => {})
   })
 
   useEffect(() => {
@@ -112,7 +116,7 @@ export function JobLogModal({ jobId, onClose }: { jobId: string | null; onClose:
             {job.error && <span className="text-[13px] text-danger-text">{job.error}</span>}
           </div>
           <pre ref={box} className="h-[360px] overflow-auto rounded-lg bg-term p-3 font-mono text-xs leading-relaxed text-term-fg" aria-live="polite">
-            {lines.length ? lines.join('\n') : t('Waiting for output…')}
+            {lines.length ? lines.join('\n') : jobFinished(job.status) ? t('This task wrote no output.') : t('Waiting for output…')}
           </pre>
         </div>
       )}
@@ -153,6 +157,60 @@ export function useJobWatch(jobId: string | null, onDone: (j: Job) => void) {
       clearInterval(id)
     }
   }, [jobId, fire])
+}
+
+/** What a job works on, as the server stores it in its params. */
+export interface JobTarget {
+  id?: string
+  app?: string
+  version?: string
+  op?: string
+  kind?: string
+  target?: string
+  name?: string
+  file?: string
+  path?: string
+}
+
+function jobTarget(j: Job): JobTarget {
+  try {
+    return JSON.parse(j.params) as JobTarget
+  } catch {
+    return {}
+  }
+}
+
+export interface OpenJobs {
+  /** True while a task with this action (and target) is queued, running or paused. */
+  running: (action: string, target?: JobTarget) => boolean
+  /** Adds a task just started, so its button stays busy without a gap. */
+  track: (j: Job) => void
+}
+
+/**
+ * The unfinished tasks on the server, of one website or all. Buttons that start a task stay busy
+ * with it until it ends, also after a page reload or when another user started it.
+ */
+export function useOpenJobs(siteId?: string): OpenJobs {
+  const { data, setData, reload } = useApi<Job[]>(siteId ? `/jobs?open=1&site_id=${siteId}` : '/jobs?open=1')
+  const open = data?.filter((j) => !jobFinished(j.status)) ?? []
+  useLive(reload, {
+    every: open.length ? 4000 : 0, // in case the event of its end is missed
+    minGap: 0,
+    on: (e) => (e.type === 'job.created' || e.type === 'job.done') && (!siteId || (e.data as Job).site_id === siteId),
+  })
+  return {
+    running: (action, target = {}) =>
+      open.some((j) => {
+        if (j.action !== action) return false
+        const p = jobTarget(j)
+        return (Object.keys(target) as (keyof JobTarget)[]).every((k) => p[k] === target[k])
+      }),
+    track: (j) => {
+      setData((l) => [j, ...(l ?? [])])
+      reload()
+    },
+  }
 }
 
 /** Toast for a finished job: done, or the error. */

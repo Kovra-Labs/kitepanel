@@ -61,6 +61,7 @@ type Server struct {
 	repair      repairTracker
 	clean       cleanTracker
 	updates     updateCache
+	onceMu      sync.Mutex  // held while a by-hand task is checked for a running twin and queued
 	cronDirty   atomic.Bool // a cron change could not reach the agent yet
 	wafHist     wafHistory
 	web         fs.FS

@@ -270,7 +270,7 @@ func (s *Server) filesArchive(action string) http.HandlerFunc {
 			siteID = &in.Site
 		}
 		verb := map[string]string{spec.ActionCompress: "Compress", spec.ActionExtract: "Extract"}[action]
-		job, err := s.queueJob(r.Context(), &u.ID, siteID, action, verb+" "+in.Name, "", a)
+		job, err := s.queueJobOnce(r.Context(), &u.ID, siteID, action, verb+" "+in.Name, "", a, map[string]any{"path": path.Join(a.Dir, in.Name)})
 		if err != nil {
 			jobErr(w, r, err)
 			return

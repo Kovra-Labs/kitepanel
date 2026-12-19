@@ -8,7 +8,7 @@ import { useApi, useDocumentTitle } from '../lib/hooks'
 import { useRealtime, useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import { ago } from '../lib/format'
 import type { Catalog, CatalogApp, Server } from '../lib/types'
-import { JobProgress } from '../components/jobs'
+import { JobProgress, useOpenJobs, type OpenJobs } from '../components/jobs'
 import { ManageModal } from '../components/appmanage'
 import { AppLogo } from '../components/applogo'
 import { Alert, Badge, Button, Card, Checkbox, cx, EmptyState, Field, Input, Loading, Modal, PageHeader, Select, useToast } from '../components/ui'
@@ -18,12 +18,14 @@ function InstallModal({
   app,
   server,
   catalog,
+  jobs,
   onClose,
   onQueued,
 }: {
   app: CatalogApp | null
   server: Server | undefined
   catalog: Catalog
+  jobs: OpenJobs
   onClose: () => void
   onQueued: (jobId: string) => void
 }) {
@@ -85,7 +87,7 @@ function InstallModal({
           <Button variant="secondary" onClick={onClose}>
             {t('Cancel')}
           </Button>
-          <Button loading={busy} disabled={!server?.online || installed.has(version) || unavailable.has(version) || conflicts.length > 0 || missing.length > 0} onClick={submit}>
+          <Button loading={busy || jobs.running('app.install', { app: app.id, version })} disabled={!server?.online || installed.has(version) || unavailable.has(version) || conflicts.length > 0 || missing.length > 0} onClick={submit}>
             {t('Install')}
           </Button>
         </>
@@ -156,6 +158,7 @@ export default function AppStore() {
   const [installing, setInstalling] = useState<CatalogApp | null>(null)
   const [managing, setManaging] = useState<CatalogApp | null>(null)
   const [jobId, setJobId] = useState<string | null>(null)
+  const jobs = useOpenJobs()
   const [refreshing, setRefreshing] = useState(false)
   const reloadServer = server.reload
 
@@ -305,7 +308,7 @@ export default function AppStore() {
                           </Button>
                         )}
                         {(!inst.length || a.multi) && (
-                          <Button size="sm" disabled={!live} onClick={() => setInstalling(a)}>
+                          <Button size="sm" loading={!a.multi && jobs.running('app.install', { app: a.id })} disabled={!live} onClick={() => setInstalling(a)}>
                             {inst.length ? t('Add version') : t('Install')}
                           </Button>
                         )}
@@ -324,6 +327,7 @@ export default function AppStore() {
           app={installing}
           server={live}
           catalog={cat}
+          jobs={jobs}
           onClose={() => setInstalling(null)}
           onQueued={(id) => {
             setInstalling(null)
@@ -331,7 +335,7 @@ export default function AppStore() {
           }}
         />
       )}
-      {managing && live && <ManageModal app={managing} server={live} catalog={cat} onClose={() => setManaging(null)} onJob={setJobId} />}
+      {managing && live && <ManageModal app={managing} server={live} catalog={cat} jobs={jobs} onClose={() => setManaging(null)} onJob={setJobId} />}
       <JobProgress jobId={jobId} onClose={() => setJobId(null)} />
     </>
   )

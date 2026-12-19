@@ -4,11 +4,12 @@ import { api, errorMessage } from '../lib/api'
 import { useApi, useSavedForm } from '../lib/hooks'
 import { useT } from '../lib/i18n'
 import type { Job, Site } from '../lib/types'
+import type { OpenJobs } from './jobs'
 import { webServerName } from './siteform'
 import { Alert, Button, Card, CardHeader, CodeArea, ConfirmModal, Loading, Modal, Segmented, useToast } from './ui'
 
 /** The site's nginx config, or (web) that of its own web server, in an editor. Saving makes it the user's own. */
-export function ConfigEditor({ site, onJob, web = false }: { site: Site; onJob: (id: string) => void; web?: boolean }) {
+export function ConfigEditor({ site, jobs, onJob, web = false }: { site: Site; jobs: OpenJobs; onJob: (j: Job) => void; web?: boolean }) {
   const t = useT()
   const name = web ? webServerName(site.web_server) : 'Nginx'
   const url = `/sites/${site.id}/${web ? 'web' : 'nginx'}`
@@ -16,6 +17,7 @@ export function ConfigEditor({ site, onJob, web = false }: { site: Site; onJob: 
   const res = useApi<{ custom: boolean; config: string }>(url)
   const [text, setText] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const applying = jobs.running('site.apply')
   const [reset, setReset] = useState(false)
   const reload = res.reload
 
@@ -36,7 +38,7 @@ export function ConfigEditor({ site, onJob, web = false }: { site: Site; onJob: 
     setBusy(true)
     try {
       const r = await api.put<{ job: Job }>(url, body)
-      onJob(r.job.id)
+      onJob(r.job)
       toast('info', web ? t('Testing the config with {name}…', { name }) : t('Testing the config with nginx -t…'))
     } catch (e) {
       toast('danger', errorMessage(e))
@@ -53,11 +55,11 @@ export function ConfigEditor({ site, onJob, web = false }: { site: Site; onJob: 
         actions={
           <div className="flex gap-2">
             {res.data?.custom && (
-              <Button variant="secondary" icon={<RotateCcw className="size-4" />} disabled={busy} onClick={() => setReset(true)}>
+              <Button variant="secondary" icon={<RotateCcw className="size-4" />} disabled={busy || applying} onClick={() => setReset(true)}>
                 {t('Use generated config')}
               </Button>
             )}
-            <Button icon={<Save className="size-4" />} loading={busy} disabled={!dirty || site.status === 'pending'} onClick={() => save({ config: value })}>
+            <Button icon={<Save className="size-4" />} loading={busy || applying} disabled={!dirty || site.status === 'pending'} onClick={() => save({ config: value })}>
               {t('Save & test')}
             </Button>
           </div>
@@ -72,7 +74,7 @@ export function ConfigEditor({ site, onJob, web = false }: { site: Site; onJob: 
           <Alert tone="info">{t('This config is generated from the website settings. Once you save your own, the panel stops rewriting it.')}</Alert>
         )}
         {site.status === 'pending' && <Alert tone="info">{t('A change is being applied…')}</Alert>}
-        <CodeArea language={web && site.web_server === 'apache' ? 'xml' : 'nginx'} value={value} onChange={setText} onSave={() => dirty && site.status !== 'pending' && save({ config: value })} className="h-[60vh] min-h-80" aria-label={title} />
+        <CodeArea language={web && site.web_server === 'apache' ? 'xml' : 'nginx'} value={value} onChange={setText} onSave={() => dirty && !busy && !applying && site.status !== 'pending' && save({ config: value })} className="h-[60vh] min-h-80" aria-label={title} />
       </div>
       <ConfirmModal
         open={reset}
@@ -110,7 +112,7 @@ const codeTitle: Record<number, string> = {
 }
 
 /** Pages for errors nginx makes itself; errors from the website's code are untouched. */
-export function ErrorPagesTab({ site, onJob, canEdit }: { site: Site; onJob: (id: string) => void; canEdit: boolean }) {
+export function ErrorPagesTab({ site, jobs, onJob, canEdit }: { site: Site; jobs: OpenJobs; onJob: (j: Job) => void; canEdit: boolean }) {
   const t = useT()
   const toast = useToast()
   const res = useApi<ErrorPagesData>(`/sites/${site.id}/error-pages`)
@@ -118,6 +120,7 @@ export function ErrorPagesTab({ site, onJob, canEdit }: { site: Site; onJob: (id
   const [pages, setPages] = useState<Record<string, string>>({})
   const [code, setCode] = useState(404)
   const [busy, setBusy] = useState(false)
+  const applying = jobs.running('site.apply')
   const [preview, setPreview] = useState(false)
 
   const saved = useSavedForm(res.data, (d) => {
@@ -136,7 +139,7 @@ export function ErrorPagesTab({ site, onJob, canEdit }: { site: Site; onJob: (id
     try {
       const custom = Object.fromEntries(Object.entries(pages).filter(([c, html]) => html.trim() && html !== d.defaults[c]))
       const r = await api.put<{ job: Job }>(`/sites/${site.id}/error-pages`, { mode, pages: mode === 'custom' ? custom : {} })
-      onJob(r.job.id)
+      onJob(r.job)
       saved()
       res.reload()
     } catch (e) {
@@ -153,7 +156,7 @@ export function ErrorPagesTab({ site, onJob, canEdit }: { site: Site; onJob: (id
         description={t('Shown when nginx itself answers with an error: a missing file, the PHP or app process not responding, an upload that is too large, a WAF block. Errors from your website\'s own code are shown as your website sends them.')}
         actions={
           canEdit && (
-            <Button icon={<Save className="size-4" />} loading={busy} disabled={!dirty || site.status === 'pending'} onClick={save}>
+            <Button icon={<Save className="size-4" />} loading={busy || applying} disabled={!dirty || site.status === 'pending'} onClick={save}>
               {t('Save')}
             </Button>
           )
@@ -227,7 +230,7 @@ export function ErrorPagesTab({ site, onJob, canEdit }: { site: Site; onJob: (id
                 value={body}
                 readOnly={mode !== 'custom' || !canEdit}
                 language="html"
-                onSave={() => dirty && site.status !== 'pending' && save()}
+                onSave={() => dirty && !busy && !applying && site.status !== 'pending' && save()}
                 onChange={(v) => setPages((p) => ({ ...p, [code]: v }))}
                 className="h-[50vh] min-h-72"
                 aria-label={t('HTML of the {code} page', { code })}

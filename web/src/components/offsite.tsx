@@ -5,6 +5,7 @@ import { useApi, useSavedForm } from '../lib/hooks'
 import { useT } from '../lib/i18n'
 import { bytes, dateTime } from '../lib/format'
 import type { Job } from '../lib/types'
+import type { OpenJobs } from './jobs'
 import { Alert, Badge, Button, Card, CardHeader, Checkbox, EmptyState, Field, Input, Loading, Table, useConfirm, useToast } from './ui'
 
 interface OffsiteSettings {
@@ -41,13 +42,13 @@ const presets = [
 ]
 
 /** Off-site storage settings and the copies kept there. */
-export function OffsiteTab({ onJob }: { onJob: (id: string) => void }) {
+export function OffsiteTab({ jobs, onJob }: { jobs: OpenJobs; onJob: (j: Job) => void }) {
   const t = useT()
   const toast = useToast()
   const confirm = useConfirm()
   const res = useApi<OffsiteSettings>('/backups/offsite')
   const [f, setF] = useState<OffsiteSettings | null>(null)
-  const [busy, setBusy] = useState<'' | 'save' | 'test' | 'list'>('')
+  const [busy, setBusy] = useState('')
   const [files, setFiles] = useState<RemoteBackup[] | null>(null)
   const [listErr, setListErr] = useState('')
   const id = useId()
@@ -90,11 +91,14 @@ export function OffsiteTab({ onJob }: { onJob: (id: string) => void }) {
   }
 
   const fetchBack = async (b: RemoteBackup) => {
+    setBusy(b.file)
     try {
       const job = await api.post<Job>('/backups/offsite/fetch', { kind: b.kind, name: b.name, file: b.file })
-      onJob(job.id)
+      onJob(job)
     } catch (e) {
       toast('danger', errorMessage(e))
+    } finally {
+      setBusy('')
     }
   }
 
@@ -229,7 +233,7 @@ export function OffsiteTab({ onJob }: { onJob: (id: string) => void }) {
                     <td className="whitespace-nowrap tabular-nums">{bytes(b.size)}</td>
                     <td className="whitespace-nowrap">{dateTime(b.time)}</td>
                     <td>
-                      <Button size="sm" variant="secondary" icon={<CloudDownload className="size-4" />} onClick={() => fetchBack(b)}>
+                      <Button size="sm" variant="secondary" icon={<CloudDownload className="size-4" />} loading={busy === b.file || jobs.running('backup.fetch', { kind: b.kind, name: b.name, file: b.file })} disabled={!!busy} onClick={() => fetchBack(b)}>
                         {t('Download to server')}
                       </Button>
                     </td>

@@ -50,16 +50,17 @@ export function Button({
   )
 }
 
-export function IconButton({ label, className, children, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { label: string; ref?: Ref<HTMLButtonElement> }) {
+export function IconButton({ label, loading, disabled, className, children, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { label: string; loading?: boolean; ref?: Ref<HTMLButtonElement> }) {
   return (
     <button
       type="button"
       aria-label={label}
       title={label}
       {...rest}
+      disabled={disabled || loading}
       className={cx('inline-flex size-9 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-2 hover:text-fg disabled:opacity-50', className)}
     >
-      {children}
+      {loading ? <Loader2 className="size-4 animate-spin" aria-hidden /> : children}
     </button>
   )
 }

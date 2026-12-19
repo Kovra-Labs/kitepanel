@@ -4,12 +4,13 @@ import { api, errorMessage } from '../lib/api'
 import { useApi, useSavedForm } from '../lib/hooks'
 import { useT } from '../lib/i18n'
 import type { Job, Site, SiteExtras } from '../lib/types'
+import type { OpenJobs } from './jobs'
 import { Alert, Button, Card, CardHeader, Checkbox, Field, IconButton, Input, Loading, Select, Textarea, useToast } from './ui'
 
 const emptyRedirect = { from: '', to: '', code: 301, prefix: false }
 
 /** Redirects, password protection, maintenance mode and PHP settings of one website. */
-export function ExtrasTab({ site, onJob, canEdit }: { site: Site; onJob: (id: string) => void; canEdit: boolean }) {
+export function ExtrasTab({ site, jobs, onJob, canEdit }: { site: Site; jobs: OpenJobs; onJob: (j: Job) => void; canEdit: boolean }) {
   const t = useT()
   const toast = useToast()
   const res = useApi<SiteExtras>(`/sites/${site.id}/extras`)
@@ -40,7 +41,7 @@ export function ExtrasTab({ site, onJob, canEdit }: { site: Site; onJob: (id: st
     try {
       const body = { ...f, maintenance: { ...f.maintenance, allow_ips: allowIPs } }
       const r = await api.put<{ job: Job }>(`/sites/${site.id}/extras`, body)
-      onJob(r.job.id)
+      onJob(r.job)
       saved()
       res.reload()
       toast('info', t('Testing the config with nginx -t…'))
@@ -52,7 +53,7 @@ export function ExtrasTab({ site, onJob, canEdit }: { site: Site; onJob: (id: st
   }
 
   const saveButton = canEdit && (
-    <Button icon={<Save className="size-4" />} loading={busy} disabled={!dirty || site.status === 'pending'} onClick={save}>
+    <Button icon={<Save className="size-4" />} loading={busy || jobs.running('site.apply')} disabled={!dirty || site.status === 'pending'} onClick={save}>
       {t('Save')}
     </Button>
   )

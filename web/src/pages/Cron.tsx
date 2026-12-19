@@ -6,7 +6,7 @@ import { useBranding } from '../lib/branding'
 import { useApi, useDocumentTitle } from '../lib/hooks'
 import { jobDone, useLive } from '../lib/live'
 import type { Cron, Job, Site } from '../lib/types'
-import { JobProgress } from '../components/jobs'
+import { JobProgress, useOpenJobs } from '../components/jobs'
 import { Alert, Badge, Button, Card, Checkbox, ConfirmModal, EmptyState, Field, IconButton, Input, Loading, Modal, PageHeader, Select, Table, useToast } from '../components/ui'
 import { tt, useT } from '../lib/i18n'
 import { rowProps } from '../components/datatable'
@@ -124,6 +124,8 @@ export default function CronPage() {
   const [editing, setEditing] = useState<Cron | 'new' | null>(null)
   const [deleting, setDeleting] = useState<Cron | null>(null)
   const [jobId, setJobId] = useState<string | null>(null)
+  const [starting, setStarting] = useState('')
+  const jobs = useOpenJobs()
 
   if (crons.loading && !crons.data) return <Loading />
   if (crons.error && !crons.data) return <Alert>{crons.error}</Alert>
@@ -181,12 +183,17 @@ export default function CronPage() {
                       <div className="flex justify-end gap-1">
                         <IconButton
                           label={t('Run {name} now', { name: c.name })}
+                          loading={starting === c.id || jobs.running('cron.run', { id: c.id })}
                           onClick={async () => {
+                            setStarting(c.id)
                             try {
                               const j = await api.post<Job>(`/crons/${c.id}/run`)
+                              jobs.track(j)
                               setJobId(j.id)
                             } catch (e) {
                               toast('danger', errorMessage(e))
+                            } finally {
+                              setStarting('')
                             }
                           }}
                         >

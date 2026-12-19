@@ -30,6 +30,7 @@ import { useApi, useDocumentTitle } from '../lib/hooks'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import { bytes, dateTime } from '../lib/format'
 import type { Job } from '../lib/types'
+import { useOpenJobs } from '../components/jobs'
 import { ActionMenu, Alert, Button, Card, Checkbox, CodeArea, ConfirmModal, EmptyState, Field, IconButton, Input, Modal, PageHeader, Select, cx, useConfirmDiscard, useToast } from '../components/ui'
 import { DataTable, type Column } from '../components/datatable'
 import { tt, useT } from '../lib/i18n'
@@ -364,6 +365,7 @@ export default function Files() {
   const [dropOn, setDropOn] = useState<string | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const jobs = useRef(new Set<string>())
+  const openJobs = useOpenJobs()
   const listing = useApi<{ path: string; entries: FileEntry[]; truncated: boolean }>(scope ? `/files?${new URLSearchParams({ site: String(scope.site), path })}` : null)
   const reload = listing.reload
   const prune = fileTabs.prune
@@ -416,6 +418,7 @@ export default function Files() {
   const queue = async (url: string, b: object) => {
     const j = await api.post<Job>(url, body(b))
     jobs.current.add(j.id)
+    openJobs.track(j)
     toast('ok', t('Started; this may take a moment'))
   }
 
@@ -564,7 +567,7 @@ export default function Files() {
           items={[
             { label: t('Edit'), icon: <Pencil />, onClick: () => open(e), hidden: e.type !== 'file' },
             { label: t('Download'), icon: <Download />, onClick: () => download(e.name), hidden: e.type !== 'file' },
-            { label: t('Extract here'), icon: <PackageOpen />, onClick: () => run(() => queue('/files/extract', { path, name: e.name })), hidden: e.type !== 'file' || !isArchive(e.name) },
+            { label: t('Extract here'), icon: <PackageOpen />, loading: openJobs.running('files.extract', { path: join(path, e.name) }), onClick: () => run(() => queue('/files/extract', { path, name: e.name })), hidden: e.type !== 'file' || !isArchive(e.name) },
             { label: t('Rename'), icon: <Pencil />, onClick: () => setDialog({ kind: 'rename', entry: e }) },
             { label: t('Move'), icon: <FolderInput />, onClick: () => setDialog({ kind: 'move', names: [e.name] }) },
             { label: t('Copy'), icon: <Copy />, onClick: () => setDialog({ kind: 'copy', entry: e }) },

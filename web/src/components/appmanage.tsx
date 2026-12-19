@@ -4,6 +4,7 @@ import { api, errorMessage } from '../lib/api'
 import type { AppConfig, Catalog, CatalogApp, Database, InstalledApp, Server } from '../lib/types'
 import { Alert, Badge, Button, Checkbox, CodeArea, cx, Field, Input, Loading, Modal, Select, useConfirmDiscard, useToast } from './ui'
 import { tt, useT } from '../lib/i18n'
+import type { OpenJobs } from './jobs'
 
 function ServiceBadge({ status }: { status?: string }) {
   const t = useT()
@@ -376,7 +377,7 @@ function RemoveForm({ app, version, busy, onCancel, onRemove }: { app: CatalogAp
 
 type Pending = { kind: 'update' | 'remove'; version: string } | null
 
-export function ManageModal({ app, server, catalog, onClose, onJob }: { app: CatalogApp; server: Server; catalog: Catalog; onClose: () => void; onJob: (id: string) => void }) {
+export function ManageModal({ app, server, catalog, jobs, onClose, onJob }: { app: CatalogApp; server: Server; catalog: Catalog; jobs: OpenJobs; onClose: () => void; onJob: (id: string) => void }) {
   const t = useT()
   const toast = useToast()
   const [configuring, setConfiguring] = useState<string | null>(null)
@@ -399,6 +400,9 @@ export function ManageModal({ app, server, catalog, onClose, onJob }: { app: Cat
       setBusy('')
     }
   }
+  const working = (a: InstalledApp, op: string) => busy === `${op}${a.version}` || jobs.running('service.control', { app: app.id, version: a.version, op })
+  const serving = (a: InstalledApp) => !!busy || jobs.running('service.control', { app: app.id, version: a.version })
+  const changing = (a: InstalledApp, kind: 'update' | 'remove') => jobs.running(`app.${kind}`, { app: app.id, version: a.version })
   const service = (a: InstalledApp, op: string) => run(`${op}${a.version}`, '/apps/service', { app: app.id, version: a.version, op })
 
   return (
@@ -450,42 +454,42 @@ export function ManageModal({ app, server, catalog, onClose, onJob }: { app: Cat
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {app.options && app.options.length > 0 && (
-                    <Button size="sm" variant="secondary" icon={<Package className="size-3.5" />} onClick={() => setExtending(a.version)}>
+                    <Button size="sm" variant="secondary" icon={<Package className="size-3.5" />} loading={jobs.running('app.options', { app: app.id, version: a.version })} onClick={() => setExtending(a.version)}>
                       {t('Extensions')}
                     </Button>
                   )}
                   {app.config && (
-                    <Button size="sm" variant="secondary" icon={<SlidersHorizontal className="size-3.5" />} onClick={() => setConfiguring(a.version)}>
+                    <Button size="sm" variant="secondary" icon={<SlidersHorizontal className="size-3.5" />} loading={jobs.running('app.config', { app: app.id, version: a.version })} onClick={() => setConfiguring(a.version)}>
                       {t('Configure')}
                     </Button>
                   )}
                   {app.files && app.files.length > 0 && (
-                    <Button size="sm" variant="secondary" icon={<FileCode2 className="size-3.5" />} onClick={() => setEditing(a.version)}>
+                    <Button size="sm" variant="secondary" icon={<FileCode2 className="size-3.5" />} loading={jobs.running('app.file', { app: app.id, version: a.version })} onClick={() => setEditing(a.version)}>
                       {t('Config files')}
                     </Button>
                   )}
                   {app.service && a.status === 'active' && (
                     <>
-                      <Button size="sm" variant="secondary" loading={busy === `reload${a.version}`} icon={<RotateCcw className="size-3.5" />} onClick={() => service(a, 'reload')}>
+                      <Button size="sm" variant="secondary" loading={working(a, 'reload')} disabled={serving(a)} icon={<RotateCcw className="size-3.5" />} onClick={() => service(a, 'reload')}>
                         {t('Reload')}
                       </Button>
-                      <Button size="sm" variant="secondary" loading={busy === `restart${a.version}`} icon={<RotateCw className="size-3.5" />} onClick={() => service(a, 'restart')}>
+                      <Button size="sm" variant="secondary" loading={working(a, 'restart')} disabled={serving(a)} icon={<RotateCw className="size-3.5" />} onClick={() => service(a, 'restart')}>
                         {t('Restart')}
                       </Button>
-                      <Button size="sm" variant="secondary" loading={busy === `stop${a.version}`} icon={<Square className="size-3.5" />} onClick={() => service(a, 'stop')}>
+                      <Button size="sm" variant="secondary" loading={working(a, 'stop')} disabled={serving(a)} icon={<Square className="size-3.5" />} onClick={() => service(a, 'stop')}>
                         {t('Stop')}
                       </Button>
                     </>
                   )}
                   {app.service && a.status && a.status !== 'active' && (
-                    <Button size="sm" variant="secondary" loading={busy === `start${a.version}`} icon={<Play className="size-3.5" />} onClick={() => service(a, 'start')}>
+                    <Button size="sm" variant="secondary" loading={working(a, 'start')} disabled={serving(a)} icon={<Play className="size-3.5" />} onClick={() => service(a, 'start')}>
                       {t('Start')}
                     </Button>
                   )}
-                  <Button size="sm" variant="secondary" icon={<RefreshCw className="size-3.5" />} onClick={() => setPending({ kind: 'update', version: a.version })}>
+                  <Button size="sm" variant="secondary" icon={<RefreshCw className="size-3.5" />} loading={changing(a, 'update')} disabled={changing(a, 'remove')} onClick={() => setPending({ kind: 'update', version: a.version })}>
                     {t('Update')}
                   </Button>
-                  <Button size="sm" variant="ghost" className="hover:text-danger-text" icon={<Trash2 className="size-3.5" />} onClick={() => setPending({ kind: 'remove', version: a.version })}>
+                  <Button size="sm" variant="ghost" className="hover:text-danger-text" icon={<Trash2 className="size-3.5" />} loading={changing(a, 'remove')} disabled={changing(a, 'update')} onClick={() => setPending({ kind: 'remove', version: a.version })}>
                     {t('Remove')}
                   </Button>
                 </div>
@@ -494,7 +498,7 @@ export function ManageModal({ app, server, catalog, onClose, onJob }: { app: Cat
                 <RemoveForm
                   app={app}
                   version={a.version}
-                  busy={busy === 'remove'}
+                  busy={busy === 'remove' || changing(a, 'remove')}
                   onCancel={() => setPending(null)}
                   onRemove={(purge) => run('remove', '/apps/action', { action: 'remove', app: app.id, version: a.version, options: [], purge })}
                 />
@@ -508,7 +512,7 @@ export function ManageModal({ app, server, catalog, onClose, onJob }: { app: Cat
                     </Button>
                     <Button
                       size="sm"
-                      loading={busy === 'update'}
+                      loading={busy === 'update' || changing(a, 'update')}
                       onClick={() => run('update', '/apps/action', { action: 'update', app: app.id, version: a.version, options: [] })}
                     >
                       {t('Update now')}

@@ -5,7 +5,7 @@ import { useApi, useSavedForm } from '../lib/hooks'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import { ago, dateTime } from '../lib/format'
 import { DataTable } from './datatable'
-import { JobLogModal, JobStatusBadge } from './jobs'
+import { JobLogModal, JobStatusBadge, type OpenJobs } from './jobs'
 import { useT } from '../lib/i18n'
 import type { Job, Site } from '../lib/types'
 import { Alert, Button, Card, CardHeader, CopyField, EmptyState, Field, IconButton, Input, Loading, useConfirm, useToast } from './ui'
@@ -20,7 +20,7 @@ interface GitSettings {
 }
 
 /** Deploys the website from a Git repository: by hand, or on every push with a webhook. */
-export function GitTab({ site, onJob, canEdit }: { site: Site; onJob: (id: string) => void; canEdit: boolean }) {
+export function GitTab({ site, jobs, onJob, canEdit }: { site: Site; jobs: OpenJobs; onJob: (j: Job) => void; canEdit: boolean }) {
   const t = useT()
   const toast = useToast()
   const confirm = useConfirm()
@@ -63,7 +63,7 @@ export function GitTab({ site, onJob, canEdit }: { site: Site; onJob: (id: strin
   const deploy = () =>
     act('deploy', async () => {
       const j = await api.post<Job>(`/sites/${site.id}/git/deploy`)
-      onJob(j.id)
+      onJob(j)
     })
   const newHook = async () => {
     if (saved.webhook && !(await confirm({ title: t('Make a new webhook address?'), message: t('The old address stops working.'), confirmLabel: t('Make new address') }))) return
@@ -88,7 +88,7 @@ export function GitTab({ site, onJob, canEdit }: { site: Site; onJob: (id: strin
           description={t('Pull the website\'s files from a Git repository. Files that are not in the repository, like uploads and .env, are kept.')}
           actions={
             saved.repo && (
-              <Button icon={<Rocket className="size-4" />} loading={busy === 'deploy'} disabled={!!busy || dirty || site.status === 'pending'} onClick={deploy}>
+              <Button icon={<Rocket className="size-4" />} loading={busy === 'deploy' || jobs.running('site.git_deploy')} disabled={!!busy || dirty || site.status === 'pending'} onClick={deploy}>
                 {t('Deploy now')}
               </Button>
             )

@@ -8,6 +8,7 @@ import { jobDone, useLive } from '../lib/live'
 import { useRealtimeEvent, type RtEvent } from '../lib/realtime'
 import { bytes, ago } from '../lib/format'
 import type { Job } from '../lib/types'
+import { useOpenJobs } from '../components/jobs'
 import { Alert, Badge, Button, Card, CardHeader, Checkbox, ConfirmModal, EmptyState, IconButton, LiveStamp, Loading, Modal, PageHeader, Tabs, cx, useToast } from '../components/ui'
 import { DataTable, type Column } from '../components/datatable'
 import { tt, useT } from '../lib/i18n'
@@ -83,11 +84,14 @@ function useJobs(onDone: () => void) {
       [ids, onDone, toast],
     ),
   )
-  return async (url: string, body: object = {}) => {
+  const jobs = useOpenJobs()
+  const queue = async (url: string, body: object = {}) => {
     const j = await api.post<Job>(url, body)
     ids.add(j.id)
+    jobs.track(j)
     toast('ok', t('Started. Follow the output in Activity.'))
   }
+  return { queue, running: jobs.running }
 }
 
 function useAction(reload: () => void) {
@@ -203,7 +207,7 @@ function Compose() {
   const t = useT()
   const list = useApi<Project[]>('/docker/projects')
   useLive(list.reload, { every: 10_000, on: jobDone('docker.') })
-  const queue = useJobs(list.reload)
+  const { queue, running } = useJobs(list.reload)
   const act = useAction(list.reload)
   const [del, setDel] = useState<Project | null>(null)
   const [delVolumes, setDelVolumes] = useState(false)
@@ -232,7 +236,7 @@ function Compose() {
       align: 'right',
       cell: (p) =>
         p.managed ? (
-          <IconButton label={t('Delete {name}', { name: p.name })} onClick={() => setDel(p)}>
+          <IconButton label={t('Delete {name}', { name: p.name })} loading={running('docker.job', { op: 'compose_delete', target: p.name })} onClick={() => setDel(p)}>
             <Trash2 className="size-4" />
           </IconButton>
         ) : (
@@ -277,7 +281,7 @@ function Images() {
   const t = useT()
   const list = useApi<Image[]>('/docker/images')
   useLive(list.reload, { every: 30_000, on: jobDone('docker.') })
-  const queue = useJobs(list.reload)
+  const { queue, running } = useJobs(list.reload)
   const act = useAction(list.reload)
   const [del, setDel] = useState<Image | null>(null)
   const [prune, setPrune] = useState(false)
@@ -310,7 +314,7 @@ function Images() {
         <CardHeader
           title={t('Images')}
           actions={
-            <Button size="sm" variant="secondary" icon={<Eraser className="size-4" />} onClick={() => setPrune(true)}>
+            <Button size="sm" variant="secondary" icon={<Eraser className="size-4" />} loading={running('docker.job', { op: 'prune' })} onClick={() => setPrune(true)}>
               {t('Clean up')}
             </Button>
           }

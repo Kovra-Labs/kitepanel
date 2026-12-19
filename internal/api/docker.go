@@ -56,7 +56,7 @@ func (s *Server) dockerJob(j spec.DockerJob, title, auditAction, target string, 
 		return
 	}
 	u := userFrom(r.Context())
-	job, err := s.queueJob(r.Context(), &u.ID, nil, spec.ActionDocker, title, "", j)
+	job, err := s.queueJobOnce(r.Context(), &u.ID, nil, spec.ActionDocker, title, "", j, map[string]any{"op": j.Op, "target": j.Project})
 	if err != nil {
 		jobErr(w, r, err)
 		return
