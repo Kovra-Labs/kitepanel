@@ -9,7 +9,7 @@ and versions follow `MAJOR.MINOR.PATCH`:
 
 The single source of the version number is the `VERSION` file.
 
-## [Unreleased]
+## [0.30.1] - 2026-12-19
 
 ### Changed
 - **Clean up** no longer shows a terminal log in its window. The full log is in Activity, as for every task.
